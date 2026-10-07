@@ -89,12 +89,14 @@ fn config() -> Config {
             username: "source".into(),
             secret: Some(SECRET.into()),
             secret_file: None,
+            listener_limit: None,
         },
         MountConfig {
             path: "/other.mp3".into(),
             username: "source".into(),
             secret: Some(format!("{SECRET}-other")),
             secret_file: None,
+            listener_limit: None,
         },
     ];
     config
@@ -910,6 +912,10 @@ fn description(revision: u64, start: u64, end: u64, ended: bool) -> Vec<u8> {
 async fn typed_hls_upload_publication_and_independent_lifecycles() -> TestResult {
     let mut settings = config();
     settings.hls = Some(hls_settings());
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
     let server = TestServer::start(settings).await?;
     let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
     let mut audio = listener(&server).await?;
@@ -988,6 +994,32 @@ async fn typed_hls_upload_publication_and_independent_lifecycles() -> TestResult
         )
         .await?
         .starts_with(b"HTTP/1.1 409")
+    );
+    assert_eq!(
+        management(&server, "GET", "/api/hls").await?.1[0]["name"],
+        "station"
+    );
+    assert_eq!(
+        management(&server, "GET", "/api/hls/station").await?.1["rendition_count"],
+        1
+    );
+    assert_eq!(
+        management(&server, "GET", "/api/hls/station/renditions")
+            .await?
+            .1[0]["name"],
+        "aac"
+    );
+    let operational = management(&server, "GET", "/api/hls/station/renditions/aac")
+        .await?
+        .1;
+    assert_eq!(operational["playlist_revision"], 1);
+    assert_eq!(operational["retained_bytes"], 7 * segment.len());
+    assert_eq!(management(&server, "GET", "/api/hls/missing").await?.0, 404);
+    assert_eq!(
+        management(&server, "GET", "/api/hls/station/renditions/missing")
+            .await?
+            .0,
+        404
     );
     let index = request(
         server.address,
@@ -1333,4 +1365,539 @@ fn hls_credentials_cannot_reuse_a_source_secret() -> TestResult {
         Err(quikcast::error::Error::Configuration(_))
     ));
     Ok(())
+}
+
+const MANAGEMENT_TOKEN: &str = "test-management-token-abcdef0123456789";
+async fn management(
+    server: &TestServer,
+    method: &str,
+    path: &str,
+) -> TestResult<(u16, serde_json::Value)> {
+    let response=request(server.admin,format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {MANAGEMENT_TOKEN}\r\n\r\n").as_bytes()).await?;
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("response framing")?;
+    let head = std::str::from_utf8(&response[..split])?;
+    let code = head.split_whitespace().nth(1).ok_or("status")?.parse()?;
+    let body = &response[split + 4..];
+    Ok((
+        code,
+        if body.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(body)?
+        },
+    ))
+}
+#[tokio::test]
+async fn native_management_controls_real_source_and_listener_transports() -> TestResult {
+    let mut settings = config();
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
+    settings.mounts[0].listener_limit = Some(1);
+    settings.trusted_proxies = vec!["127.0.0.1/32".into()];
+    let server = TestServer::start(settings).await?;
+    let response = request(
+        server.admin,
+        b"GET /api/server HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(response.starts_with(b"HTTP/1.1 401"));
+    assert_eq!(
+        management(&server, "GET", "/api/server").await?.1["name"],
+        "Quikcast"
+    );
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut client = TcpStream::connect(server.address).await?;
+    client.write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nUser-Agent: Management Test\r\nX-Forwarded-For: 203.0.113.10\r\nIcy-Metadata: 1\r\n\r\n").await?;
+    let headers = String::from_utf8(head(&mut client).await?)?;
+    assert!(headers.to_lowercase().contains("server: quikcast"));
+    assert!(headers.to_lowercase().contains("icy-metaint: 16000"));
+    let rejection = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(rejection.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(metric(&server.metrics, "admission_rejections_total"), 2); // unauthorized API + local limit
+    encoder.write_all(&AUDIO[..4096]).await?;
+    let mut audio = vec![0; 4096];
+    client.read_exact(&mut audio).await?;
+    assert_eq!(audio, &AUDIO[..4096]);
+    let (_, page) = management(
+        &server,
+        "GET",
+        "/api/listeners?mount=%2Fstation.mp3&limit=1",
+    )
+    .await?;
+    let record = &page["items"][0];
+    let id = record["id"].as_str().ok_or("id")?;
+    assert_eq!(record["connection"]["client_ip"], "203.0.113.10");
+    assert_eq!(record["connection"]["user_agent"], "Management Test");
+    assert_eq!(record["icy_metadata"], true);
+    assert_eq!(record["bytes_sent"], 4096);
+    let mount = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(mount["bytes_served"], 4096);
+    assert_eq!(
+        mount["source"]["source_metadata"]["declared_sample_rate_hz"],
+        44100
+    );
+    assert_eq!(
+        management(&server, "DELETE", &format!("/api/listeners/{id}"))
+            .await?
+            .0,
+        204
+    );
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), client.read_to_end(&mut end)).await??;
+    assert_eq!(
+        management(&server, "GET", &format!("/api/listeners/{id}"))
+            .await?
+            .0,
+        404
+    );
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    let mut next = listener(&server).await?;
+    let source_info = management(&server, "GET", "/api/sources/station.mp3")
+        .await?
+        .1;
+    let generation = source_info["generation"].as_u64().ok_or("generation")?;
+    assert_eq!(
+        management(
+            &server,
+            "DELETE",
+            &format!("/api/sources/station.mp3?generation={generation}")
+        )
+        .await?
+        .0,
+        204
+    );
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), next.read_to_end(&mut end)).await??;
+    let mut source_end = Vec::new();
+    timeout(Duration::from_secs(2), encoder.read_to_end(&mut source_end)).await??;
+    until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    let _reconnected = source(&server, "SOURCE", "ICE/1.0").await?;
+    assert_eq!(
+        management(
+            &server,
+            "DELETE",
+            &format!("/api/sources/station.mp3?generation={generation}")
+        )
+        .await?
+        .0,
+        409
+    );
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    assert_eq!(
+        management(&server, "GET", "/api/stats").await?.1["active_listeners"],
+        0
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn administrative_disconnect_cancels_framed_source_body() -> TestResult {
+    let mut settings = config();
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
+    let server = TestServer::start(settings).await?;
+    let mut encoder = TcpStream::connect(server.address).await?;
+    encoder
+        .write_all(
+            source_head(
+                "PUT",
+                "HTTP/1.1",
+                "Transfer-Encoding: chunked\r\nExpect: 100-continue\r\n",
+            )
+            .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.1 100"));
+    // Inspection is the explicit admission observation; no timing sleep determines the race.
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if !management(&server, "GET", "/api/sources/station.mp3")
+                .await?
+                .1
+                .is_null()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await??;
+    assert_eq!(
+        management(&server, "DELETE", "/api/sources/station.mp3")
+            .await?
+            .0,
+        204
+    );
+    let mut response = Vec::new();
+    timeout(Duration::from_secs(2), encoder.read_to_end(&mut response)).await??;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert!(
+        server
+            .metrics
+            .render(true)
+            .contains("source_disconnects_total{reason=\"administrative_disconnect\"} 1")
+    );
+    assert_eq!(
+        management(&server, "GET", "/api/sources/station.mp3")
+            .await?
+            .1,
+        serde_json::Value::Null
+    );
+    server.stop().await
+}
+
+fn drain_settings() -> Config {
+    let mut settings = config();
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
+    settings
+}
+async fn observe_metric(metrics: &Metrics, name: &str, expected: u64) -> TestResult {
+    timeout(Duration::from_secs(2), async {
+        while metric(metrics, name) != expected {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_preserves_streams_inspection_health_and_administrative_controls() -> TestResult {
+    let server = TestServer::start(drain_settings()).await?;
+    assert!(
+        request(
+            server.admin,
+            b"GET /health/ready HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut first = listener(&server).await?;
+    let mut second = listener(&server).await?;
+    // TCP connections/request lines existed before drain; neither has completed admission.
+    let mut pending_listener = TcpStream::connect(server.address).await?;
+    pending_listener
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\n")
+        .await?;
+    let mut pending_source = TcpStream::connect(server.address).await?;
+    pending_source
+        .write_all(b"SOURCE /other.mp3 HTTP/1.0\r\n")
+        .await?;
+    let initial = management(&server, "GET", "/api/server").await?.1;
+    assert_eq!(initial["state"], "accepting");
+    assert!(initial["drain_started_at"].is_null());
+    let (status, drained) = management(&server, "POST", "/api/server/drain").await?;
+    assert_eq!(status, 200);
+    assert_eq!(drained["state"], "draining");
+    let duplicate = management(&server, "POST", "/api/server/drain").await?.1;
+    assert_eq!(drained["drain_started_at"], duplicate["drain_started_at"]);
+    pending_listener
+        .write_all(b"Host: localhost\r\n\r\n")
+        .await?;
+    assert!(
+        head(&mut pending_listener)
+            .await?
+            .starts_with(b"HTTP/1.1 503")
+    );
+    pending_source
+        .write_all(
+            format!(
+                "Authorization: Basic {}\r\nContent-Type: audio/mpeg\r\n\r\n",
+                auth(&format!("{SECRET}-other"))
+            )
+            .as_bytes(),
+        )
+        .await?;
+    assert!(
+        head(&mut pending_source)
+            .await?
+            .starts_with(b"HTTP/1.0 503")
+    );
+    let rejection = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(rejection.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(response_body(&rejection)?, b"Server draining\n");
+    let rejected_framed = source_head("PUT", "HTTP/1.1", "Content-Length: 0\r\n");
+    assert!(
+        request(server.address, rejected_framed.as_bytes())
+            .await?
+            .starts_with(b"HTTP/1.1 503")
+    );
+    let before_health = metric(&server.metrics, "drain_rejections_total");
+    assert_eq!(before_health, 4);
+    let readiness = request(
+        server.admin,
+        b"GET /health/ready HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(readiness.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(response_body(&readiness)?, b"Server draining\n");
+    assert!(
+        request(
+            server.admin,
+            b"GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    let metrics = request(
+        server.admin,
+        b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(response_body(&metrics)?).contains("ready 0\n"));
+    assert_eq!(
+        metric(&server.metrics, "drain_rejections_total"),
+        before_health
+    );
+    for path in [
+        "/api/server",
+        "/api/stats",
+        "/api/mounts",
+        "/api/mounts/station.mp3",
+        "/api/sources/station.mp3",
+        "/api/listeners?mount=%2Fstation.mp3",
+    ] {
+        assert_eq!(management(&server, "GET", path).await?.0, 200);
+    }
+    assert_eq!(
+        management(&server, "GET", "/api/stats").await?.1["drain_rejections"],
+        4
+    );
+    assert_eq!(
+        management(&server, "GET", "/api/mounts/station.mp3")
+            .await?
+            .1["state"],
+        "draining"
+    );
+    encoder.write_all(&AUDIO[..4096]).await?;
+    for client in [&mut first, &mut second] {
+        let mut bytes = vec![0; 4096];
+        timeout(Duration::from_secs(2), client.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, &AUDIO[..4096]);
+    }
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    assert_eq!(metric(&server.metrics, "active_listeners"), 2);
+    let page = management(&server, "GET", "/api/listeners?mount=%2Fstation.mp3")
+        .await?
+        .1;
+    let id = page["items"][0]["id"].as_str().ok_or("listener ID")?;
+    assert_eq!(
+        management(&server, "GET", &format!("/api/listeners/{id}"))
+            .await?
+            .0,
+        200
+    );
+    assert_eq!(
+        management(&server, "DELETE", &format!("/api/listeners/{id}"))
+            .await?
+            .0,
+        204
+    );
+    observe_metric(&server.metrics, "active_listeners", 1).await?;
+    assert_eq!(
+        management(&server, "DELETE", "/api/sources/station.mp3")
+            .await?
+            .0,
+        204
+    );
+    for client in [&mut first, &mut second, &mut encoder] {
+        let mut remaining = Vec::new();
+        timeout(Duration::from_secs(2), client.read_to_end(&mut remaining)).await??;
+    }
+    observe_metric(&server.metrics, "active_sources", 0).await?;
+    observe_metric(&server.metrics, "active_listeners", 0).await?;
+    server.stop().await
+}
+
+#[tokio::test]
+async fn graceful_shutdown_while_draining_cleans_active_leases() -> TestResult {
+    let server = TestServer::start(drain_settings()).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut client = listener(&server).await?;
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    assert_eq!(metric(&server.metrics, "active_listeners"), 1);
+    let metrics = server.metrics.clone();
+    server.stop().await?;
+    let mut end = Vec::new();
+    client.read_to_end(&mut end).await?;
+    encoder.read_to_end(&mut end).await?;
+    assert!(
+        metrics
+            .render(false)
+            .contains("source_disconnects_total{reason=\"shutdown\"} 1")
+    );
+    assert!(
+        metrics
+            .render(false)
+            .contains("listeners_disconnected_total{reason=\"shutdown\"} 1")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_hls_option_a_rejects_new_mutations_but_finishes_admitted_upload() -> TestResult {
+    let mut settings = drain_settings();
+    settings.hls = Some(hls_settings());
+    let server = TestServer::start(settings).await?;
+    let path = "/internal/v1/hls/streams/drain";
+    let stream = generation(&hls_api(&server, "PUT", path, None, None, None, b"", "").await?)?;
+    let rendpath = format!("{path}/renditions/aac");
+    let rendition = generation(
+        &hls_api(
+            &server,
+            "PUT",
+            &rendpath,
+            Some(stream),
+            None,
+            Some("application/json"),
+            br#"{"target_duration":3,"window_segments":6,"bandwidth":96000,"codecs":"mp4a.40.2"}"#,
+            "",
+        )
+        .await?,
+    )?;
+    let segment = include_bytes!("../fixtures/hls/tone-0.ts");
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/segments/0"),
+            Some(stream),
+            Some(rendition),
+            Some("video/mp2t"),
+            segment,
+            "X-HLS-Duration-Ms: 2000\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 201")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/publication"),
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            &description(0, 0, 0, false),
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    let mut upload = TcpStream::connect(server.admin).await?;
+    let upload_head = format!(
+        "PUT {rendpath}/segments/1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\n\r\n",
+        STANDARD.encode(format!("hls:{HLS_SECRET}")),
+        segment.len()
+    );
+    upload.write_all(upload_head.as_bytes()).await?;
+    upload.write_all(&segment[..188]).await?;
+    observe_metric(&server.metrics, "hls_active_uploads", 1).await?;
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    upload.write_all(&segment[188..]).await?;
+    assert!(head(&mut upload).await?.starts_with(b"HTTP/1.1 201"));
+    observe_metric(&server.metrics, "hls_active_uploads", 0).await?;
+    let requests = [
+        ("PUT", "/internal/v1/hls/streams/new".to_owned(), None, None),
+        ("PUT", format!("{path}/renditions/new"), Some(stream), None),
+        (
+            "PUT",
+            format!("{rendpath}/segments/2"),
+            Some(stream),
+            Some(rendition),
+        ),
+        (
+            "PUT",
+            format!("{rendpath}/publication"),
+            Some(stream),
+            Some(rendition),
+        ),
+        ("PUT", format!("{path}/master"), Some(stream), None),
+        (
+            "POST",
+            format!("{rendpath}/end"),
+            Some(stream),
+            Some(rendition),
+        ),
+        ("DELETE", rendpath.clone(), Some(stream), Some(rendition)),
+        ("POST", format!("{path}/end"), Some(stream), None),
+        ("DELETE", path.to_owned(), Some(stream), None),
+    ];
+    for (method, path, sg, rg) in requests {
+        let response = hls_api(&server, method, &path, sg, rg, None, b"", "").await?;
+        assert!(
+            response.starts_with(b"HTTP/1.1 503"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+        assert_eq!(response_body(&response)?, b"Server draining\n");
+    }
+    assert_eq!(metric(&server.metrics, "drain_rejections_total"), 9);
+    assert!(
+        hls_api(&server, "GET", path, None, None, None, b"", "")
+            .await?
+            .starts_with(b"HTTP/1.1 200")
+    );
+    for api in [
+        "/api/hls",
+        "/api/hls/drain",
+        "/api/hls/drain/renditions",
+        "/api/hls/drain/renditions/aac",
+    ] {
+        assert_eq!(management(&server, "GET", api).await?.0, 200);
+    }
+    let current = management(&server, "GET", "/api/hls/drain/renditions/aac")
+        .await?
+        .1;
+    assert_eq!(current["state"], "active");
+    assert_eq!(current["retained_segment_count"], 2);
+    assert_eq!(current["playlist_revision"], 1);
+    let playlist = request(
+        server.address,
+        b"GET /hls/drain/aac/index.m3u8 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(playlist.starts_with(b"HTTP/1.1 200"));
+    assert!(response_body(&playlist)?.starts_with(b"#EXTM3U"));
+    for sequence in 0..2 {
+        let response = request(
+            server.address,
+            format!(
+                "GET /hls/drain/aac/{rendition}-{sequence}.ts HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await?;
+        assert_eq!(response_body(&response)?, segment);
+    }
+    server.stop().await
 }

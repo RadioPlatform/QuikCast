@@ -19,6 +19,7 @@ pub(crate) struct Head {
     pub headers: HeaderMap,
     pub framing: Framing,
     pub expect: bool,
+    pub connection: crate::client::ConnectionInfo,
 }
 pub(crate) struct Preface {
     pub head: Head,
@@ -140,6 +141,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Head, Error> {
         Some(_) => return Err(Error::ExpectationFailed),
     };
     Ok(Head {
+        connection: crate::client::ConnectionInfo::default(),
         method,
         path,
         query: target
@@ -204,6 +206,7 @@ pub(crate) fn canonical_path(target: &str) -> Result<String, Error> {
 pub(crate) struct SourceMetadata {
     pub headers: HeaderMap,
     pub media: crate::media::Media,
+    pub connection: crate::client::ConnectionInfo,
 }
 impl SourceMetadata {
     pub(crate) fn from_headers(source: &HeaderMap) -> Result<Self, Error> {
@@ -242,6 +245,7 @@ impl SourceMetadata {
         Ok(Self {
             headers,
             media: crate::media::Media::Mp3,
+            connection: crate::client::ConnectionInfo::default(),
         })
     }
 }
@@ -319,6 +323,57 @@ mod tests {
                 proptest::prop_assert!(head.path.len() <= 2048);
                 let _ = SourceMetadata::from_headers(&head.headers);
             }
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct StationMetadata {
+    name: Option<String>,
+    description: Option<String>,
+    genre: Option<String>,
+    url: Option<String>,
+    public: Option<bool>,
+    declared_bitrate_kbps: Option<u32>,
+    declared_sample_rate_hz: Option<u32>,
+    declared_channels: Option<u32>,
+}
+impl SourceMetadata {
+    pub(crate) fn station(&self) -> StationMetadata {
+        let text = |key: &str| {
+            self.headers
+                .get(key)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let declared = |key: &str| {
+            self.headers
+                .get("ice-audio-info")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| {
+                    s.split(';').find_map(|member| {
+                        let (k, v) = member.split_once('=')?;
+                        if k.trim().eq_ignore_ascii_case(key) {
+                            v.trim().parse::<u32>().ok().filter(|n| *n > 0)
+                        } else {
+                            None
+                        }
+                    })
+                })
+        };
+        StationMetadata {
+            name: text("icy-name"),
+            description: text("icy-description"),
+            genre: text("icy-genre"),
+            url: text("icy-url"),
+            public: text("icy-pub").and_then(|s| match s.as_str() {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            }),
+            declared_bitrate_kbps: text("icy-br").and_then(|s| s.parse().ok()),
+            declared_sample_rate_hz: declared("samplerate"),
+            declared_channels: declared("channels"),
         }
     }
 }

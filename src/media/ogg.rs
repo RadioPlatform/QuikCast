@@ -119,6 +119,13 @@ impl Ogg {
         }
         Ok(())
     }
+    pub(crate) fn codec(&self) -> Option<&'static str> {
+        match self.codec {
+            Some(Codec::Vorbis) => Some("vorbis"),
+            Some(Codec::Opus) => Some("opus"),
+            None => None,
+        }
+    }
     pub(crate) fn finish(&self) -> Result<(), Error> {
         if !self.page.is_empty() || self.codec.is_none() || !self.ready() || self.continued {
             Err(Error::MalformedMedia)

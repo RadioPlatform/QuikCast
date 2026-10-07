@@ -12,7 +12,10 @@ getrandom = "0.4"
 http = "1"
 http-body-util = "0.1"
 httparse = "1"
-hyper = { version = "1", features = ["server", "http1"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hickory-resolver = { version = "0.25", default-features = false, features = ["system-config", "tokio"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,4 +39,3 @@ unsafe_code = "forbid"
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
-

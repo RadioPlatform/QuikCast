@@ -16,6 +16,9 @@ impl Budget {
             limit,
         })
     }
+    pub(super) fn limit(&self) -> usize {
+        self.limit
+    }
     fn take(&self, n: usize) -> Result<(), Error> {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {

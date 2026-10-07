@@ -3,6 +3,12 @@
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
 log_filter = "quikcast=info"
+# Honor X-Forwarded-For only from explicitly trusted infrastructure (optional).
+# trusted_proxies = ["127.0.0.1/32"]
+
+# Native management is fail-closed without this dedicated generated secret.
+# [management]
+# token_file = "secrets/management-token"
 
 [limits]
 ring_bytes = 4194304
@@ -13,6 +19,7 @@ max_handshakes = 128
 max_listeners = 10000
 listeners_per_mount = 10000
 retained_audio_budget = 1073741824
+relay_allocation_budget = 33554432 # 2 MiB reserved per relay; at most 16 relays.
 header_timeout_ms = 5000
 source_timeout_ms = 10000
 write_timeout_ms = 10000
@@ -22,6 +29,7 @@ shutdown_timeout_ms = 10000
 path = "/radio.mp3"
 username = "source"
 secret_file = "secrets/radio-source"
+# listener_limit = 500 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.
 
 # Optional, independent MPEG-TS HLS. Use a DIFFERENT machine secret from sources.
 # [hls]
@@ -36,3 +44,19 @@ secret_file = "secrets/radio-source"
 # rendition_budget = 134217728
 # allocation_budget = 536870912
 # cors_origin = "https://player.example" # Omit to disable CORS.
+
+# Optional continuous relay, dedicated to a configured mount above.
+# Encoder claims on that mount reject even while the relay is stopped.
+# [[relays]]
+# mount = "/radio.mp3"
+# url = "https://origin.example/live.mp3"
+# username = "remote-user" # Omit both auth fields for a public upstream.
+# secret_file = "secrets/upstream-password"
+# enabled = true
+# connect_timeout_ms = 10000
+# header_timeout_ms = 5000
+# audio_timeout_ms = 10000
+# initial_backoff_ms = 1000
+# max_backoff_ms = 60000
+# stable_connection_ms = 30000
+# jitter_percent = 20

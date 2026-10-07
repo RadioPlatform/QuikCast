@@ -23,9 +23,13 @@ pub(crate) struct Monitor {
     generation: Arc<Generation>,
     position: Arc<AtomicU64>,
     reason: Arc<AtomicU8>,
+    cancelled: tokio_util::sync::CancellationToken,
 }
 impl Monitor {
     pub(crate) fn check(&self) -> Option<DisconnectReason> {
+        if self.cancelled.is_cancelled() {
+            return Some(DisconnectReason::AdministrativeDisconnect);
+        }
         if self.generation.cancelled.is_cancelled() {
             return Some(DisconnectReason::SourceDisconnected);
         }
@@ -39,7 +43,15 @@ impl Monitor {
         }
     }
     pub(crate) fn stop(&self, reason: DisconnectReason) {
-        self.reason.store(reason as u8, Ordering::Relaxed);
+        let _ = self
+            .reason
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                if old == DisconnectReason::AdministrativeDisconnect as u8 {
+                    None
+                } else {
+                    Some(reason as u8)
+                }
+            });
     }
 }
 pub(crate) type Observation = Arc<Mutex<Option<Monitor>>>;
@@ -70,6 +82,7 @@ impl AudioBody {
             generation: lease.generation.clone(),
             position: lease.position.clone(),
             reason: lease.reason.clone(),
+            cancelled: lease.record.cancelled.clone(),
         };
         if let Ok(mut current) = observation.lock() {
             *current = Some(monitor);
@@ -110,6 +123,9 @@ impl Body for AudioBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if self.lease.record.cancelled.is_cancelled() {
+            return Poll::Ready(None);
+        }
         if self.lease.generation.cancelled.is_cancelled() {
             self.lease.reason.store(
                 DisconnectReason::SourceDisconnected as u8,

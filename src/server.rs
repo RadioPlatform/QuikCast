@@ -34,16 +34,23 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
     pub mounts: HashMap<String, Arc<Mount>>,
+    pub(crate) relays: std::collections::BTreeMap<String, Arc<crate::relay::Relay>>,
+    relay_transport: Option<Arc<crate::relay::transport::Transport>>,
     pub hls: Option<crate::hls::Hls>,
     pub limits: Limits,
     pub metrics: Arc<Metrics>,
     pub shutdown: CancellationToken,
+    pub(crate) lifecycle: Arc<crate::lifecycle::Lifecycle>,
     listeners: Arc<Semaphore>,
+    pub(crate) management: Option<crate::auth::Bearer>,
+    pub(crate) trusted_proxies: Vec<crate::client::Network>,
+    pub(crate) started: std::time::Instant,
+    pub(crate) started_at: u64,
 }
 pub struct Server {
     listen: SocketAddr,
     admin_listen: SocketAddr,
-    runtime: Arc<Runtime>,
+    pub(crate) runtime: Arc<Runtime>,
 }
 pub struct BoundServer {
     public: TcpListener,
@@ -55,7 +62,18 @@ impl Server {
     /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
     pub fn new(config: Config) -> Result<Self, Error> {
         config.validate()?;
+        let management = config
+            .management
+            .as_ref()
+            .map(|m| m.credential())
+            .transpose()?;
+        let trusted_proxies = config
+            .trusted_proxies
+            .iter()
+            .map(|p| crate::client::Network::parse(p))
+            .collect::<Result<Vec<_>, _>>()?;
         let metrics = Arc::new(Metrics::default());
+        let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
         let mut mounts = HashMap::with_capacity(config.mounts.len());
         for mount in &config.mounts {
             mounts.insert(
@@ -63,14 +81,21 @@ impl Server {
                 Arc::new(Mount::new(
                     mount.path.clone(),
                     mount.credential()?,
-                    config.limits.clone(),
+                    {
+                        let mut limits = config.limits.clone();
+                        if let Some(limit) = mount.listener_limit {
+                            limits.listeners_per_mount = limit;
+                        }
+                        limits
+                    },
                     metrics.clone(),
+                    lifecycle.clone(),
                 )),
             );
         }
         let hls = config
             .hls
-            .map(|config| crate::hls::Hls::new(config, metrics.clone()))
+            .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
             .transpose()?;
         if let Some(hls) = &hls
             && mounts
@@ -81,13 +106,32 @@ impl Server {
                 "HLS and source scopes require different machine secrets",
             ));
         }
+        let mut relays = std::collections::BTreeMap::new();
+        for relay in config.relays {
+            relays.insert(
+                relay.mount.clone(),
+                Arc::new(crate::relay::Relay::new(relay)?),
+            );
+        }
+        let relay_transport = if relays.is_empty() {
+            None
+        } else {
+            Some(Arc::new(crate::relay::transport::Transport::new()?))
+        };
         let runtime = Arc::new(Runtime {
+            relays,
+            relay_transport,
             hls,
             mounts,
+            management,
+            trusted_proxies,
+            started: std::time::Instant::now(),
+            started_at: crate::management::unix_ms(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
             shutdown: CancellationToken::new(),
+            lifecycle,
         });
         Ok(Self {
             listen: config.listen,
@@ -126,6 +170,16 @@ impl BoundServer {
         let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
         let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
         let mut tasks = JoinSet::new();
+        let own = [self.public.local_addr()?, self.admin.local_addr()?];
+        if let Some(transport) = &self.runtime.relay_transport {
+            for relay in self.runtime.relays.values() {
+                tasks.spawn(
+                    relay
+                        .clone()
+                        .run(self.runtime.clone(), transport.clone(), own),
+                );
+            }
+        }
         let mut accept_error = None;
         let mut maintenance = interval(Duration::from_secs(1));
         maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -220,7 +274,12 @@ fn accept(
     tasks.spawn(async move {
         let _connection = connection;
         tracing::debug!(remote_ip=%peer.ip(),"connection accepted");
-        handle(socket, admin, runtime, handshake).await
+        runtime
+            .metrics
+            .active_connections
+            .fetch_add(1, Ordering::Relaxed);
+        let _active = ConnectionCount(runtime.metrics.clone());
+        handle(socket, admin, runtime, handshake, peer).await
     });
 }
 
@@ -235,6 +294,9 @@ pub(crate) fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<Htt
         CONTENT_TYPE,
         http::HeaderValue::from_static("text/plain; charset=utf-8"),
     );
+    response
+        .headers_mut()
+        .insert("server", http::HeaderValue::from_static("Quikcast"));
     response
 }
 pub(crate) fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpBody> {
@@ -262,7 +324,7 @@ pub(crate) async fn write_error<W: tokio::io::AsyncWrite + Unpin>(
     };
     let status = error.status();
     let response = format!(
-        "HTTP/1.0 {} {}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{challenge}\r\n{body}",
+        "HTTP/1.0 {} {}\r\nServer: Quikcast\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{challenge}\r\n{body}",
         status.as_u16(),
         status.canonical_reason().unwrap_or("Error"),
         body.len()
@@ -281,9 +343,15 @@ async fn handle(
     admin: bool,
     runtime: Arc<Runtime>,
     handshake: OwnedSemaphorePermit,
+    peer: SocketAddr,
 ) -> Result<(), Error> {
     socket.set_nodelay(true)?;
-    let preface = tokio::select! {
+    runtime
+        .metrics
+        .active_handshakes
+        .fetch_add(1, Ordering::Relaxed);
+    let handshaking = HandshakeCount(runtime.metrics.clone());
+    let mut preface = tokio::select! {
         biased;
         _=runtime.shutdown.cancelled()=>return Ok(()),
         result=timeout(Duration::from_millis(runtime.limits.header_timeout_ms),protocol::preface(&mut socket))=>match result {
@@ -294,6 +362,9 @@ async fn handle(
         }
     };
     drop(handshake);
+    drop(handshaking);
+    preface.head.connection =
+        crate::client::connection(peer, &preface.head.headers, &runtime.trusted_proxies);
     let progress = Arc::new(WriteProgress::new(runtime.metrics.clone()));
     if !admin
         && !preface.head.path.starts_with("/internal/")
@@ -373,6 +444,9 @@ async fn route(
     observation: Observation,
     progress: Arc<WriteProgress>,
 ) -> Response<HttpBody> {
+    if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
+        return crate::management::route(&head, &runtime);
+    }
     if head.path.starts_with("/hls/") || head.path.starts_with("/internal/") {
         return match &runtime.hls {
             Some(hls) => hls.route(request, &head, admin, &progress).await,
@@ -386,10 +460,18 @@ async fn route(
         if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
             return error_response(&Error::MalformedRequest, &runtime.metrics);
         }
-        let ready = !runtime.shutdown.is_cancelled();
+        let ready = !runtime.shutdown.is_cancelled() && !runtime.lifecycle.is_draining();
         let mut response = match head.path.as_str() {
             "/health/live" => finite(StatusCode::OK, "live\n"),
             "/health/ready" if ready => finite(StatusCode::OK, "ready\n"),
+            "/health/ready"
+                if runtime.lifecycle.is_draining() && !runtime.shutdown.is_cancelled() =>
+            {
+                finite(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Error::ServerDraining.public_message(),
+                )
+            }
             "/health/ready" => error_response(&Error::ShuttingDown, &runtime.metrics),
             "/metrics" => {
                 let mut response = finite(StatusCode::OK, runtime.metrics.render(ready));
@@ -437,11 +519,19 @@ async fn route(
             Err(error) => return error_response(&error, &runtime.metrics),
         }
     } else {
-        let lease = match mount.listener(&runtime.listeners) {
+        let lease = match mount.listener_with_context(
+            &runtime.listeners,
+            head.connection.clone(),
+            progress.bytes.clone(),
+            icy,
+        ) {
             Ok(lease) => lease,
             Err(error) => return error_response(&error, &runtime.metrics),
         };
         let media = lease.generation.metadata.media;
+        if let Ok(mut counter) = progress.mount_bytes.lock() {
+            *counter = Some(mount.bytes_served.clone());
+        }
         let mut headers = lease.generation.metadata.headers.clone();
         headers.insert(
             CONTENT_TYPE,
@@ -481,6 +571,9 @@ async fn route(
             .insert("icy-metaint", http::HeaderValue::from_static("16000"));
     }
     response
+        .headers_mut()
+        .insert("server", http::HeaderValue::from_static("Quikcast"));
+    response
 }
 
 fn metadata_update(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
@@ -516,6 +609,19 @@ fn method_not_allowed(allow: &'static str) -> Response<HttpBody> {
     response
 }
 
+struct ConnectionCount(Arc<Metrics>);
+impl Drop for ConnectionCount {
+    fn drop(&mut self) {
+        self.0.active_connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+struct HandshakeCount(Arc<Metrics>);
+impl Drop for HandshakeCount {
+    fn drop(&mut self) {
+        self.0.active_handshakes.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,6 +633,7 @@ mod tests {
             username: "source".into(),
             secret: Some("0123456789abcdef".into()),
             secret_file: None,
+            listener_limit: None,
         });
         let server = Server::new(config)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
@@ -537,7 +644,13 @@ mod tests {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::CapacityExhausted)?;
-        let future = handle(socket, false, server.runtime, permit);
+        let future = handle(
+            socket,
+            false,
+            server.runtime,
+            permit,
+            ([127, 0, 0, 1], 1234).into(),
+        );
         let size = std::mem::size_of_val(&future);
         println!("connection_future_bytes={size}");
         assert!(size <= 64 * 1024);

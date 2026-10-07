@@ -9,6 +9,13 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) relay_attempts: AtomicU64,
+    pub(crate) relay_connections: AtomicU64,
+    pub(crate) relay_reconnects: AtomicU64,
+    pub(crate) relay_failures: AtomicU64,
+    pub(crate) relay_body_bytes: AtomicU64,
+    pub(crate) relay_audio_bytes: AtomicU64,
+    pub(crate) relay_metadata_rejections: AtomicU64,
     pub(crate) hls_requests: AtomicU64,
     pub(crate) hls_rejections: AtomicU64,
     pub(crate) hls_allocated: AtomicU64,
@@ -27,10 +34,16 @@ pub struct Metrics {
     pub(crate) audio_allocated: AtomicU64,
     pub(crate) metadata_updates: AtomicU64,
     pub(crate) errors: AtomicU64,
+    pub(crate) authentication_failures: AtomicU64,
+    pub(crate) active_connections: AtomicU64,
+    pub(crate) active_handshakes: AtomicU64,
+    pub(crate) hls_conflicts: AtomicU64,
+    pub(crate) hls_segments_served: AtomicU64,
     pub(crate) log_dropped: AtomicU64,
     pub(crate) admission_rejections: AtomicU64,
-    listener_reasons: [AtomicU64; 8],
-    source_reasons: [AtomicU64; 8],
+    pub(crate) drain_rejections: AtomicU64,
+    listener_reasons: [AtomicU64; 9],
+    source_reasons: [AtomicU64; 9],
     auth_buckets: [AtomicU64; 7],
     auth_count: AtomicU64,
     auth_sum_us: AtomicU64,
@@ -39,9 +52,22 @@ pub struct Metrics {
 impl Metrics {
     pub(crate) fn rejected(&self, error: &Error) {
         self.errors.fetch_add(1, Ordering::Relaxed);
+        if matches!(error, Error::ServerDraining) {
+            self.drain_rejections.fetch_add(1, Ordering::Relaxed);
+        }
+        if matches!(error, Error::Unauthorized) {
+            self.authentication_failures.fetch_add(1, Ordering::Relaxed);
+        }
+        if matches!(error, Error::HlsConflict) {
+            self.hls_conflicts.fetch_add(1, Ordering::Relaxed);
+        }
         if matches!(
             error,
-            Error::CapacityExhausted | Error::DuplicateSource | Error::Unauthorized
+            Error::ServerDraining
+                | Error::CapacityExhausted
+                | Error::ListenerLimitReached
+                | Error::DuplicateSource
+                | Error::Unauthorized
         ) {
             self.admission_rejections.fetch_add(1, Ordering::Relaxed);
         }
@@ -68,10 +94,45 @@ impl Metrics {
         self.auth_count.fetch_add(1, Ordering::Relaxed);
         self.auth_sum_us.fetch_add(us, Ordering::Relaxed);
     }
+    pub(crate) fn slow_consumers(&self) -> u64 {
+        self.listener_reasons[DisconnectReason::SlowConsumer as usize].load(Ordering::Relaxed)
+    }
     pub fn render(&self, ready: bool) -> String {
         let get = |value: &AtomicU64| value.load(Ordering::Relaxed);
         let mut out = String::with_capacity(4096);
         for (name, value, kind) in [
+            ("relay_attempts_total", get(&self.relay_attempts), "counter"),
+            (
+                "relay_connections_total",
+                get(&self.relay_connections),
+                "counter",
+            ),
+            (
+                "relay_reconnects_total",
+                get(&self.relay_reconnects),
+                "counter",
+            ),
+            ("relay_failures_total", get(&self.relay_failures), "counter"),
+            (
+                "relay_response_body_bytes_total",
+                get(&self.relay_body_bytes),
+                "counter",
+            ),
+            (
+                "relay_audio_bytes_total",
+                get(&self.relay_audio_bytes),
+                "counter",
+            ),
+            (
+                "relay_metadata_rejections_total",
+                get(&self.relay_metadata_rejections),
+                "counter",
+            ),
+            (
+                "drain_rejections_total",
+                get(&self.drain_rejections),
+                "counter",
+            ),
             ("hls_requests_total", get(&self.hls_requests), "counter"),
             ("hls_rejections_total", get(&self.hls_rejections), "counter"),
             (

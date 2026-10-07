@@ -60,6 +60,9 @@ pub(super) struct RenditionState {
     pub expired_floor: Option<u64>,
     pub retired: Vec<u64>,
     discontinuity_sequence: u64,
+    retained_bytes: u64,
+    last_segment_ingest_at: Option<u64>,
+    last_playlist_publication_at: Option<u64>,
 }
 pub(super) struct Stream {
     pub generation: u64,
@@ -91,6 +94,7 @@ struct Registry {
 }
 pub(crate) struct Hls {
     pub(super) config: HlsConfig,
+    pub(super) lifecycle: Arc<crate::lifecycle::Lifecycle>,
     pub(super) credential: Credential,
     pub(super) global: Arc<Budget>,
     pub(super) metrics: Arc<Metrics>,
@@ -112,7 +116,11 @@ impl std::fmt::Write for Writer {
     }
 }
 impl Hls {
-    pub(crate) fn new(mut config: HlsConfig, metrics: Arc<Metrics>) -> Result<Self, Error> {
+    pub(crate) fn new(
+        mut config: HlsConfig,
+        metrics: Arc<Metrics>,
+        lifecycle: Arc<crate::lifecycle::Lifecycle>,
+    ) -> Result<Self, Error> {
         let credential = config.credential()?;
         config.secret = None;
         config.secret_file = None;
@@ -127,6 +135,7 @@ impl Hls {
             uploads: Arc::new(tokio::sync::Semaphore::new(config.max_uploads)),
             mutations: Arc::new(tokio::sync::Semaphore::new(8)),
             config,
+            lifecycle,
             credential,
             global,
             metrics,
@@ -319,6 +328,9 @@ impl Hls {
                     expired_floor: None,
                     retired,
                     discontinuity_sequence: 0,
+                    retained_bytes: 0,
+                    last_segment_ingest_at: None,
+                    last_playlist_publication_at: None,
                 }),
             }),
         );
@@ -353,6 +365,7 @@ impl Hls {
         if state.segments.len() + state.retired.len() >= self.config.max_segments {
             return Err(Error::CapacityExhausted);
         }
+        state.retained_bytes += bytes.len() as u64;
         state.segments.insert(
             sequence,
             Segment {
@@ -365,6 +378,7 @@ impl Hls {
                 expires: Instant::now() + Duration::from_secs(30),
             },
         );
+        state.last_segment_ingest_at = Some(crate::management::unix_ms());
         count(&self.metrics.hls_segments);
         Ok(())
     }
@@ -504,6 +518,7 @@ impl Hls {
         state.revision = revision;
         state.discontinuity_sequence = discontinuity_sequence;
         state.ended = input.end;
+        state.last_playlist_publication_at = Some(crate::management::unix_ms());
         count(&self.metrics.hls_publications);
         Ok(revision)
     }
@@ -663,10 +678,14 @@ impl Hls {
                     segments,
                     retired,
                     expired_floor,
+                    retained_bytes,
                     ..
                 } = &mut *media;
                 segments.retain(|sequence, segment| {
                     let keep = segment.advertised || segment.expires > now;
+                    if !keep {
+                        *retained_bytes -= segment.bytes.len() as u64;
+                    }
                     if !keep && expired_floor.is_none_or(|floor| *sequence > floor) {
                         retired.push(*sequence);
                     }
@@ -734,7 +753,11 @@ mod tests {
             ..HlsConfig::default()
         };
         config.validate()?;
-        let hls = Hls::new(config, Arc::new(Metrics::default()))?;
+        let hls = Hls::new(
+            config,
+            Arc::new(Metrics::default()),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        )?;
         let generation = hls.register("station")?;
         let stream = hls.stream("station", Some(generation))?;
         let generation = hls.register_rendition(
@@ -749,6 +772,58 @@ mod tests {
         )?;
         let rendition = hls.rendition(&stream, "aac", Some(generation))?;
         Ok((hls, stream, rendition))
+    }
+    #[test]
+    fn operational_visibility_tracks_publication_and_retention() -> Result<(), Error> {
+        let (hls, stream, rendition) = setup()?;
+        assert_eq!(hls.operational_streams()?.len(), 1);
+        assert_eq!(hls.operational_renditions("station")?.len(), 1);
+        assert!(matches!(
+            hls.operational_stream("missing"),
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(
+            hls.operational_rendition("station", "missing"),
+            Err(Error::NotFound)
+        ));
+        upload(&hls, &rendition, 0)?;
+        hls.publish(&rendition, publication(0, 0, 0, false))?;
+        let info = hls.operational_rendition("station", "aac")?;
+        assert_eq!(info.state, "active");
+        assert_eq!(info.playlist_revision, 1);
+        assert_eq!(info.media_sequence, Some(0));
+        assert_eq!(info.advertised_segment_count, 1);
+        assert_eq!(info.retained_bytes, 21);
+        assert!(info.last_segment_ingest_at.is_some());
+        assert!(info.last_playlist_publication_at.is_some());
+        assert_eq!(
+            hls.operational_summary()?.retained_bytes,
+            info.retained_bytes
+        );
+        assert!(hls.operational_summary()?.allocation_reserved_bytes > info.retained_bytes);
+        hls.end_rendition(&rendition, 1)?;
+        assert_eq!(hls.operational_rendition("station", "aac")?.state, "ended");
+        assert_eq!(
+            hls.operational_rendition("station", "aac")?
+                .playlist_revision,
+            2
+        );
+        hls.end_stream(&stream)?;
+        assert_eq!(hls.operational_stream("station")?.state, "ended");
+        hls.delete_stream(&stream)?;
+        assert_eq!(hls.operational_stream("station")?.state, "deleted");
+        assert_eq!(
+            hls.operational_rendition("station", "aac")?.state,
+            "deleted"
+        );
+        hls.sweep_at(Instant::now() + Duration::from_secs(60))?;
+        assert_eq!(hls.operational_summary()?.retained_bytes, 0);
+        assert_eq!(
+            hls.operational_rendition("station", "aac")?
+                .retained_segment_count,
+            0
+        );
+        Ok(())
     }
     fn upload(hls: &Hls, rendition: &Rendition, sequence: u64) -> Result<(), Error> {
         let charge = Charge::new(
@@ -1002,5 +1077,140 @@ mod tests {
         drop(reservation);
         hls.publish(&rendition, publication(1, 0, 0, true))?;
         Ok(())
+    }
+}
+
+#[derive(Default, serde::Serialize)]
+pub(crate) struct OperationalSummary {
+    pub stream_count: usize,
+    pub rendition_count: usize,
+    pub retained_bytes: u64,
+    pub allocation_reserved_bytes: u64,
+    pub allocation_budget: usize,
+    pub max_uploads: usize,
+}
+#[derive(serde::Serialize)]
+pub(crate) struct StreamInfo {
+    pub name: String,
+    pub generation: u64,
+    pub state: &'static str,
+    pub playlist_revision: u64,
+    pub rendition_count: usize,
+    pub retained_bytes: u64,
+}
+#[derive(serde::Serialize)]
+pub(crate) struct RenditionInfo {
+    pub name: String,
+    pub generation: u64,
+    pub state: &'static str,
+    pub bandwidth: u32,
+    pub codecs: String,
+    pub target_duration: u32,
+    pub playlist_revision: u64,
+    pub media_sequence: Option<u64>,
+    pub advertised_segment_count: usize,
+    pub retained_segment_count: usize,
+    pub retained_bytes: u64,
+    pub allocation_reserved_bytes: usize,
+    pub allocation_budget: usize,
+    pub last_segment_ingest_at: Option<u64>,
+    pub last_playlist_publication_at: Option<u64>,
+}
+impl Rendition {
+    fn operational(&self, name: &str) -> Result<RenditionInfo, Error> {
+        let state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+        Ok(RenditionInfo {
+            name: name.to_owned(),
+            generation: self.generation,
+            state: if state.deleted {
+                "deleted"
+            } else if state.ended {
+                "ended"
+            } else {
+                "active"
+            },
+            bandwidth: self.bandwidth,
+            codecs: self.codecs.clone(),
+            target_duration: self.target,
+            playlist_revision: state.revision,
+            media_sequence: state.references.first().map(|r| r.sequence),
+            advertised_segment_count: state.references.len(),
+            retained_segment_count: state.segments.len(),
+            retained_bytes: state.retained_bytes,
+            allocation_reserved_bytes: self.budget.used.load(Ordering::Relaxed),
+            allocation_budget: self.budget.limit(),
+            last_segment_ingest_at: state.last_segment_ingest_at,
+            last_playlist_publication_at: state.last_playlist_publication_at,
+        })
+    }
+}
+impl Stream {
+    fn operational(&self, name: &str) -> Result<StreamInfo, Error> {
+        let state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+        let mut bytes = 0;
+        for rendition in state.renditions.values() {
+            bytes += rendition.operational("")?.retained_bytes;
+        }
+        Ok(StreamInfo {
+            name: name.to_owned(),
+            generation: self.generation,
+            state: if state.deleted {
+                "deleted"
+            } else if state.ended {
+                "ended"
+            } else {
+                "active"
+            },
+            playlist_revision: state.revision,
+            rendition_count: state.renditions.len(),
+            retained_bytes: bytes,
+        })
+    }
+}
+impl Hls {
+    pub(crate) fn operational_streams(&self) -> Result<Vec<StreamInfo>, Error> {
+        let index = self.streams.load();
+        let mut items = Vec::with_capacity(index.items.len());
+        for (name, stream) in &index.items {
+            match stream.operational(name) {
+                Ok(info) => items.push(info),
+                Err(Error::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(items)
+    }
+    pub(crate) fn operational_stream(&self, name: &str) -> Result<StreamInfo, Error> {
+        self.stream(name, None)?.operational(name)
+    }
+    pub(crate) fn operational_renditions(&self, name: &str) -> Result<Vec<RenditionInfo>, Error> {
+        let stream = self.stream(name, None)?;
+        let state = stream.state.lock().map_err(|_| Error::StateUnavailable)?;
+        let mut items = Vec::with_capacity(state.renditions.len());
+        for (name, rendition) in &state.renditions {
+            items.push(rendition.operational(name)?);
+        }
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(items)
+    }
+    pub(crate) fn operational_rendition(
+        &self,
+        stream: &str,
+        name: &str,
+    ) -> Result<RenditionInfo, Error> {
+        let stream = self.stream(stream, None)?;
+        self.rendition(&stream, name, None)?.operational(name)
+    }
+    pub(crate) fn operational_summary(&self) -> Result<OperationalSummary, Error> {
+        let streams = self.operational_streams()?;
+        Ok(OperationalSummary {
+            stream_count: streams.len(),
+            rendition_count: streams.iter().map(|s| s.rendition_count).sum(),
+            retained_bytes: streams.iter().map(|s| s.retained_bytes).sum(),
+            allocation_reserved_bytes: self.global.used.load(Ordering::Relaxed) as u64,
+            allocation_budget: self.config.allocation_budget,
+            max_uploads: self.config.max_uploads,
+        })
     }
 }

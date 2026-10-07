@@ -22,10 +22,14 @@ pub enum Error {
     DuplicateSource,
     #[error("HLS publication or identity conflict")]
     HlsConflict,
+    #[error("relay control revision or identity conflict")]
+    RelayConflict,
     #[error("finite request exceeds its byte ceiling")]
     BodyTooLarge,
     #[error("capacity exhausted")]
     CapacityExhausted,
+    #[error("mount listener limit reached")]
+    ListenerLimitReached,
     #[error("malformed encoded media framing")]
     MalformedMedia,
     #[error("unsupported encoded audio format")]
@@ -34,6 +38,8 @@ pub enum Error {
     ExpectationFailed,
     #[error("service is shutting down")]
     ShuttingDown,
+    #[error("server is draining")]
+    ServerDraining,
     #[error("client disconnected")]
     ClientDisconnected,
     #[error("source inactivity deadline exceeded")]
@@ -56,9 +62,12 @@ impl Error {
             Self::HeaderTimeout | Self::SourceTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::DuplicateSource | Self::HlsConflict => StatusCode::CONFLICT,
+            Self::DuplicateSource | Self::HlsConflict | Self::RelayConflict => StatusCode::CONFLICT,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::CapacityExhausted | Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
+            Self::CapacityExhausted
+            | Self::ListenerLimitReached
+            | Self::ShuttingDown
+            | Self::ServerDraining => StatusCode::SERVICE_UNAVAILABLE,
             Self::UnsupportedMedia => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ExpectationFailed => StatusCode::EXPECTATION_FAILED,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -66,6 +75,9 @@ impl Error {
     }
 
     pub(crate) fn public_message(&self) -> &'static str {
+        if matches!(self, Self::ServerDraining) {
+            return "Server draining\n";
+        }
         if matches!(self, Self::HlsConflict) {
             return "Publication or identity conflict\n";
         }
@@ -96,10 +108,11 @@ pub(crate) enum DisconnectReason {
     SourceTimeout,
     MalformedInput,
     InternalFault,
+    AdministrativeDisconnect,
 }
 
 impl DisconnectReason {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::ClientDisconnected,
         Self::SourceDisconnected,
         Self::SlowConsumer,
@@ -108,6 +121,7 @@ impl DisconnectReason {
         Self::SourceTimeout,
         Self::MalformedInput,
         Self::InternalFault,
+        Self::AdministrativeDisconnect,
     ];
 
     pub(crate) fn from_code(value: u8) -> Self {
@@ -127,6 +141,7 @@ impl DisconnectReason {
             Self::SourceTimeout => "source_timeout",
             Self::MalformedInput => "malformed_input",
             Self::InternalFault => "internal_fault",
+            Self::AdministrativeDisconnect => "administrative_disconnect",
         }
     }
 }

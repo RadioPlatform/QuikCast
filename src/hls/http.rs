@@ -159,6 +159,11 @@ impl Hls {
         if !self.credential.accepts(head.headers.get("authorization")) {
             return Err(Error::Unauthorized);
         }
+        // Option A: every new producer mutation/upload is rejected at request admission.
+        // Previously admitted requests retain ownership and may finish through normal lifecycle.
+        if head.method != Method::GET {
+            self.lifecycle.admit()?;
+        }
         if !head.query.is_empty() {
             return Err(Error::MalformedRequest);
         }
@@ -495,6 +500,11 @@ impl Hls {
             .headers
             .get("if-none-match")
             .is_some_and(|value| value.as_bytes() == tag.as_bytes());
+        if !playlist && !unchanged && head.method == Method::GET {
+            self.metrics
+                .hls_segments_served
+                .fetch_add(1, Ordering::Relaxed);
+        }
         let length = bytes.len();
         let mut response = finite(
             if unchanged {

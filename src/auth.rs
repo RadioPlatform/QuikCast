@@ -109,3 +109,76 @@ mod tests {
         }
     }
 }
+
+/// A bounded, padded machine token. Configuration must supply a generated secret.
+pub(crate) struct Bearer {
+    bytes: [u8; 512],
+    length: u16,
+}
+impl Bearer {
+    pub(crate) fn new(token: &[u8]) -> Result<Self, Error> {
+        if !(32..=512).contains(&token.len()) || token.iter().any(|b| !b.is_ascii_graphic()) {
+            return Err(Error::Configuration(
+                "management token must contain 32..512 printable non-space bytes",
+            ));
+        }
+        let mut result = Self {
+            bytes: [0; 512],
+            length: token.len() as u16,
+        };
+        result.bytes[..token.len()].copy_from_slice(token);
+        Ok(result)
+    }
+    pub(crate) fn accepts(&self, headers: &http::HeaderMap) -> bool {
+        if headers.get_all("authorization").iter().count() != 1 {
+            return false;
+        }
+        let Some(value) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        if value.len() > 519 {
+            return false;
+        }
+        let Some((scheme, token)) = value.split_once(' ') else {
+            return false;
+        };
+        if !scheme.eq_ignore_ascii_case("bearer")
+            || token.len() > 512
+            || token.bytes().any(|b| !b.is_ascii_graphic())
+        {
+            return false;
+        }
+        let mut candidate = [0; 512];
+        candidate[..token.len()].copy_from_slice(token.as_bytes());
+        bool::from(self.bytes.ct_eq(&candidate) & self.length.ct_eq(&(token.len() as u16)))
+    }
+}
+
+#[cfg(test)]
+mod bearer_tests {
+    use super::*;
+    #[test]
+    fn bounds_duplicates_and_constant_time_candidates() -> Result<(), Box<dyn std::error::Error>> {
+        let token = b"0123456789abcdef0123456789abcdef";
+        let bearer = Bearer::new(token)?;
+        assert!(Bearer::new(b"short").is_err());
+        assert!(Bearer::new(&[b'x'; 513]).is_err());
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "bearer 0123456789abcdef0123456789abcdef".parse()?,
+        );
+        assert!(bearer.accepts(&headers));
+        headers.append("authorization", "Bearer another".parse()?);
+        assert!(!bearer.accepts(&headers));
+        for len in [0, 1, 31, 32, 33, 512, 513, 10000] {
+            headers.clear();
+            headers.insert(
+                "authorization",
+                format!("Bearer {}", "x".repeat(len)).parse()?,
+            );
+            assert!(!bearer.accepts(&headers));
+        }
+        Ok(())
+    }
+}

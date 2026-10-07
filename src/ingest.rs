@@ -22,6 +22,7 @@ pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error
     if runtime.shutdown.is_cancelled() {
         return Err(Error::ShuttingDown);
     }
+    runtime.lifecycle.admit()?;
     let mount = runtime.mounts.get(&head.path).ok_or(Error::NotFound)?;
     let start = Instant::now();
     let authenticated = mount.credential.accepts(head.headers.get(AUTHORIZATION));
@@ -29,12 +30,16 @@ pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error
     if !authenticated {
         return Err(Error::Unauthorized);
     }
+    if runtime.relays.contains_key(&head.path) {
+        return Err(Error::DuplicateSource);
+    }
     let content_type = head.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
     let media = content_type
         .and_then(crate::media::Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
     let mut metadata = SourceMetadata::from_headers(&head.headers)?;
     metadata.media = media;
+    metadata.connection = head.connection.clone();
     mount.claim(metadata)
 }
 
@@ -75,6 +80,7 @@ pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> 
     tokio::select! {
         biased;
         _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Ok(());},
+        _=lease.generation.cancelled.cancelled()=>return Ok(()),
         result=timeout(Duration::from_millis(runtime.limits.write_timeout_ms),io.write_all(reply))=>{
             result.map_err(|_|Error::ClientDisconnected)??;
         }
@@ -86,6 +92,7 @@ pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> 
         let read = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Ok(());},
+        _=lease.generation.cancelled.cancelled()=>return Ok(()),
             result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),io.read(&mut buffer[..capacity]))=>{
                 match result {
                     Ok(Ok(read))=>read,
@@ -115,6 +122,7 @@ pub(crate) async fn framed(
         let frame = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Err(Error::ShuttingDown);},
+            _=lease.generation.cancelled.cancelled()=>return Ok(()),
             result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),body.frame())=>{
                 match result {Ok(frame)=>frame,Err(_)=>{lease.reason=DisconnectReason::SourceTimeout;return Err(Error::SourceTimeout);}}
             }

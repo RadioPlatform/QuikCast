@@ -7,6 +7,8 @@ pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
+pub use crate::relay::config::RelayConfig;
+
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -15,7 +17,10 @@ pub struct Config {
     pub log_filter: String,
     pub limits: Limits,
     pub mounts: Vec<MountConfig>,
+    pub relays: Vec<RelayConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
+    pub management: Option<ManagementConfig>,
+    pub trusted_proxies: Vec<String>,
 }
 
 impl Default for Config {
@@ -26,7 +31,10 @@ impl Default for Config {
             log_filter: "quikcast=info".into(),
             limits: Limits::default(),
             mounts: Vec::new(),
+            relays: Vec::new(),
             hls: None,
+            management: None,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -42,6 +50,7 @@ pub struct Limits {
     pub max_listeners: usize,
     pub listeners_per_mount: usize,
     pub retained_audio_budget: usize,
+    pub relay_allocation_budget: usize,
     pub header_timeout_ms: u64,
     pub source_timeout_ms: u64,
     pub write_timeout_ms: u64,
@@ -59,6 +68,7 @@ impl Default for Limits {
             max_listeners: 10000,
             listeners_per_mount: 10000,
             retained_audio_budget: 1024 * 1024 * 1024,
+            relay_allocation_budget: 32 * 1024 * 1024,
             header_timeout_ms: 5000,
             source_timeout_ms: 10000,
             write_timeout_ms: 10000,
@@ -75,6 +85,8 @@ pub struct MountConfig {
     pub username: String,
     pub secret: Option<String>,
     pub secret_file: Option<std::path::PathBuf>,
+    /// None inherits the global per-mount default; zero means unlimited locally.
+    pub listener_limit: Option<usize>,
 }
 
 fn source_username() -> String {
@@ -105,11 +117,30 @@ impl Config {
         {
             *file = parent.join(&*file);
         }
+        if let (Some(parent), Some(management)) = (path.parent(), &mut config.management)
+            && let Some(file) = &mut management.token_file
+        {
+            *file = parent.join(&*file);
+        }
+        if let Some(parent) = path.parent() {
+            for relay in &mut config.relays {
+                if let Some(file) = &mut relay.secret_file {
+                    *file = parent.join(&*file);
+                }
+            }
+        }
         Ok(config)
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let l = &self.limits;
+        crate::relay::config::validate(self)?;
+        if self.trusted_proxies.len() > 64 {
+            return Err(Error::Configuration("too many trusted proxies"));
+        }
+        for proxy in &self.trusted_proxies {
+            crate::client::Network::parse(proxy)?;
+        }
         if let Some(hls) = &self.hls {
             hls.validate()?;
         }
@@ -138,7 +169,6 @@ impl Config {
             || l.max_handshakes > l.max_connections
             || l.max_listeners == 0
             || l.max_listeners > l.max_connections
-            || l.listeners_per_mount == 0
             || l.listeners_per_mount > l.max_listeners
             || [
                 l.header_timeout_ms,
@@ -165,7 +195,7 @@ impl Config {
                         + crate::icy::MAX_BLOCK
                         + crate::media::MAX_PAGE
                         + 2 * crate::media::MAX_HEADERS
-                        + 512,
+                        + 2048,
                 )
             });
         let required = generation
@@ -173,7 +203,7 @@ impl Config {
             .and_then(|v| {
                 l.max_listeners
                     .checked_mul(
-                        2 * CHUNK_BYTES + crate::icy::MAX_BLOCK + crate::media::MAX_HEADERS + 512,
+                        2 * CHUNK_BYTES + crate::icy::MAX_BLOCK + crate::media::MAX_HEADERS + 4096,
                     )
                     .and_then(|listeners| v.checked_add(listeners))
             });
@@ -184,9 +214,17 @@ impl Config {
         }
         let mut seen = HashSet::new();
         for mount in &self.mounts {
+            if mount
+                .listener_limit
+                .is_some_and(|limit| limit > l.max_listeners)
+            {
+                return Err(Error::Configuration(
+                    "mount listener limit exceeds global limit",
+                ));
+            }
             if canonical_path(&mount.path)? != mount.path
                 || mount.path == "/"
-                || ["/admin", "/internal", "/health", "/metrics", "/hls"]
+                || ["/api", "/admin", "/internal", "/health", "/metrics", "/hls"]
                     .iter()
                     .any(|prefix| {
                         mount.path == *prefix || mount.path.starts_with(&format!("{prefix}/"))
@@ -238,9 +276,60 @@ mod tests {
                 username: "source".into(),
                 secret: Some("0123456789abcdef".into()),
                 secret_file: None,
+                listener_limit: None,
             }],
             ..Config::default()
         }
+    }
+    #[test]
+    fn validates_native_mount_limits_secrets_and_reserved_routes() -> Result<(), Error> {
+        let mut config = configured();
+        config.mounts[0].listener_limit = Some(0);
+        config.validate()?;
+        config.mounts[0].listener_limit = Some(config.limits.max_listeners + 1);
+        assert!(config.validate().is_err());
+        config.mounts[0].listener_limit = None;
+        config.mounts[0].path = "/api/server".into();
+        assert!(config.validate().is_err());
+        config.mounts[0].path = "/radio.mp3".into();
+        config.mounts.push(MountConfig {
+            path: "/radio.mp3".into(),
+            username: "source".into(),
+            secret: Some("different-secret-0123456789".into()),
+            secret_file: None,
+            listener_limit: None,
+        });
+        assert!(config.validate().is_err());
+        config.mounts.pop();
+        config.trusted_proxies.push("192.0.2.0/33".into());
+        assert!(config.validate().is_err());
+        for token in ["short", "space-containing-token-0123456789 abcd"] {
+            assert!(
+                ManagementConfig {
+                    token: Some(token.into()),
+                    token_file: None
+                }
+                .credential()
+                .is_err()
+            );
+        }
+        assert!(
+            ManagementConfig {
+                token: None,
+                token_file: None
+            }
+            .credential()
+            .is_err()
+        );
+        assert!(
+            ManagementConfig {
+                token: Some("0123456789abcdef0123456789abcdef".into()),
+                token_file: Some("unused".into())
+            }
+            .credential()
+            .is_err()
+        );
+        Ok(())
     }
     #[test]
     fn rejects_impossible_budgets_and_overflow_before_binding() -> Result<(), Error> {
@@ -264,5 +353,36 @@ mod tests {
             assert!(config.validate().is_err());
         }
         assert!(toml::from_str::<Config>("unexpected = 1").is_err());
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagementConfig {
+    pub token: Option<String>,
+    pub token_file: Option<std::path::PathBuf>,
+}
+impl ManagementConfig {
+    pub(crate) fn credential(&self) -> Result<crate::auth::Bearer, Error> {
+        let bytes = match (&self.token, &self.token_file) {
+            (Some(token), None) => token.as_bytes().to_vec(),
+            (None, Some(path)) => {
+                let mut bytes = Vec::new();
+                File::open(path)?.take(515).read_to_end(&mut bytes)?;
+                if bytes.ends_with(b"\n") {
+                    bytes.pop();
+                    if bytes.ends_with(b"\r") {
+                        bytes.pop();
+                    }
+                }
+                bytes
+            }
+            _ => {
+                return Err(Error::Configuration(
+                    "specify exactly one management token or token_file",
+                ));
+            }
+        };
+        crate::auth::Bearer::new(&bytes)
     }
 }

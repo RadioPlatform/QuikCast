@@ -53,7 +53,8 @@ pub(crate) struct WriteProgress {
     pub listener: AtomicBool,
     pub hls: AtomicBool,
     header: Mutex<(usize, bool)>,
-    pub bytes: AtomicU64,
+    pub bytes: Arc<AtomicU64>,
+    pub mount_bytes: Mutex<Option<Arc<AtomicU64>>>,
     metrics: Arc<Metrics>,
     pub gate: Arc<FlushGate>,
 }
@@ -65,7 +66,8 @@ impl WriteProgress {
             listener: AtomicBool::new(false),
             hls: AtomicBool::new(false),
             header: Mutex::new((0, false)),
-            bytes: AtomicU64::new(0),
+            bytes: Arc::new(AtomicU64::new(0)),
+            mount_bytes: Mutex::new(None),
             metrics,
             gate: Arc::new(FlushGate::default()),
         }
@@ -114,6 +116,11 @@ impl WriteProgress {
             }
         }
         self.bytes.fetch_add(body as u64, Ordering::Relaxed);
+        if let Ok(counter) = self.mount_bytes.lock()
+            && let Some(counter) = counter.as_ref()
+        {
+            counter.fetch_add(body as u64, Ordering::Relaxed);
+        }
         if self.hls.load(Ordering::Relaxed) {
             self.metrics
                 .hls_bytes_served

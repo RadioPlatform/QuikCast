@@ -14,3 +14,10 @@ mod mounts;
 mod protocol;
 mod ring;
 mod transport;
+
+mod client;
+mod management;
+
+mod lifecycle;
+
+mod relay;
