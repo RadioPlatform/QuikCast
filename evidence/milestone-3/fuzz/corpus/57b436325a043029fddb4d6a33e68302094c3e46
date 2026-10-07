@@ -1,0 +1,24 @@
+GET /.mp3 HTTP/1.1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: c 
+Con: clo1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Conc 
+C:no close
+

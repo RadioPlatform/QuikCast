@@ -1,0 +1,4 @@
+PUT /stat HTTP/1.1
+Host: 00;channels=2
+Content-Lengnh: 33436
+

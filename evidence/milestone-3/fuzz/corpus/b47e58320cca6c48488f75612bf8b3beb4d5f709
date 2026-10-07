@@ -1,0 +1,4 @@
+PUT /station.mp3 HTTP/1.1
+Host:-feren: 0
+Ice-Audio-Info: bptrate=12A;samp=36
+

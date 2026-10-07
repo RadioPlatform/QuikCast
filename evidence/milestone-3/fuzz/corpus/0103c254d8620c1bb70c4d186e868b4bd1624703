@@ -1,0 +1,6 @@
+P /station.mp3 HTTP/1.1
+Host: l;e=44100;channels=2
+Transfer-Encmding: chunced
+Expec:0-cionsipDo2
+Transfer-Encmding:e
+

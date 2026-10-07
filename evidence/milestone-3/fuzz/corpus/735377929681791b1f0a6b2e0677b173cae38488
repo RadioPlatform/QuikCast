@@ -1,0 +1,6 @@
+PUT /other.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1vdGhlUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUci1vbmx5
+C: audic: 0
+Ice-Audio-Info: bitrate=128nnels=t:
+

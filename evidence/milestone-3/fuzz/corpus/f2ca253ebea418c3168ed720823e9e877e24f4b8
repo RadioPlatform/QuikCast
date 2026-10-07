@@ -1,0 +1,11 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+Content-Type: audio/mpeg
+Ice-Name: Quikcast reference
+Ice-Genre: Test
+Ice-Description: Disposable protocol capture
+Ice-URL: httpublic: 0
+Ice-Audio-Info: bitrate=128;samplerate=44100;channels=2
+Content-Length: 100308
+

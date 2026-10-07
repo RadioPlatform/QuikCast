@@ -1,0 +1,7 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhosamplerate=44100;ãhannels=2
+Transfer-Enco: /0
+Ice-Audio-Info: bitrat8;samplerate=4410044100;channels=3
+Transfer-Enco: 0
+Ice-Audio-Info:-D1scription: Disble proS1vdGhlci1ponun
+

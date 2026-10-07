@@ -1,0 +1,145 @@
+[2026-10-07  01:20:55] WARN fserve/fserve_recheck_mime_types Cannot open mime types file /etc/mime.types
+[2026-10-07  01:20:55] INFO fserve/fserve_initialize file serving started
+[2026-10-07  01:20:55] INFO main/main Icecast 2.5.0 server started
+[2026-10-07  01:20:55] INFO main/main Server's PID is 1
+[2026-10-07  01:20:55] INFO main/__log_system_name Running on 2dbb8208170f; OS: Linux 7.0.12-linuxkit, 2dbb8208170f, #1 SMP PREEMPT_DYNAMIC Wed Aug 12 20:21:50 UTC 2026, x86_64; Address Bits: 64
+[2026-10-07  01:20:55] INFO main/__log_system_name From configuration: Our hostname is "localhost", located "Disposable loopback reference", with admin contact "reference@example.invalid"
+[2026-10-07  01:20:55] INFO stats/_stats_thread stats thread started
+[2026-10-07  01:20:55] INFO yp/yp_update_thread YP update thread started
+[2026-10-07  01:20:55] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:55] INFO connection/get_tls_certificate No TLS capability on any configured ports
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:56] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:56] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:56] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:57] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:57] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:58] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO fserve/fserve_client_create checking for file /liquidsoap.mp3 (/opt/icecast/share/icecast/web/liquidsoap.mp3)
+[2026-10-07  01:20:59] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/liquidsoap.mp3" No such file or directory
+[2026-10-07  01:20:59] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:20:59] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/liquidsoap.mp3" using "SOURCE" from 127.0.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:20:59] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 25, assuming ISO8859-1
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO admin/admin_handle_request Received admin command metadata on mount '/liquidsoap.mp3'
+[2026-10-07  01:20:59] WARN admin/admin_enforce_unsafe Client 0x5561dd5effe0 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:20:59] WARN admin/command_metadata Metadata request mountpoint /liquidsoap.mp3 contains "song" but also "artist" and/or "title"
+[2026-10-07  01:20:59] INFO admin/command_metadata Metadata on mountpoint /liquidsoap.mp3 changed to "Unknown"
+[2026-10-07  01:20:59] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO source/source_main listener count on /liquidsoap.mp3 now 0
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:20:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO source/source_main listener count on /liquidsoap.mp3 now 1
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO source/source_main listener count on /liquidsoap.mp3 now 2
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO source/source_main listener count on /liquidsoap.mp3 now 1
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO admin/admin_handle_request Received admin command metadata on mount '/liquidsoap.mp3'
+[2026-10-07  01:21:00] WARN admin/admin_enforce_unsafe Client 0x5561dd5f0250 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:21:00] WARN admin/command_metadata Metadata request mountpoint /liquidsoap.mp3 contains "song" but also "artist" and/or "title"
+[2026-10-07  01:21:00] INFO admin/command_metadata Metadata on mountpoint /liquidsoap.mp3 changed to "Unknown"
+[2026-10-07  01:21:00] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:01] INFO admin/admin_handle_request Received admin command metadata on mount '/liquidsoap.mp3'
+[2026-10-07  01:21:01] WARN admin/admin_enforce_unsafe Client 0x5561dd5f0250 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:21:01] WARN admin/command_metadata Metadata request mountpoint /liquidsoap.mp3 contains "song" but also "artist" and/or "title"
+[2026-10-07  01:21:01] INFO admin/command_metadata Metadata on mountpoint /liquidsoap.mp3 changed to "Unknown"
+[2026-10-07  01:21:01] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:21:01] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:01] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:02] INFO admin/admin_handle_request Received admin command metadata on mount '/liquidsoap.mp3'
+[2026-10-07  01:21:02] WARN admin/admin_enforce_unsafe Client 0x5561dd5f0250 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:21:02] WARN admin/command_metadata Metadata request mountpoint /liquidsoap.mp3 contains "song" but also "artist" and/or "title"
+[2026-10-07  01:21:02] INFO admin/command_metadata Metadata on mountpoint /liquidsoap.mp3 changed to "Unknown"
+[2026-10-07  01:21:03] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:21:03] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:03] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:03] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:03] INFO source/source_main listener count on /liquidsoap.mp3 now 2
+[2026-10-07  01:21:03] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:03] INFO admin/admin_handle_request Received admin command metadata on mount '/liquidsoap.mp3'
+[2026-10-07  01:21:03] WARN admin/admin_enforce_unsafe Client 0x5561dd5e5310 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:21:03] WARN admin/command_metadata Metadata request mountpoint /liquidsoap.mp3 contains "song" but also "artist" and/or "title"
+[2026-10-07  01:21:03] INFO admin/command_metadata Metadata on mountpoint /liquidsoap.mp3 changed to "Unknown"
+[2026-10-07  01:21:04] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:21:04] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:04] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:04] INFO source/source_main listener count on /liquidsoap.mp3 now 1
+[2026-10-07  01:21:04] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:04] INFO source/get_next_buffer End of Stream /liquidsoap.mp3
+[2026-10-07  01:21:04] INFO source/source_shutdown Source from 127.0.0.1 at "/liquidsoap.mp3" exiting
+[2026-10-07  01:21:04] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:21:04] INFO source/source_clear_source 1 active listeners on /liquidsoap.mp3 released

@@ -1,0 +1,32 @@
+[2026-10-07  01:14:39] WARN fserve/fserve_recheck_mime_types Cannot open mime types file /etc/mime.types
+[2026-10-07  01:14:39] INFO fserve/fserve_initialize file serving started
+[2026-10-07  01:14:39] INFO main/main Icecast 2.5.0 server started
+[2026-10-07  01:14:39] INFO main/main Server's PID is 1
+[2026-10-07  01:14:39] INFO main/__log_system_name Running on ba07e303532b; OS: Linux 7.0.12-linuxkit, ba07e303532b, #1 SMP PREEMPT_DYNAMIC Wed Aug 12 20:21:50 UTC 2026, x86_64; Address Bits: 64
+[2026-10-07  01:14:39] INFO main/__log_system_name From configuration: Our hostname is "localhost", located "Disposable loopback reference", with admin contact "reference@example.invalid"
+[2026-10-07  01:14:39] INFO yp/yp_update_thread YP update thread started
+[2026-10-07  01:14:39] INFO stats/_stats_thread stats thread started
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO connection/get_tls_certificate No TLS capability on any configured ports
+[2026-10-07  01:14:39] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:14:39] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 1, assuming ISO8859-1
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:40] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:14:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:40] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:14:40] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:14:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:14:40] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:14:40] INFO fserve/fserve_client_create checking for file /station.mp3 (/opt/icecast/share/icecast/web/station.mp3)
+[2026-10-07  01:14:40] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/station.mp3" No such file or directory
+[2026-10-07  01:14:40] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:14:41] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.

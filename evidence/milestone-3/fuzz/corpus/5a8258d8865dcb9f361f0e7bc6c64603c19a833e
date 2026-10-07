@@ -1,0 +1,9 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic 
+Coztent-Type: audio/mpeg
+Ice-Name: e[Q5=
+Contetn-ceAuthorization: Basic c291cmNlOnJlst-ceAuc 
+Coztent-Type: auéio/mpeg
+Ibe-Name: Quikcast =2
+

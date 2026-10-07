@@ -1,0 +1,4 @@
+PUT /sttion.mp3 HTTP/1.1
+Houblic: 0
+Ice-Audio-Info: bitrate=128;samplerat
+

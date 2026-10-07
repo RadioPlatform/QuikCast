@@ -1,0 +1,10 @@
+HTTP/1.0 200 OK
+icy-name: Liquidsoap proof
+icy-pub: 1
+ice-audio-info: channels=2;samplerate=44100;bitrate=128
+icy-br: 128
+content-type: audio/mpeg
+connection: close
+cache-control: no-cache, no-store
+date: Wed, 07 Oct 2026 02:25:33 GMT
+

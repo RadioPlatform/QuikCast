@@ -1,0 +1,4 @@
+GET /admin/metadata?ss+mount HTTP/1.1
+Host: localhost
+Action: cn: Bat-Type: ampsic c291cmNlKnJlZmVyZ ICE/1.0W5x5
+

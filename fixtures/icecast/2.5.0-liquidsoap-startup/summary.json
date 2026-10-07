@@ -1,0 +1,44 @@
+{
+  "liquidsoap-listener": {
+    "status": "HTTP/1.1 404 File Not Found",
+    "statuses": [
+      "HTTP/1.1 404 File Not Found"
+    ],
+    "headers": {
+      "server": "Icecast 2.5.0",
+      "connection": "Keep-Alive",
+      "accept-encoding": "identity",
+      "allow": "GET, PUT, OPTIONS, SOURCE",
+      "date": "Wed, 07 Oct 2026 01:20:17 GMT",
+      "content-type": "text/xml; charset=utf-8",
+      "cache-control": "no-cache, no-store",
+      "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+      "pragma": "no-cache",
+      "content-length": "405"
+    },
+    "body_bytes": 405,
+    "icy_blocks": [],
+    "audio_matches_fixture": null
+  },
+  "liquidsoap-icy": {
+    "status": "HTTP/1.1 404 File Not Found",
+    "statuses": [
+      "HTTP/1.1 404 File Not Found"
+    ],
+    "headers": {
+      "server": "Icecast 2.5.0",
+      "connection": "Keep-Alive",
+      "accept-encoding": "identity",
+      "allow": "GET, PUT, OPTIONS, SOURCE",
+      "date": "Wed, 07 Oct 2026 01:20:17 GMT",
+      "content-type": "text/xml; charset=utf-8",
+      "cache-control": "no-cache, no-store",
+      "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+      "pragma": "no-cache",
+      "content-length": "405"
+    },
+    "body_bytes": 405,
+    "icy_blocks": [],
+    "audio_matches_fixture": null
+  }
+}

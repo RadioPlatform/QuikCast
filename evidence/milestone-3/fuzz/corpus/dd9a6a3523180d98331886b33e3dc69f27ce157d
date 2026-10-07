@@ -1,0 +1,21 @@
+GET /.mp3 HTTP/1.1
+-ocos: 
+alhos:3 HTTPhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+halos: 
+Con: c 
+Con: clo1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos:admin/metadata?mount=%2Fother.mp3&mode=updinfo&so~g=Cross+mount HTTP/1.1
+Host: localhost
+Connection: clclose
+

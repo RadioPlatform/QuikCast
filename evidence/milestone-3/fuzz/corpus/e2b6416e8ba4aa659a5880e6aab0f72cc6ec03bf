@@ -1,0 +1,8 @@
+PUT /station.mp3 HTTP/1.1
+Host: localh:à½samplerate=44100;channels=2
+Transzer-Encoding: chunced
+Expect: 100şÿÿÿÿost
+Aization:à½
+Transzer-Encoding: chunced
+Expect: 100şÿÿÿÿÿÿÿÿÿ/ÿe
+

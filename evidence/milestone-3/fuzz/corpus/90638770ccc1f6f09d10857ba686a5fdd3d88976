@@ -1,0 +1,9 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basince
+Ice-Genre: Test
+Ice-Description: Disposable mple.in
+Ice-Genre: Test
+Ice-Description: Disposable protocol capt;samplrate=44100;channels=2
+Content-Length: 100308
+

@@ -1,0 +1,7 @@
+PUT /station.m HTTP/1.1
+Host: H/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=ost
+Authorization: Basic2
+Content-Length: 33436
+

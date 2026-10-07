@@ -1,0 +1,7 @@
+GET /laquidsoap.mp3 HTTP/1.1
+Host: localhost
+Cotmnection: clost: lo
+Cotmnection: close
+Icy-MetaDat:ose
+Icy-MetaDat:a 1
+

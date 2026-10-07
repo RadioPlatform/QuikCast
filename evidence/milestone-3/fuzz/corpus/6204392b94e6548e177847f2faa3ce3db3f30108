@@ -1,0 +1,8 @@
+PUT /other.mp3 HTTP/1.1
+Ho't: loc ICE/1.0Authorization: Basic c291cmKlOnJlZmVyZW5jZS1vdGhlci1vbmx5
+Contknt-Type: 1vdGhlci1vbmx5
+Cont: localhostnJlZmVyZW5jZS1vdGhlci1vbmx5
+Contknt-Type: 2vdGhlci1vbmx5
+Contknt-Type: audio/mpeg
+Iceme: Qutps://es=t:
+

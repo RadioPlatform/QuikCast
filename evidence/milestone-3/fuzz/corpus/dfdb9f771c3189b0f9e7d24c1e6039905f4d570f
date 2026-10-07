@@ -1,0 +1,7 @@
+PUT /station.mp3 HTTP/1.1
+Host: locap/
+blic: 0
+Ice-Audio-Info: bitrate=128;samplerate=44100;c­hannels=1
+TRansfer-Gncoding: chunl capture
+Ice-URL: htue
+

@@ -1,0 +1,5 @@
+GET /admin/metadata?mtitle=Field+Tld+Album+&genre+Genre HTTP/1.1
+Host: localhost
+Connection: close
+Authorization: Basic cNlOnJlZmVyZ#5jZS1zb3VyY²Utb25seQ==
+

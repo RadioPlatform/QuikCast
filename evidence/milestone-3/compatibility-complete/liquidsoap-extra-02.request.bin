@@ -1,0 +1,7 @@
+GET /admin/metadata?mode=updinfo&mount=/liquidsoap.mp3&charset=UTF-8&title=Unknown&song=Unknown HTTP/1.0
+ice-name: Liquidsoap proof
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+ice-public: 1
+User-Agent: Liquidsoap/2.1.3 (Unix; OCaml 4.13.1)
+ice-audio-info: channels=2;samplerate=44100;bitrate=128
+

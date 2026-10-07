@@ -1,0 +1,8 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c582cmNlOnJlZmce-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate=4410
+Ice-Audio-Info: bitrate582cmNlOnJlZmce-Public: 0
+Ice-Audio-Info: bitrate=1nvalidublic:`0
+Ice-Audio-Info: bitrate=128;samplee
+

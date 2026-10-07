@@ -1,0 +1,84 @@
+Splitting the commandline.
+Reading option '-hide_banner' ... matched as option 'hide_banner' (do not show program banner) with argument '1'.
+Reading option '-loglevel' ... matched as option 'loglevel' (set logging level) with argument 'debug'.
+Reading option '-re' ... matched as option 're' (read input at native frame rate; equivalent to -readrate 1) with argument '1'.
+Reading option '-i' ... matched as input url with argument '/Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3'.
+Reading option '-c:a' ... matched as option 'c' (select encoder/decoder ('copy' to copy stream without reencoding)) with argument 'copy'.
+Reading option '-content_type' ... matched as AVOption 'content_type' with argument 'audio/mpeg'.
+Reading option '-f' ... matched as option 'f' (force container format (auto-detected otherwise)) with argument 'mp3'.
+Reading option 'icecast://source:reference-source-only@127.0.0.1:50429/ffmpeg.mp3' ... matched as output url.
+Finished splitting the commandline.
+Parsing a group of options: global .
+Applying option hide_banner (do not show program banner) with argument 1.
+Applying option loglevel (set logging level) with argument debug.
+Successfully parsed a group of options.
+Parsing a group of options: input url /Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3.
+Applying option re (read input at native frame rate; equivalent to -readrate 1) with argument 1.
+Successfully parsed a group of options.
+Opening an input file: /Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3.
+[in#0 @ 0x7fc790106b40] Opening '/Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3' for reading
+[file @ 0x7fc790404180] Setting default whitelist 'file,crypto,data'
+[in#0 @ 0x7fc790106b40] Format mp3 probed with size=4096 and score=51
+[in#0 @ 0x7fc790106b40] Skipping 0 bytes of junk at 0.
+[in#0/mp3 @ 0x7fc790106b40] Before avformat_find_stream_info() pos: 0 bytes read:16718 seeks:0 nb_streams:1
+[in#0/mp3 @ 0x7fc790106b40] Estimating duration from bitrate, this may be inaccurate
+[in#0/mp3 @ 0x7fc790106b40] After avformat_find_stream_info() pos: 16718 bytes read:16718 seeks:0 frames:40
+Input #0, mp3, from '/Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3':
+  Duration: 00:00:01.04, start: 0.000000, bitrate: 128 kb/s
+  Stream #0:0, 40, 1/14112000: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s
+Successfully opened the file.
+Parsing a group of options: output url icecast://source:reference-source-only@127.0.0.1:50429/ffmpeg.mp3.
+Applying option c:a (select encoder/decoder ('copy' to copy stream without reencoding)) with argument copy.
+Applying option f (force container format (auto-detected otherwise)) with argument mp3.
+Successfully parsed a group of options.
+Opening an output file: icecast://source:reference-source-only@127.0.0.1:50429/ffmpeg.mp3.
+[out#0/mp3 @ 0x7fc79050c080] No explicit maps, mapping streams automatically...
+[aost#0:0/copy @ 0x7fc79050d1c0] Created audio stream from input stream 0:0
+[icecast @ 0x7fc79050d680] No default whitelist set
+[http @ 0x7fc790107100] Setting default whitelist 'http,https,tls,rtp,tcp,udp,crypto,httpproxy,data'
+[tcp @ 0x7fc790107380] Original list of addresses:
+[tcp @ 0x7fc790107380] Address 127.0.0.1 port 50429
+[tcp @ 0x7fc790107380] Interleaved list of addresses:
+[tcp @ 0x7fc790107380] Address 127.0.0.1 port 50429
+[tcp @ 0x7fc790107380] Starting connection attempt to 127.0.0.1 port 50429
+[tcp @ 0x7fc790107380] Successfully connected to 127.0.0.1 port 50429
+[http @ 0x7fc790107100] request: PUT /ffmpeg.mp3 HTTP/1.1
+User-Agent: Lavf/62.12.102
+Accept: */*
+Expect: 100-continue
+Connection: close
+Host: 127.0.0.1:50429
+Content-Type: audio/mpeg
+Icy-MetaData: 1
+Ice-Public: 0
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+
+
+Successfully opened the file.
+Stream mapping:
+  Stream #0:0 -> #0:0 (copy)
+Output #0, mp3, to 'icecast://source:reference-source-only@127.0.0.1:50429/ffmpeg.mp3':
+  Metadata:
+    TSSE            : Lavf62.12.102
+  Stream #0:0, 0, 1/14112000: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s
+[out#0/mp3 @ 0x7fc79050c080] Starting thread...
+[in#0/mp3 @ 0x7fc790106880] Starting thread...
+Press [q] to stop, [?] for help
+size=      16KiB time=00:00:01.01 bitrate= 125.1kbits/s speed=2.04x elapsed=0:00:00.50    [in#0/mp3 @ 0x7fc790106880] EOF while reading input
+[in#0/mp3 @ 0x7fc790106880] Terminating thread with return code 0 (success)
+[out#0/mp3 @ 0x7fc79050c080] All streams finished
+[out#0/mp3 @ 0x7fc79050c080] Terminating thread with return code 0 (success)
+[AVIOContext @ 0x7fc792804140] Statistics: 16763 bytes written, 0 seeks, 41 writeouts
+[http @ 0x7fc790107100] Statistics: 1 connection, 1 request, 0 retries, 0 reconnections, 0 redirects
+[http @ 0x7fc790107100] Latency: 4.49 ms avg, 4.49 ms max
+[out#0/mp3 @ 0x7fc79050c080] Output file #0 (icecast://source:reference-source-only@127.0.0.1:50429/ffmpeg.mp3):
+[out#0/mp3 @ 0x7fc79050c080]   Output stream #0:0 (audio): 40 packets muxed (16718 bytes); 
+[out#0/mp3 @ 0x7fc79050c080]   Total: 40 packets (16718 bytes) muxed
+[out#0/mp3 @ 0x7fc79050c080] video:0KiB audio:16KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.269171%
+size=      16KiB time=00:00:01.04 bitrate= 128.3kbits/s speed=   2x elapsed=0:00:00.52    
+[in#0/mp3 @ 0x7fc790106880] Input file #0 (/Users/joey/Herd/quikcast/fixtures/icecast/2.5.0/tone.mp3):
+[in#0/mp3 @ 0x7fc790106880]   Input stream #0:0 (audio): 40 packets read (16718 bytes); 
+[in#0/mp3 @ 0x7fc790106880]   Total: 40 packets (16718 bytes) demuxed
+[AVIOContext @ 0x7fc790404480] Statistics: 16718 bytes read, 0 seeks
+
+Exiting with exit code 0

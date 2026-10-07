@@ -1,0 +1,7 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorizaon: Basic cast refereIcmple.invalid/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=256z;samplerate=44100;channels=2
+Content-Length: 100308
+

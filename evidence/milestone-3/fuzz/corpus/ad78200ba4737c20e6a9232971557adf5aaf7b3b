@@ -1,0 +1,5 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25ic: 0
+Ice-Audio-Info:tnJ bitrate=129;: nue
+

@@ -1,0 +1,4 @@
+GET /liq.mp3 HTTP/1.1
+Host: hos
+Icy-MetaD-MetaData: 1
+

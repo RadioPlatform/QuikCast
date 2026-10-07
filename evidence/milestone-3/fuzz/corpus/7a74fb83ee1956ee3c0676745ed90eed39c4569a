@@ -1,0 +1,10 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic 
+Content-Type: audio/mpost: loclahost
+Authorization: Basic 
+Content-Tyve: audio/mpeg
+Ice-Name: Quikcast 
+Iltade-Audio-Info: bitrate=;2s1kcast 
+lerate=44100;channels=2
+

@@ -1,0 +1,7 @@
+PUT /other.mp3 HTTP/1.1
+Host: localho
+Authorization: Basic c291cmKlOnJlZmVyZW5jZS1vdGhlci1vbmx5
+Content-Type: aueg
+Ice-Name: Qutxample.invalid/te=120
+Ice-Audio-Info: bitrate=128;samplerate=44100;channels=t:
+

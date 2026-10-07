@@ -1,0 +1,4 @@
+GET /ff.mp. HTTP/1.1
+Host:#ocalhost
+Connectiontion:=c
+

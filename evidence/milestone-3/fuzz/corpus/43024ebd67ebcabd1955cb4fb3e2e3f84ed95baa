@@ -1,0 +1,11 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authoriza......................tion: Basic cast reference
+Ice-Genre: Tt
+Authoriza......................tion: Basic cast reference
+Ice-Genre: 
+Authoriza......................tion: Bat reference
+Ice-Genre: Tt
+Authoriza......................tion: Basic cast Test
+Ice-Description: able mple.invalid/Content-L ICE/1.000308
+

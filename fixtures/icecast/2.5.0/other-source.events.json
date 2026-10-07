@@ -1,0 +1,58 @@
+[
+  {
+    "at_seconds": 0.000292,
+    "event": "send",
+    "bytes": 329,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.452635,
+    "event": "before_first_audio"
+  },
+  {
+    "at_seconds": 0.452939,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 329
+  },
+  {
+    "at_seconds": 0.575741,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 4425
+  },
+  {
+    "at_seconds": 0.698738,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 8521
+  },
+  {
+    "at_seconds": 0.821765,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 12617
+  },
+  {
+    "at_seconds": 0.943423,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 16713
+  },
+  {
+    "at_seconds": 1.067476,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 17047
+  },
+  {
+    "at_seconds": 1.191907,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 21143
+  },
+  {
+    "at_seconds": 1.409029,
+    "event": "client_close"
+  }
+]

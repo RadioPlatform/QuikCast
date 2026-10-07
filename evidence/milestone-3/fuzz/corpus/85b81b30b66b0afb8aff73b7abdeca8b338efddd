@@ -1,0 +1,4 @@
+PUT /other.mp3 HTTP/1.1
+Host: lope: 
+Ice-Audio-Info:$brate=128;saer.mo: bi;r`at28;sampverate=44100;cha=44100;channels=tB:
+

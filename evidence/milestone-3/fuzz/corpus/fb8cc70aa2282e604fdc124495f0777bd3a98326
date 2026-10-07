@@ -1,0 +1,6 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNttps://examnvalid/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=12samplerate=44100;cnels=2
+

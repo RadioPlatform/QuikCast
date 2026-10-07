@@ -1,0 +1,114 @@
+[
+  {
+    "at_seconds": 0.00036,
+    "event": "send",
+    "bytes": 82,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.122919,
+    "event": "receive",
+    "bytes": 440,
+    "response_offset": 0
+  },
+  {
+    "at_seconds": 0.247944,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 440
+  },
+  {
+    "at_seconds": 0.248731,
+    "event": "receive",
+    "bytes": 13200,
+    "response_offset": 3240
+  },
+  {
+    "at_seconds": 0.248805,
+    "event": "receive",
+    "bytes": 2217,
+    "response_offset": 16440
+  },
+  {
+    "at_seconds": 0.24906,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 18657
+  },
+  {
+    "at_seconds": 0.249149,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 20057
+  },
+  {
+    "at_seconds": 0.249203,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 22857
+  },
+  {
+    "at_seconds": 0.249372,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 24257
+  },
+  {
+    "at_seconds": 0.249543,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 27057
+  },
+  {
+    "at_seconds": 0.249621,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 28457
+  },
+  {
+    "at_seconds": 0.24966,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 29857
+  },
+  {
+    "at_seconds": 0.249768,
+    "event": "receive",
+    "bytes": 1200,
+    "response_offset": 31257
+  },
+  {
+    "at_seconds": 0.249987,
+    "event": "receive",
+    "bytes": 201,
+    "response_offset": 32457
+  },
+  {
+    "at_seconds": 0.250064,
+    "event": "receive",
+    "bytes": 1400,
+    "response_offset": 32658
+  },
+  {
+    "at_seconds": 0.250166,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 34058
+  },
+  {
+    "at_seconds": 0.250372,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 36858
+  },
+  {
+    "at_seconds": 0.250594,
+    "event": "receive",
+    "bytes": 2800,
+    "response_offset": 39658
+  },
+  {
+    "at_seconds": 0.250855,
+    "event": "client_close"
+  }
+]

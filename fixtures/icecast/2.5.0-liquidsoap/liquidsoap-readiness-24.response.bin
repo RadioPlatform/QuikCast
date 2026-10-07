@@ -1,0 +1,15 @@
+HTTP/1.1 200 OK
+Server: Icecast 2.5.0
+Connection: Close
+Accept-Encoding: identity
+Allow: GET, DELETE, OPTIONS
+Date: Wed, 07 Oct 2026 01:21:00 GMT
+Content-Type: audio/mpeg
+Cache-Control: no-cache, no-store
+Expires: Mon, 26 Jul 1997 05:00:00 GMT
+Pragma: no-cache
+icy-br:128
+ice-audio-info: channels=2;samplerate=44100;bitrate=128
+icy-name:Liquidsoap reference
+icy-pub:1
+

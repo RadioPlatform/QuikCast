@@ -1,0 +1,84 @@
+[2m2026-10-07T02:25:08.264903Z[0m [32m INFO[0m [2mquikcast[0m[2m:[0m quikcast accepting connections [3mlisten[0m[2m=[0m0.0.0.0:8000 [3madmin_listen[0m[2m=[0m127.0.0.1:9090
+[2m2026-10-07T02:25:08.669408Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:08.672304Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:08.675007Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:08.675774Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m1 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:09.583564Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:10.523371Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/station.mp3 [3mlistener_id[0m[2m=[0m1 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m939
+[2m2026-10-07T02:25:10.523505Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:10.676564Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m2000
+[2m2026-10-07T02:25:10.937189Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:10.937462Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m2 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:11.843485Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:12.805822Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/station.mp3 [3mlistener_id[0m[2m=[0m2 [3msource_id[0m[2m=[0m2 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m962
+[2m2026-10-07T02:25:12.805940Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:12.958384Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m2 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m2021
+[2m2026-10-07T02:25:13.219442Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:13.219770Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m3 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:14.125841Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:15.081751Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/station.mp3 [3mlistener_id[0m[2m=[0m3 [3msource_id[0m[2m=[0m3 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m955
+[2m2026-10-07T02:25:15.081958Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:15.235826Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m3 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m2016
+[2m2026-10-07T02:25:15.496903Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:15.497054Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m4 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:16.473854Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:17.417209Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/station.mp3 [3mlistener_id[0m[2m=[0m4 [3msource_id[0m[2m=[0m4 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m942
+[2m2026-10-07T02:25:17.417812Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:17.570439Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/station.mp3 [3msource_id[0m[2m=[0m4 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m2073
+[2m2026-10-07T02:25:17.975406Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:17.977326Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m127.0.0.1
+[2m2026-10-07T02:25:17.977639Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/curl.mp3 [3msource_id[0m[2m=[0m1 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:18.088963Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:18.092252Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:19.980106Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/curl.mp3 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m2002
+[2m2026-10-07T02:25:19.980270Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/curl.mp3 [3mlistener_id[0m[2m=[0m5 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m1887
+[2m2026-10-07T02:25:20.857228Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:20.862258Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m127.0.0.1
+[2m2026-10-07T02:25:20.862924Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/ffmpeg.mp3 [3msource_id[0m[2m=[0m1 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:20.969358Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:20.973005Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:22.384822Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/ffmpeg.mp3 [3mlistener_id[0m[2m=[0m6 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m1411
+[2m2026-10-07T02:25:22.384854Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:28.413121Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/ffmpeg.mp3 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m7550
+[2m2026-10-07T02:25:29.909635Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.020065Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.131234Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.237008Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.341288Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.453754Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.560970Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.670552Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.777275Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.888198Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:30.999990Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.104062Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.213779Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.320647Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.431572Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.542952Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.653681Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.764206Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.872883Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:31.975819Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.087634Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.200013Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.305331Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.409069Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.518652Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.629471Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.740256Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.843985Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:32.954237Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.063354Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.170251Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.279118Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.386307Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.496910Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.603564Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.651312Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m127.0.0.1
+[2m2026-10-07T02:25:33.651486Z[0m [32m INFO[0m [2mquikcast::mounts[0m[2m:[0m source admitted [3mmount[0m[2m=[0m/liquidsoap.mp3 [3msource_id[0m[2m=[0m1 [3mcontent_type[0m[2m=[0m"audio/mpeg" [3mcodec[0m[2m=[0m"mp3"
+[2m2026-10-07T02:25:33.716368Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:33.720227Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection accepted [3mremote_ip[0m[2m=[0m172.17.0.1
+[2m2026-10-07T02:25:37.796373Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m listener closed [3mmount[0m[2m=[0m/liquidsoap.mp3 [3mlistener_id[0m[2m=[0m7 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"client_disconnected" [3mconnection_duration_ms[0m[2m=[0m4075
+[2m2026-10-07T02:25:37.796493Z[0m [34mDEBUG[0m [2mquikcast::server[0m[2m:[0m connection ended [3merror[0m[2m=[0mHTTP connection failure: connection closed before message completed
+[2m2026-10-07T02:25:40.864707Z[0m [34mDEBUG[0m [2mquikcast::mounts[0m[2m:[0m source closed [3mmount[0m[2m=[0m/liquidsoap.mp3 [3msource_id[0m[2m=[0m1 [3mdisconnect_reason[0m[2m=[0m"source_disconnected" [3mconnection_duration_ms[0m[2m=[0m7212

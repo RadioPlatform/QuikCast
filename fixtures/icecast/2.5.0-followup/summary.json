@@ -1,0 +1,142 @@
+{
+  "put-eof-half-close-listener-during-body": {
+    "status": "HTTP/1.1 200 OK",
+    "statuses": [
+      "HTTP/1.1 200 OK"
+    ],
+    "headers": {
+      "server": "Icecast 2.5.0",
+      "connection": "Close",
+      "accept-encoding": "identity",
+      "allow": "GET, DELETE, OPTIONS",
+      "date": "Wed, 07 Oct 2026 01:14:40 GMT",
+      "content-type": "audio/mpeg",
+      "cache-control": "no-cache, no-store",
+      "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+      "pragma": "no-cache",
+      "icy-br": "128",
+      "ice-audio-info": "bitrate=128;samplerate=44100;channels=2",
+      "icy-description": "Disposable protocol capture",
+      "icy-genre": "Test",
+      "icy-name": "Quikcast reference",
+      "icy-pub": "0",
+      "icy-url": "https://example.invalid/"
+    },
+    "body_bytes": 0,
+    "icy_blocks": [],
+    "audio_matches_fixture": null
+  },
+  "put-eof-half-close": {
+    "status": "",
+    "statuses": [
+      ""
+    ],
+    "headers": {},
+    "body_bytes": 0,
+    "before_audio_statuses": [
+      ""
+    ],
+    "before_eof_statuses": [
+      ""
+    ],
+    "listener_during_body": {
+      "status": "HTTP/1.1 200 OK",
+      "statuses": [
+        "HTTP/1.1 200 OK"
+      ],
+      "headers": {
+        "server": "Icecast 2.5.0",
+        "connection": "Close",
+        "accept-encoding": "identity",
+        "allow": "GET, DELETE, OPTIONS",
+        "date": "Wed, 07 Oct 2026 01:14:40 GMT",
+        "content-type": "audio/mpeg",
+        "cache-control": "no-cache, no-store",
+        "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+        "pragma": "no-cache",
+        "icy-br": "128",
+        "ice-audio-info": "bitrate=128;samplerate=44100;channels=2",
+        "icy-description": "Disposable protocol capture",
+        "icy-genre": "Test",
+        "icy-name": "Quikcast reference",
+        "icy-pub": "0",
+        "icy-url": "https://example.invalid/"
+      },
+      "body_bytes": 0
+    }
+  },
+  "put-length-incremental-listener-during-body": {
+    "status": "HTTP/1.1 404 File Not Found",
+    "statuses": [
+      "HTTP/1.1 404 File Not Found"
+    ],
+    "headers": {
+      "server": "Icecast 2.5.0",
+      "connection": "Keep-Alive",
+      "accept-encoding": "identity",
+      "allow": "GET, PUT, OPTIONS, SOURCE",
+      "date": "Wed, 07 Oct 2026 01:14:40 GMT",
+      "content-type": "text/xml; charset=utf-8",
+      "cache-control": "no-cache, no-store",
+      "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+      "pragma": "no-cache",
+      "content-length": "405"
+    },
+    "body_bytes": 405,
+    "icy_blocks": [],
+    "audio_matches_fixture": null
+  },
+  "put-length-incremental": {
+    "status": "",
+    "statuses": [
+      ""
+    ],
+    "headers": {},
+    "body_bytes": 0,
+    "before_audio_statuses": [
+      ""
+    ],
+    "before_eof_statuses": [
+      ""
+    ],
+    "listener_during_body": {
+      "status": "HTTP/1.1 404 File Not Found",
+      "statuses": [
+        "HTTP/1.1 404 File Not Found"
+      ],
+      "headers": {
+        "server": "Icecast 2.5.0",
+        "connection": "Keep-Alive",
+        "accept-encoding": "identity",
+        "allow": "GET, PUT, OPTIONS, SOURCE",
+        "date": "Wed, 07 Oct 2026 01:14:40 GMT",
+        "content-type": "text/xml; charset=utf-8",
+        "cache-control": "no-cache, no-store",
+        "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+        "pragma": "no-cache",
+        "content-length": "405"
+      },
+      "body_bytes": 405
+    }
+  },
+  "expect-auth-denied": {
+    "status": "HTTP/1.1 401 Authentication Required",
+    "statuses": [
+      "HTTP/1.1 401 Authentication Required"
+    ],
+    "headers": {
+      "server": "Icecast 2.5.0",
+      "connection": "Keep-Alive",
+      "accept-encoding": "identity",
+      "allow": "GET, PUT, OPTIONS, SOURCE",
+      "date": "Wed, 07 Oct 2026 01:14:41 GMT",
+      "content-type": "text/xml; charset=utf-8",
+      "www-authenticate": "Basic realm=\"Icecast2 Server\"",
+      "cache-control": "no-cache, no-store",
+      "expires": "Mon, 26 Jul 1997 05:00:00 GMT",
+      "pragma": "no-cache",
+      "content-length": "388"
+    },
+    "body_bytes": 388
+  }
+}

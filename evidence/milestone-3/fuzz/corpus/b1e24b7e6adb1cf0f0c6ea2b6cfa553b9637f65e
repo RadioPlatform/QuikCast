@@ -1,0 +1,10 @@
+PUT /station.mp5 HTTP/1.1
+Host: localstable protocol capture
+Ice-URL: https://example.invalid/
+Ice-Public: 0
+Ips://example.invalid/
+Ice-Public: 0
+Ice-Audio-Info: bitra¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥>>>>>>>>>>>>>>>>>>>>>>>¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥¥
+Ips://example.invalid/
+Ice-Public:„œÚı¥¥¥¥te2 ICE/1.0
+

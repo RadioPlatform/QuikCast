@@ -1,0 +1,82 @@
+{
+  "Dockerfile": {
+    "bytes": 1053,
+    "sha256": "6a42852d17e611d1314747d982ee9acb5f313a6a68d718acf2c53e4a2c5ec03f"
+  },
+  "container.log": {
+    "bytes": 1048,
+    "sha256": "8ca50b7f0cec58c42a6131414206f7e37e7a105526804165d18f460e44b37a4d"
+  },
+  "harness.py": {
+    "bytes": 23042,
+    "sha256": "54b5cf7aa99cd3b3d3500c553b176eac4ccc997a6c2344e431d7be936a48dc99"
+  },
+  "icecast-access.log": {
+    "bytes": 588,
+    "sha256": "fe6e042ccc2b5ead94f03b4a0a5316fa76ed226752571d532b0e0b2670e407d0"
+  },
+  "icecast-error.log": {
+    "bytes": 4676,
+    "sha256": "baedc36efdbf84dbd418ec8b5eb27a9f653fefe128b93be30c8c0e48eb8e46db"
+  },
+  "icecast.xml": {
+    "bytes": 1301,
+    "sha256": "eba9d9e63e033a2152ba8f4b7e4b5b53d96358e08a6eeff2d38ba760e2367699"
+  },
+  "liquidsoap-icy.events.json": {
+    "bytes": 327,
+    "sha256": "e3214a26af7865d7e5a25a3bd75d9616c6d27824dcd3f9e922684d1c8b380e78"
+  },
+  "liquidsoap-icy.request.bin": {
+    "bytes": 85,
+    "sha256": "790c85871d9a40dd9309afadb713f677133c95b7b8690a706874116c0e7cb335"
+  },
+  "liquidsoap-icy.response.bin": {
+    "bytes": 734,
+    "sha256": "6cb314f4b140943bc5ac59cd3e766c3ef8ba4cf6ae0c6e35d59e7c58dfb416ba"
+  },
+  "liquidsoap-listener.events.json": {
+    "bytes": 326,
+    "sha256": "d1a9814363ad433067df22fa1e6fbd910622effbd2c295c5e5bebf71878c2152"
+  },
+  "liquidsoap-listener.request.bin": {
+    "bytes": 68,
+    "sha256": "ea419761ea5e70cacc1c1d45de5b750f8762277e7ef0839a709e05ee2489abb1"
+  },
+  "liquidsoap-listener.response.bin": {
+    "bytes": 734,
+    "sha256": "6cb314f4b140943bc5ac59cd3e766c3ef8ba4cf6ae0c6e35d59e7c58dfb416ba"
+  },
+  "liquidsoap-packages.txt": {
+    "bytes": 11674,
+    "sha256": "e9160dfa4745b474a3151c90b19530c0592fc0de9e54e91787724e0fcd78a8b9"
+  },
+  "liquidsoap.liq": {
+    "bytes": 227,
+    "sha256": "ffafd599051e6932f20b945ab88f047a17d4b743d4b545f3dea49ff1519efe87"
+  },
+  "liquidsoap.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "packages.txt": {
+    "bytes": 5417,
+    "sha256": "a77762020659ae9ec72a4e298f7989d5b5731af0bbcafb044c175a69b901266f"
+  },
+  "provenance.json": {
+    "bytes": 7105,
+    "sha256": "e15d75471a2b40ea26f225b64b901e7912980c293f3adbce27e9d1ebc317d6d8"
+  },
+  "summary.json": {
+    "bytes": 1274,
+    "sha256": "713bbd6e34f8f4d7629d8cc678008550471f379e401f0935cb4bbeccbc9f22f5"
+  },
+  "timeline.json": {
+    "bytes": 1211,
+    "sha256": "a46f3fc511fc4982be3e568bd45d9e0d7f91cce4e25f6610ba79f8e6ac9b2010"
+  },
+  "tone.mp3": {
+    "bytes": 16718,
+    "sha256": "24a1ae38b020755d1e3a86b3b4e84179428a404c8639b3d90af82cfb7fe073b6"
+  }
+}

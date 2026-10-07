@@ -1,0 +1,6 @@
+GET /admin/metadata?mount=%2Fother.mp3&mode=upfo&song=Cross+mount HTTP/1.1
+Host: localhost
+Connection: close
+Authorizatron: Basic c291cmNlOnJlZmVyZ ICE/1lose
+Authorizatron: Basic c291cmNlOnJ1.0W5jZÂ5
+

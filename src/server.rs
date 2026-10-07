@@ -1,0 +1,464 @@
+use crate::{
+    config::{Config, HEADER_BYTES, Limits, MAX_HEADERS},
+    error::{DisconnectReason, Error},
+    ingest,
+    listener::{AudioBody, Observation},
+    metrics::Metrics,
+    mounts::Mount,
+    protocol::{self, Framing, Head},
+    transport::{PrefixIo, WriteProgress},
+};
+use bytes::Bytes;
+use http::{
+    Method, Response, StatusCode, Version,
+    header::{CONNECTION, CONTENT_TYPE, WWW_AUTHENTICATE},
+};
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
+use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    net::SocketAddr,
+    sync::{Arc, Mutex, atomic::Ordering},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+    time::{MissedTickBehavior, interval, timeout},
+};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) struct Runtime {
+    pub mounts: HashMap<String, Arc<Mount>>,
+    pub limits: Limits,
+    pub metrics: Arc<Metrics>,
+    pub shutdown: CancellationToken,
+    listeners: Arc<Semaphore>,
+}
+pub struct Server {
+    listen: SocketAddr,
+    admin_listen: SocketAddr,
+    runtime: Arc<Runtime>,
+}
+pub struct BoundServer {
+    public: TcpListener,
+    admin: TcpListener,
+    runtime: Arc<Runtime>,
+}
+
+impl Server {
+    /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
+    pub fn new(config: Config) -> Result<Self, Error> {
+        config.validate()?;
+        let metrics = Arc::new(Metrics::default());
+        let mut mounts = HashMap::with_capacity(config.mounts.len());
+        for mount in &config.mounts {
+            mounts.insert(
+                mount.path.clone(),
+                Arc::new(Mount::new(
+                    mount.path.clone(),
+                    mount.credential()?,
+                    config.limits.clone(),
+                    metrics.clone(),
+                )),
+            );
+        }
+        let runtime = Arc::new(Runtime {
+            mounts,
+            listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
+            limits: config.limits,
+            metrics,
+            shutdown: CancellationToken::new(),
+        });
+        Ok(Self {
+            listen: config.listen,
+            admin_listen: config.admin_listen,
+            runtime,
+        })
+    }
+    pub fn metrics(&self) -> Arc<Metrics> {
+        self.runtime.metrics.clone()
+    }
+    pub async fn bind(self) -> Result<BoundServer, Error> {
+        Ok(BoundServer {
+            public: TcpListener::bind(self.listen).await?,
+            admin: TcpListener::bind(self.admin_listen).await?,
+            runtime: self.runtime,
+        })
+    }
+}
+
+impl BoundServer {
+    pub fn address(&self) -> Result<SocketAddr, Error> {
+        Ok(self.public.local_addr()?)
+    }
+    pub fn admin_address(&self) -> Result<SocketAddr, Error> {
+        Ok(self.admin.local_addr()?)
+    }
+    pub fn metrics(&self) -> Arc<Metrics> {
+        self.runtime.metrics.clone()
+    }
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.runtime.shutdown.clone()
+    }
+
+    /// The caller owns this future. All connection tasks are bounded and reaped here.
+    pub async fn run(self) -> Result<(), Error> {
+        let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
+        let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
+        let mut tasks = JoinSet::new();
+        let mut accept_error = None;
+        loop {
+            tokio::select! {
+                biased;
+                _=self.runtime.shutdown.cancelled()=>break,
+                Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
+                result=self.public.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
+                    Err(error)=>{accept_error=Some(error);break;},
+                },
+                result=self.admin.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,true,&self.runtime,&connections,&handshakes,&mut tasks),
+                    Err(error)=>{accept_error=Some(error);break;},
+                },
+            }
+        }
+        // Close listening descriptors immediately, rather than only when run() returns.
+        drop(self.public);
+        drop(self.admin);
+        self.runtime.shutdown.cancel();
+        for mount in self.runtime.mounts.values() {
+            mount.shutdown();
+        }
+        let drain = async {
+            while let Some(result) = tasks.join_next().await {
+                log_completion(result);
+            }
+        };
+        if timeout(
+            Duration::from_millis(self.runtime.limits.shutdown_timeout_ms),
+            drain,
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("shutdown deadline reached; aborting remaining supervised connections");
+            tasks.abort_all();
+            while let Some(result) = tasks.join_next().await {
+                log_completion(result);
+            }
+        }
+        if let Some(error) = accept_error {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+}
+
+fn log_completion(result: Result<Result<(), Error>, tokio::task::JoinError>) {
+    match result {
+        Ok(Err(Error::StateUnavailable | Error::SequenceExhausted)) => {
+            tracing::error!("connection encountered an internal state fault")
+        }
+        Ok(Err(error)) => tracing::debug!(%error,"connection ended"),
+        Err(error) if !error.is_cancelled() => {
+            tracing::error!(%error,"supervised connection task failed")
+        }
+        _ => {}
+    }
+}
+
+fn accept(
+    socket: TcpStream,
+    peer: SocketAddr,
+    admin: bool,
+    runtime: &Arc<Runtime>,
+    connections: &Arc<Semaphore>,
+    handshakes: &Arc<Semaphore>,
+    tasks: &mut JoinSet<Result<(), Error>>,
+) {
+    let Ok(connection) = connections.clone().try_acquire_owned() else {
+        runtime
+            .metrics
+            .admission_rejections
+            .fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+        runtime
+            .metrics
+            .admission_rejections
+            .fetch_add(1, Ordering::Relaxed);
+        return;
+    };
+    let runtime = runtime.clone();
+    tasks.spawn(async move {
+        let _connection = connection;
+        tracing::debug!(remote_ip=%peer.ip(),"connection accepted");
+        handle(socket, admin, runtime, handshake).await
+    });
+}
+
+type HttpBody = UnsyncBoxBody<Bytes, Infallible>;
+fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
+    let mut response = Response::new(Full::new(body.into()).boxed_unsync());
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(CONNECTION, http::HeaderValue::from_static("close"));
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        http::HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpBody> {
+    metrics.rejected(error);
+    let mut response = finite(error.status(), error.public_message());
+    if matches!(error, Error::Unauthorized) {
+        response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            http::HeaderValue::from_static("Basic realm=\"Quikcast source\""),
+        );
+    }
+    response
+}
+
+pub(crate) async fn write_error<W: tokio::io::AsyncWrite + Unpin>(
+    io: &mut W,
+    error: &Error,
+    deadline: u64,
+) -> Result<(), Error> {
+    let body = error.public_message();
+    let challenge = if matches!(error, Error::Unauthorized) {
+        "WWW-Authenticate: Basic realm=\"Quikcast source\"\r\n"
+    } else {
+        ""
+    };
+    let status = error.status();
+    let response = format!(
+        "HTTP/1.0 {} {}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{challenge}\r\n{body}",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("Error"),
+        body.len()
+    );
+    timeout(
+        Duration::from_millis(deadline),
+        io.write_all(response.as_bytes()),
+    )
+    .await
+    .map_err(|_| Error::ClientDisconnected)??;
+    Ok(())
+}
+
+async fn handle(
+    mut socket: TcpStream,
+    admin: bool,
+    runtime: Arc<Runtime>,
+    handshake: OwnedSemaphorePermit,
+) -> Result<(), Error> {
+    socket.set_nodelay(true)?;
+    let preface = tokio::select! {
+        biased;
+        _=runtime.shutdown.cancelled()=>return Ok(()),
+        result=timeout(Duration::from_millis(runtime.limits.header_timeout_ms),protocol::preface(&mut socket))=>match result {
+            Ok(Ok(preface))=>preface,
+            Ok(Err(Error::ClientDisconnected))=>return Ok(()),
+            Ok(Err(error))=>{runtime.metrics.rejected(&error);write_error(&mut socket,&error,runtime.limits.write_timeout_ms).await?;return Ok(());},
+            Err(_)=>{runtime.metrics.rejected(&Error::HeaderTimeout);write_error(&mut socket,&Error::HeaderTimeout,runtime.limits.write_timeout_ms).await?;return Ok(());},
+        }
+    };
+    drop(handshake);
+    let progress = Arc::new(WriteProgress::new(runtime.metrics.clone()));
+    if !admin
+        && (preface.head.method == Method::PUT || preface.head.method.as_str() == "SOURCE")
+        && preface.head.framing == Framing::Raw
+    {
+        drop(preface.replay);
+        return ingest::raw(
+            PrefixIo::new(preface.body, socket, progress),
+            preface.head,
+            runtime,
+        )
+        .await;
+    }
+    drop(preface.body);
+    let head = Arc::new(preface.head);
+    let observation: Observation = Arc::new(Mutex::new(None));
+    let service = service_fn({
+        let runtime = runtime.clone();
+        let head = head.clone();
+        let observation = observation.clone();
+        let progress = progress.clone();
+        move |request: hyper::Request<Incoming>| {
+            let runtime = runtime.clone();
+            let head = head.clone();
+            let observation = observation.clone();
+            let progress = progress.clone();
+            async move {
+                Ok::<_, Infallible>(
+                    route(request, head, admin, runtime, observation, progress).await,
+                )
+            }
+        }
+    });
+    let io = TokioIo::new(PrefixIo::new(preface.replay, socket, progress.clone()));
+    let mut builder = http1::Builder::new();
+    builder
+        .keep_alive(false)
+        .max_buf_size(HEADER_BYTES)
+        .max_header_size(HEADER_BYTES)
+        .max_headers(MAX_HEADERS)
+        .header_read_timeout(Duration::from_millis(runtime.limits.header_timeout_ms))
+        .timer(TokioTimer::new())
+        .writev(true);
+    let connection = builder.serve_connection(io, service);
+    tokio::pin!(connection);
+    let mut monitor_tick = interval(Duration::from_millis(50));
+    monitor_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _=runtime.shutdown.cancelled()=>{stop_observer(&observation,DisconnectReason::Shutdown);return Ok(());},
+            result=&mut connection=>return result.map_err(Into::into),
+            _=monitor_tick.tick()=>{
+                let monitor=observation.lock().ok().and_then(|value|value.clone());
+                if let Some(monitor)=monitor && let Some(reason)=monitor.check() {monitor.stop(reason);return Ok(());}
+                if progress.stalled(runtime.limits.write_timeout_ms){stop_observer(&observation,DisconnectReason::WriteStall);return Ok(());}
+            }
+        }
+    }
+}
+
+fn stop_observer(observation: &Observation, reason: DisconnectReason) {
+    if let Ok(value) = observation.lock()
+        && let Some(monitor) = value.as_ref()
+    {
+        monitor.stop(reason);
+    }
+}
+
+async fn route(
+    request: hyper::Request<Incoming>,
+    head: Arc<Head>,
+    admin: bool,
+    runtime: Arc<Runtime>,
+    observation: Observation,
+    progress: Arc<WriteProgress>,
+) -> Response<HttpBody> {
+    if admin {
+        if head.method != Method::GET && head.method != Method::HEAD {
+            return method_not_allowed("GET, HEAD");
+        }
+        if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+            return error_response(&Error::MalformedRequest, &runtime.metrics);
+        }
+        let ready = !runtime.shutdown.is_cancelled();
+        let mut response = match head.path.as_str() {
+            "/health/live" => finite(StatusCode::OK, "live\n"),
+            "/health/ready" if ready => finite(StatusCode::OK, "ready\n"),
+            "/health/ready" => error_response(&Error::ShuttingDown, &runtime.metrics),
+            "/metrics" => {
+                let mut response = finite(StatusCode::OK, runtime.metrics.render(ready));
+                response.headers_mut().insert(
+                    CONTENT_TYPE,
+                    http::HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+                );
+                response
+            }
+            _ => error_response(&Error::NotFound, &runtime.metrics),
+        };
+        if head.method == Method::HEAD {
+            *response.body_mut() = Full::new(Bytes::new()).boxed_unsync();
+        }
+        return response;
+    }
+    if head.method == Method::PUT {
+        return match ingest::framed(request.into_body(), &head, &runtime).await {
+            Ok(()) => finite(StatusCode::OK, Bytes::new()),
+            Err(error) => error_response(&error, &runtime.metrics),
+        };
+    }
+    if head.method != Method::GET && head.method != Method::HEAD {
+        return method_not_allowed("GET, HEAD, PUT, SOURCE");
+    }
+    if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+        return error_response(&Error::MalformedRequest, &runtime.metrics);
+    }
+    let Some(mount) = runtime.mounts.get(&head.path) else {
+        return error_response(&Error::NotFound, &runtime.metrics);
+    };
+    let (body, headers) = if head.method == Method::HEAD {
+        match mount.metadata() {
+            Ok(headers) => (Full::new(Bytes::new()).boxed_unsync(), headers),
+            Err(error) => return error_response(&error, &runtime.metrics),
+        }
+    } else {
+        let lease = match mount.listener(&runtime.listeners) {
+            Ok(lease) => lease,
+            Err(error) => return error_response(&error, &runtime.metrics),
+        };
+        let headers = lease.generation.metadata.headers.clone();
+        progress.listener.store(true, Ordering::Relaxed);
+        let body = AudioBody::new(lease, progress.gate.clone(), &observation).boxed_unsync();
+        (body, headers)
+    };
+    let mut response = Response::new(body);
+    // HTTP/1.0 makes the unknown-length body close-delimited, without chunk markers.
+    *response.version_mut() = Version::HTTP_10;
+    *response.headers_mut() = headers;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, http::HeaderValue::from_static("audio/mpeg"));
+    response
+        .headers_mut()
+        .insert(CONNECTION, http::HeaderValue::from_static("close"));
+    response.headers_mut().insert(
+        "cache-control",
+        http::HeaderValue::from_static("no-cache, no-store"),
+    );
+    response
+}
+
+fn method_not_allowed(allow: &'static str) -> Response<HttpBody> {
+    let mut response = finite(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed\n");
+    response
+        .headers_mut()
+        .insert("allow", http::HeaderValue::from_static(allow));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn report_connection_future_memory() -> Result<(), Error> {
+        let mut config = Config::default();
+        config.mounts.push(crate::config::MountConfig {
+            path: "/x.mp3".into(),
+            username: "source".into(),
+            secret: Some("0123456789abcdef".into()),
+            secret_file: None,
+        });
+        let server = Server::new(config)?;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let client = TcpStream::connect(listener.local_addr()?).await?;
+        let (socket, _) = listener.accept().await?;
+        let semaphore = Arc::new(Semaphore::new(1));
+        let permit = semaphore
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::CapacityExhausted)?;
+        let future = handle(socket, false, server.runtime, permit);
+        let size = std::mem::size_of_val(&future);
+        println!("connection_future_bytes={size}");
+        assert!(size <= 64 * 1024);
+        drop(future);
+        drop(client);
+        Ok(())
+    }
+}

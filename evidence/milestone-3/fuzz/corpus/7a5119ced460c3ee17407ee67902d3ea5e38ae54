@@ -1,0 +1,19 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+ConnttTe-ype: audio/mpeg
+Iae-Name: Quikcas
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate=44100;chaS1zb3VyY2Utb25mVyZW5jZS1zb3VyY2Utb25seQ==
+ConnttTe-ype: audio/mpeg
+Iae-Name: Quikcas
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate=44100;chaS1zb3seQ==
+ConnttTe-ype: audio/mpeg
+Iae-Name:
+Transfer-Encodang:03VyY2Utb25seQ==
+ConnttTe-ype: audio/mpeg
+Iae-Name: Quikcas
+Ice-Public: 0
+Ice-Audio-Info: bn ue
+

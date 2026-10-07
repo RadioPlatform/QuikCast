@@ -1,0 +1,49 @@
+{
+  "max_sampling_gap_seconds": 1.0040464100000008,
+  "post_warmup_samples": 90,
+  "sample_errors": [],
+  "warmup_seconds": 30,
+  "steady_seconds": 88.99995109399998,
+  "server_mean_cpu_cores": 0.2552810391547697,
+  "server_rss_min_bytes": 34893824,
+  "server_rss_max_bytes": 34906112,
+  "server_rss_median_growth_bytes": 0.0,
+  "application_payload_max_bytes": 262144.0,
+  "ingest_bytes_per_second": 16004.323401207197,
+  "egress_bytes_per_second": 16004323.401207197,
+  "active_healthy_listener_min": 1000.0,
+  "healthy_delivery_byte_exact": true,
+  "expected_healthy_listeners": 1000,
+  "metrics_latency_ms": {
+    "0.5": 2.309411000055661,
+    "0.95": 3.6983530000043174,
+    "0.99": 6.004621999977644
+  },
+  "admission_latency_ms_first_100000": {
+    "0.5": 0.4829179999887856,
+    "0.95": 0.9088840000117671,
+    "0.99": 2.2938660000022537
+  },
+  "source_schedule_lag_ms": {
+    "max": 74.14920799999436,
+    "p99": 2.6569729999437186
+  },
+  "disconnect_reasons": {
+    "listeners_disconnected_total{reason=\"client_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"slow_consumer\"}": 0.0,
+    "listeners_disconnected_total{reason=\"write_stall\"}": 0.0,
+    "listeners_disconnected_total{reason=\"shutdown\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_timeout\"}": 0.0,
+    "listeners_disconnected_total{reason=\"malformed_input\"}": 0.0,
+    "listeners_disconnected_total{reason=\"internal_fault\"}": 0.0,
+    "source_disconnects_total{reason=\"client_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"source_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"slow_consumer\"}": 0.0,
+    "source_disconnects_total{reason=\"write_stall\"}": 0.0,
+    "source_disconnects_total{reason=\"shutdown\"}": 0.0,
+    "source_disconnects_total{reason=\"source_timeout\"}": 0.0,
+    "source_disconnects_total{reason=\"malformed_input\"}": 0.0,
+    "source_disconnects_total{reason=\"internal_fault\"}": 0.0
+  }
+}

@@ -1,0 +1,28 @@
+[
+  {
+    "at_seconds": 0.000323,
+    "event": "send",
+    "bytes": 358,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.008214,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0
+  },
+  {
+    "at_seconds": 0.309558,
+    "event": "before_first_audio"
+  },
+  {
+    "at_seconds": 0.309652,
+    "event": "send",
+    "bytes": 33436,
+    "request_offset": 358
+  },
+  {
+    "at_seconds": 3.272042,
+    "event": "client_close"
+  }
+]

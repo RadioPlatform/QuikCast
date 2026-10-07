@@ -1,0 +1,247 @@
+use serde::Deserialize;
+use std::{collections::HashSet, fs::File, io::Read, net::SocketAddr, path::Path};
+
+use crate::{auth::Credential, error::Error, protocol::canonical_path};
+
+pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
+pub(crate) const HEADER_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_HEADERS: usize = 64;
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub listen: SocketAddr,
+    pub admin_listen: SocketAddr,
+    pub log_filter: String,
+    pub limits: Limits,
+    pub mounts: Vec<MountConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            listen: ([127, 0, 0, 1], 8000).into(),
+            admin_listen: ([127, 0, 0, 1], 9090).into(),
+            log_filter: "quikcast=info".into(),
+            limits: Limits::default(),
+            mounts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub ring_bytes: usize,
+    pub ring_entries: usize,
+    pub join_bytes: usize,
+    pub max_connections: usize,
+    pub max_handshakes: usize,
+    pub max_listeners: usize,
+    pub listeners_per_mount: usize,
+    pub retained_audio_budget: usize,
+    pub header_timeout_ms: u64,
+    pub source_timeout_ms: u64,
+    pub write_timeout_ms: u64,
+    pub shutdown_timeout_ms: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            ring_bytes: 4 * 1024 * 1024,
+            ring_entries: 4096,
+            join_bytes: 64 * 1024,
+            max_connections: 12000,
+            max_handshakes: 128,
+            max_listeners: 10000,
+            listeners_per_mount: 10000,
+            retained_audio_budget: 1024 * 1024 * 1024,
+            header_timeout_ms: 5000,
+            source_timeout_ms: 10000,
+            write_timeout_ms: 10000,
+            shutdown_timeout_ms: 10000,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MountConfig {
+    pub path: String,
+    #[serde(default = "source_username")]
+    pub username: String,
+    pub secret: Option<String>,
+    pub secret_file: Option<std::path::PathBuf>,
+}
+
+fn source_username() -> String {
+    "source".into()
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(128 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 128 * 1024 {
+            return Err(Error::Configuration("configuration exceeds 128 KiB"));
+        }
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| Error::Configuration("configuration must be UTF-8"))?;
+        let mut config: Self = toml::from_str(text)?;
+        if let Some(parent) = path.parent() {
+            for mount in &mut config.mounts {
+                if let Some(file) = &mut mount.secret_file {
+                    *file = parent.join(&*file);
+                }
+            }
+        }
+        Ok(config)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        let l = &self.limits;
+        if self.mounts.is_empty() || self.mounts.len() > 64 {
+            return Err(Error::Configuration(
+                "configure between one and 64 static mounts",
+            ));
+        }
+        if !self.admin_listen.ip().is_loopback() {
+            return Err(Error::Configuration(
+                "admin listener must bind loopback; expose it through a trusted private proxy",
+            ));
+        }
+        if self.listen == self.admin_listen && self.listen.port() != 0 {
+            return Err(Error::Configuration(
+                "public and administrative bindings must differ",
+            ));
+        }
+        if l.ring_bytes == 0
+            || l.ring_entries == 0
+            || l.ring_entries > 65536
+            || l.join_bytes > l.ring_bytes
+            || l.max_connections == 0
+            || l.max_connections > 100000
+            || l.max_handshakes == 0
+            || l.max_handshakes > l.max_connections
+            || l.max_listeners == 0
+            || l.max_listeners > l.max_connections
+            || l.listeners_per_mount == 0
+            || l.listeners_per_mount > l.max_listeners
+            || [
+                l.header_timeout_ms,
+                l.source_timeout_ms,
+                l.write_timeout_ms,
+                l.shutdown_timeout_ms,
+            ]
+            .iter()
+            .any(|ms| !(1..=3_600_000).contains(ms))
+        {
+            return Err(Error::Configuration(
+                "invalid capacity, join window, or deadline",
+            ));
+        }
+        // Reserve all ring slots plus ingress/metadata and listener-held frames before admission.
+        let generation = l
+            .ring_entries
+            .checked_mul(crate::ring::entry_size())
+            .and_then(|v| v.checked_add(l.ring_bytes))
+            .and_then(|v| v.checked_add(CHUNK_BYTES + 8192));
+        let required = generation
+            .and_then(|v| v.checked_mul(2 * self.mounts.len()))
+            .and_then(|v| {
+                l.max_listeners
+                    .checked_mul(2 * CHUNK_BYTES)
+                    .and_then(|listeners| v.checked_add(listeners))
+            });
+        if required.is_none_or(|value| value > l.retained_audio_budget) {
+            return Err(Error::Configuration(
+                "retained audio budget cannot cover admission reservations",
+            ));
+        }
+        let mut seen = HashSet::new();
+        for mount in &self.mounts {
+            if canonical_path(&mount.path)? != mount.path
+                || mount.path == "/"
+                || ["/admin", "/internal", "/health", "/metrics", "/hls"]
+                    .iter()
+                    .any(|prefix| {
+                        mount.path == *prefix || mount.path.starts_with(&format!("{prefix}/"))
+                    })
+                || !seen.insert(&mount.path)
+            {
+                return Err(Error::Configuration(
+                    "mount paths must be canonical, unique, and outside reserved routes",
+                ));
+            }
+            if mount.secret.is_some() == mount.secret_file.is_some() {
+                return Err(Error::Configuration(
+                    "specify exactly one secret or secret_file per mount",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MountConfig {
+    pub(crate) fn credential(&self) -> Result<Credential, Error> {
+        let bytes = match (&self.secret, &self.secret_file) {
+            (Some(secret), None) => secret.as_bytes().to_vec(),
+            (None, Some(path)) => {
+                let mut bytes = Vec::new();
+                File::open(path)?.take(515).read_to_end(&mut bytes)?;
+                if bytes.ends_with(b"\n") {
+                    bytes.pop();
+                    if bytes.ends_with(b"\r") {
+                        bytes.pop();
+                    }
+                }
+                bytes
+            }
+            _ => return Err(Error::Configuration("specify one credential secret")),
+        };
+        Credential::new(&self.username, &bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn configured() -> Config {
+        Config {
+            mounts: vec![MountConfig {
+                path: "/radio.mp3".into(),
+                username: "source".into(),
+                secret: Some("0123456789abcdef".into()),
+                secret_file: None,
+            }],
+            ..Config::default()
+        }
+    }
+    #[test]
+    fn rejects_impossible_budgets_and_overflow_before_binding() -> Result<(), Error> {
+        let mut config = configured();
+        config.validate()?;
+        config.limits.retained_audio_budget = 1;
+        assert!(config.validate().is_err());
+        config.limits.retained_audio_budget = usize::MAX;
+        config.limits.ring_bytes = usize::MAX;
+        assert!(config.validate().is_err());
+        Ok(())
+    }
+    #[test]
+    fn rejects_public_admin_binding_and_noncanonical_mounts() {
+        let mut config = configured();
+        config.admin_listen = ([0, 0, 0, 0], 9090).into();
+        assert!(config.validate().is_err());
+        config.admin_listen = ([127, 0, 0, 1], 9090).into();
+        for path in ["/admin/x", "/radio%2emp3", "/../radio.mp3"] {
+            config.mounts[0].path = path.into();
+            assert!(config.validate().is_err());
+        }
+        assert!(toml::from_str::<Config>("unexpected = 1").is_err());
+    }
+}

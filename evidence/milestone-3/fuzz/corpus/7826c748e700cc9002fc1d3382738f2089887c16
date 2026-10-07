@@ -1,0 +1,14 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization:Quikcas
+Ice-Public: 0
+Ice-Audio-Info: bitrate=1nnels=2
+Transfer-E%codang: chu=2
+Transfer-Encodang:0=2
+Transfer-E%codang: chu=2
+Transfer-Ennfo: bitrate=128;samplerate=44100;channels=2
+Transfer-E%codang: chu=2
+Transfer-Encodang:0 nue
+
+:0 nue
+

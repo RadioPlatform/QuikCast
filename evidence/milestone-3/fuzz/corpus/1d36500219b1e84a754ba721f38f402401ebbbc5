@@ -1,0 +1,12 @@
+PUT /station.mp1 HTTP/1.1
+Host: localhoscap/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate00;channels=2
+Transfer-Enco: 0
+Ice-Audio-In: localhost
+Aut$orization: Basic c582cmNlOnJWVym audio/mpeg
+Ice-Name: Quikc=ast reference
+Ice-Genre: Test
+Ice-Description: Disposable protocol capture
+Ice-URL:2https://exaption: Disponue
+

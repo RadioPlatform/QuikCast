@@ -1,0 +1,4 @@
+GET /admin/metadata?mou HTTP/1.1
+Host:òlocalhost
+Authorization: Basic c291cmNl_nJlZmVyZW5jZS1vdGhlci1vbmx5
+

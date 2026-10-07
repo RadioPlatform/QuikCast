@@ -1,0 +1,12 @@
+PUT /station.mp3 HTTP/1.1
+Host: lh¥st
+Authorizpe: audio/mpeg
+Iae-Name: Quikcast reference
+Ice-Genre: Test
+Ice-Description: Disposable protoc 0
+Ice-Audio-Info: bitrate=1
+Authme: Quikcast reference
+Ice-Genre: Tnnels=2
+Transfer-Encoding: chunked
+ExpeExpect: 100-continue
+

@@ -1,0 +1,269 @@
+[2026-10-07  01:12:26] INFO stats/_stats_thread stats thread started
+[2026-10-07  01:12:26] WARN fserve/fserve_recheck_mime_types Cannot open mime types file /etc/mime.types
+[2026-10-07  01:12:26] INFO fserve/fserve_initialize file serving started
+[2026-10-07  01:12:26] INFO main/main Icecast 2.5.0 server started
+[2026-10-07  01:12:26] INFO main/main Server's PID is 1
+[2026-10-07  01:12:26] INFO main/__log_system_name Running on d0e4444ffe01; OS: Linux 7.0.12-linuxkit, d0e4444ffe01, #1 SMP PREEMPT_DYNAMIC Wed Aug 12 20:21:50 UTC 2026, x86_64; Address Bits: 64
+[2026-10-07  01:12:26] INFO main/__log_system_name From configuration: Our hostname is "localhost", located "Disposable loopback reference", with admin contact "reference@example.invalid"
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:26] INFO connection/get_tls_certificate No TLS capability on any configured ports
+[2026-10-07  01:12:26] INFO yp/yp_update_thread YP update thread started
+[2026-10-07  01:12:26] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:26] EROR connection-handle/_handle_authed_client Client (role=anonymous, acl=anonymous, username=(null)) not allowed to use this request method on /station.mp3
+[2026-10-07  01:12:26] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:26] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:26] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:26] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 3, assuming ISO8859-1
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:26] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:26] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:27] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:27] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:27] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:27] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:27] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:28] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:28] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:28] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:28] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:28] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:28] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:28] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:28] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 5, assuming ISO8859-1
+[2026-10-07  01:12:28] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:28] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:29] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:29] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:30] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:30] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:30] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:30] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:31] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "SOURCE" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:31] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:31] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 7, assuming ISO8859-1
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:31] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:31] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:32] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:32] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:32] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:32] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:33] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:33] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "SOURCE" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:33] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 9, assuming ISO8859-1
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:33] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:34] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:34] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:34] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:34] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:35] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:35] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:35] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:35] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:35] INFO fserve/fserve_client_create checking for file /station.mp3 (/opt/icecast/share/icecast/web/station.mp3)
+[2026-10-07  01:12:35] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/station.mp3" No such file or directory
+[2026-10-07  01:12:35] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:35] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:35] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:35] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:35] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 13, assuming ISO8859-1
+[2026-10-07  01:12:35] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:35] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:36] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:36] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:38] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:38] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:38] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:38] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:39] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:39] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:39] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 15, assuming ISO8859-1
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:39] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:39] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:40] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:40] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:40] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO admin/admin_handle_request Received admin command metadata on mount '/station.mp3'
+[2026-10-07  01:12:41] WARN admin/admin_enforce_unsafe Client 0x562122b9f270 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:41] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /station.mp3
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:41] INFO admin/command_metadata Metadata on mountpoint /station.mp3 changed to "Artist\x20-\x20Title"
+[2026-10-07  01:12:41] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:41] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:41] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:44] INFO admin/admin_handle_request Received admin command metadata on mount '/station.mp3'
+[2026-10-07  01:12:44] WARN admin/admin_enforce_unsafe Client 0x562122b9f390 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:44] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /station.mp3
+[2026-10-07  01:12:44] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:44] INFO admin/command_metadata Metadata on mountpoint /station.mp3 changed to "Next\x20Artist\x20-\x20Next\x20Title"
+[2026-10-07  01:12:44] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:44] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:44] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:44] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:44] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:44] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:44] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:44] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:47] INFO admin/admin_handle_request Received admin command metadata on mount '/station.mp3'
+[2026-10-07  01:12:47] WARN admin/admin_enforce_unsafe Client 0x562122b9f4b0 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:47] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /station.mp3
+[2026-10-07  01:12:47] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:47] INFO admin/command_metadata Metadata on mountpoint /station.mp3 changed to "Beyonc\xc3\xa9's\x20\x5c\x20Mix"
+[2026-10-07  01:12:47] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:47] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:47] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:47] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:47] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:47] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:47] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:47] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:50] INFO admin/admin_handle_request Received admin command metadata on mount '/station.mp3'
+[2026-10-07  01:12:50] WARN admin/admin_enforce_unsafe Client 0x562122b9f5d0 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:50] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /station.mp3
+[2026-10-07  01:12:50] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:50] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:50] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:50] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:50] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:50] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:50] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:50] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:53] INFO admin/admin_handle_request Received admin command metadata on mount '/station.mp3'
+[2026-10-07  01:12:53] WARN admin/admin_enforce_unsafe Client 0x562122b9f6f0 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:53] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /station.mp3
+[2026-10-07  01:12:53] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:53] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:53] INFO admin/command_metadata Metadata on mountpoint /station.mp3 changed to "Field\x20Artist - Field\x20Title"
+[2026-10-07  01:12:53] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:53] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:53] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:53] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:53] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:53] INFO source/source_main listener count on /station.mp3 now 2
+[2026-10-07  01:12:53] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:53] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:53] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/other.mp3" using "PUT" from 172.17.0.1 as role legacy-mount-source with acl legacy-mount-source
+[2026-10-07  01:12:56] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO format-mp3/format_mp3_apply_settings No charset given for mount "/other.mp3" with source client 28, assuming ISO8859-1
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO source/source_main listener count on /other.mp3 now 0
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:56] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:57] INFO admin/admin_handle_request Received admin command metadata on mount '/other.mp3'
+[2026-10-07  01:12:57] WARN admin/admin_enforce_unsafe Client 0x562122b9f930 (role=legacy-mount-source, acl=legacy-mount-source, username=source) uses safe method GET on /admin/metadata
+[2026-10-07  01:12:57] EROR admin/command_metadata Got legacy SOURCE-style metadata update command on source connected with PUT at mountpoint /other.mp3
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO util/util_conv_string converting metadata from "ISO8859-1" to "UTF-8"
+[2026-10-07  01:12:57] INFO admin/command_metadata Metadata on mountpoint /other.mp3 changed to "Cross\x20mount"
+[2026-10-07  01:12:57] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:57] INFO format-mp3/format_mp3_apply_settings No charset given for mount "/other.mp3" with source client 28, assuming ISO8859-1
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO util/util_conv_string converting metadata from "UTF-8" to "ISO8859-1"
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:12:57] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:57] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:12:57] INFO source/get_next_buffer End of Stream /other.mp3
+[2026-10-07  01:12:57] INFO source/source_shutdown Source from 172.17.0.1 at "/other.mp3" exiting
+[2026-10-07  01:12:57] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO fserve/fserve_client_create checking for file /station.mp3 (/opt/icecast/share/icecast/web/station.mp3)
+[2026-10-07  01:12:58] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/station.mp3" No such file or directory
+[2026-10-07  01:12:58] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:12:58] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/station.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:12:58] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 34, assuming ISO8859-1
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO source/source_main listener count on /station.mp3 now 0
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:58] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:12:59] INFO source/source_main listener count on /station.mp3 now 1
+[2026-10-07  01:12:59] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/get_next_buffer End of Stream /station.mp3
+[2026-10-07  01:13:00] INFO source/source_shutdown Source from 172.17.0.1 at "/station.mp3" exiting
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/source_clear_source 1 active listeners on /station.mp3 released
+[2026-10-07  01:13:00] INFO fserve/fserve_client_create checking for file /curl.mp3 (/opt/icecast/share/icecast/web/curl.mp3)
+[2026-10-07  01:13:00] WARN fserve/fserve_client_create req for file "/opt/icecast/share/icecast/web/curl.mp3" No such file or directory
+[2026-10-07  01:13:00] EROR util/util_http_select_best Input string does not parse as KVA. Selecting first option.
+[2026-10-07  01:13:00] INFO connection-handle/_handle_source_request Source logging in at mountpoint "/ffmpeg.mp3" using "PUT" from 172.17.0.1 as role legacy-global-source with acl legacy-global-source
+[2026-10-07  01:13:00] WARN format/format_get_type Unsupported or legacy stream type: "audio/mpeg". Falling back to generic minimal handler for best effort.
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO format-mp3/format_mp3_apply_settings No charset given for mount - with source client 38, assuming ISO8859-1
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/source_main listener count on /ffmpeg.mp3 now 0
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/source_main listener count on /ffmpeg.mp3 now 1
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/get_next_buffer End of Stream /ffmpeg.mp3
+[2026-10-07  01:13:00] INFO source/source_shutdown Source from 172.17.0.1 at "/ffmpeg.mp3" exiting
+[2026-10-07  01:13:00] INFO event-stream/event_stream_queue event queued
+[2026-10-07  01:13:00] INFO source/source_clear_source 1 active listeners on /ffmpeg.mp3 released

@@ -1,0 +1,11 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY5Ubt22seQ==
+Content-Type: audio/mg
+Iae-e-Audio-Info: bitratels=2
+TransfernE-ocdang:uikcas
+Ice-Public: 1
+Ice-Audio-Info: bitrate=128;nnels=2
+TransfernE-ocdang: chu=2
+Traodang: nue
+

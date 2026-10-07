@@ -1,0 +1,5 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Aubitrateect: =128;samplerated	
+Expect: 100-continua
+

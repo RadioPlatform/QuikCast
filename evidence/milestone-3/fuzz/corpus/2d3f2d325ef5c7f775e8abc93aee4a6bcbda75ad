@@ -1,0 +1,14 @@
+PUT /station.mp3 HTTP/1.1
+Host: lhannelcontin
+Transfer-Encodang: c/mpeed
+Eppec0:832;chanodang: c/mpeed
+Eppect:;channels=2
+Transfer-Encodang: c/mpeed
+Eppect:832;-Encodang: c/mpeed
+Eppect: nel!=2
+Transfer-Encodang: c/mpeed
+Eppect: 10eed
+Eppect:832;channel!=2
+Transfer-Encodang: c/mpeed
+Eppect: 100-continue
+

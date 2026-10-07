@@ -1,0 +1,10 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhoscap/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;sampler1scription: Dispor-Encoding: chuncmd-D1scription: Disposable protocol capture
+I: http{://example.invalid/
+IVe-Public: 0
+Ice-Audio-Info: bitrate=128;saldeprate=44100;channels=2
+Transfer-Encoding: chunced
+Expect: 100-continue
+

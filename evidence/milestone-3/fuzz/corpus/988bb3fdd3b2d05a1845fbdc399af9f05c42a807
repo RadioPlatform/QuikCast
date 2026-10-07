@@ -1,0 +1,12 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorizpe: audio/mpeg
+Iae-Name: Quikcast reference
+Ice-Genre: Test
+Ice-Description: Disposable protocol capture
+Ice-URL: https://example.invalid/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate=44100;channels=2
+Transfer-Encoding: chunked
+Expect: 100-continue
+

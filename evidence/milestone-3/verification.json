@@ -1,0 +1,47 @@
+{
+  "unhashed_live_outputs": [
+    "repeat-1000-2/samples.active.jsonl"
+  ],
+  "cleanup_blocker": "normal stop, removal, and forced removal failed: Docker reported no exit event; owned server container remains unresolved; unrelated RadioPlatform containers untouched",
+  "hashed_files": 2336,
+  "workloads": [
+    {
+      "case": "capacity-10000",
+      "result": "retained-failure",
+      "reason": "load generator failed (1); see client.log"
+    },
+    {
+      "case": "churn-1000",
+      "result": "verified",
+      "listeners": 1000
+    },
+    {
+      "case": "mounts-8",
+      "result": "verified",
+      "listeners": 1000
+    },
+    {
+      "case": "preflight-2",
+      "result": "verified",
+      "listeners": 32
+    },
+    {
+      "case": "rotations-1000",
+      "result": "verified",
+      "listeners": 1000
+    },
+    {
+      "case": "stalled-1000",
+      "result": "verified",
+      "listeners": 1000
+    },
+    {
+      "case": "steady-1000-default",
+      "result": "verified",
+      "listeners": 1000
+    }
+  ],
+  "clients": "verified",
+  "fuzz": "verified",
+  "log_sink": "verified"
+}

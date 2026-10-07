@@ -1,0 +1,13 @@
+PUT /station.mp1 HTTP/1.1
+Host: localhost
+Authorization: 2Utb25seQ==
+Conten-tyTpe: 25seQ==
+Conten-tyTpe: audùo/mp]eg
+Ice-Name:  le: 2Utb25seQ==
+Conten-tyTpe: auName:  lels=2
+Transfer-Encoding: bhunced
+Expect: 101-25seQ==
+Conten-tyTpe: audùo/mp]els=2
+Transfer-Encoding: bhunced
+Expect: 101-continue
+

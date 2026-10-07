@@ -1,0 +1,18 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhoscap/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;samplerate=4;channels=2
+Transfdr-Encoding: chtrate=128;samplerate=44100;channels=2
+Transfdr-Encoding: chuncmd-D2scription: Dhuncmplerate=4;channe=2
+Transfdr-Encoding: chtrate=128;samplerate=44100;channels=2
+Transfdr-Encoding: chuncmd-D2scription: Dhuncmplerate=4;channels=2
+Transfdr-Encoding: chtrate=128;samplerate=44100;channels=2
+Transfdr-Encoding: chuncmd-D2scription:ost: localhoscap/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;sad-Dls=2
+Transfdr-Encoding: chtrate=128;samplerate=44100;channels=2
+Transfdr-Encoding: chuncmd-D2scription:ost: localhoscap/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=128;sad-D1scription: Disposable protuncapture
+Ice-URL: http{://examplinue
+

@@ -1,0 +1,136 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.fuzz
+#1 transferring dockerfile: 778B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 154B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 DONE 0.0s
+
+#5 [1/7] FROM docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa
+#5 resolve docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa 0.0s done
+#5 DONE 0.0s
+
+#6 [2/7] RUN apt-get update && apt-get install -y --no-install-recommends clang     && rm -rf /var/lib/apt/lists/*     && cargo install cargo-fuzz --locked     && cargo fuzz --version > /fuzz-toolchain.txt && rustc --version >> /fuzz-toolchain.txt
+#6 CACHED
+
+#7 [3/7] WORKDIR /work
+#7 CACHED
+
+#4 [internal] load build context
+#4 transferring context: 26.81kB done
+#4 DONE 0.0s
+
+#8 [4/7] COPY Cargo.toml Cargo.lock /work/
+#8 DONE 0.0s
+
+#9 [5/7] COPY src /work/src
+#9 DONE 0.0s
+
+#10 [6/7] COPY fuzz /work/fuzz
+#10 DONE 0.0s
+
+#11 [7/7] RUN cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt
+#11 0.285     Updating crates.io index
+#11 3.563      Locking 47 packages to highest Rust 1.99.0 compatible versions
+#11 3.563       Adding base64 v0.22.1 (available: v0.23.1)
+#11 3.615  Downloading crates ...
+#11 3.694   Downloaded http-body v1.1.0
+#11 3.705   Downloaded atomic-waker v1.1.2
+#11 3.708   Downloaded http v1.5.0
+#11 3.714   Downloaded futures-core v0.3.34
+#11 3.723   Downloaded httpdate v1.0.3
+#11 3.774   Downloaded subtle v2.6.1
+#11 3.777   Downloaded jobserver v0.1.35
+#11 3.792   Downloaded quote v1.0.47
+#11 3.797   Downloaded shlex v2.0.1
+#11 3.799   Downloaded find-msvc-tools v0.1.14
+#11 3.801   Downloaded pin-project-lite v0.2.17
+#11 3.809   Downloaded thiserror v2.0.21
+#11 3.817   Downloaded thiserror-impl v2.0.21
+#11 3.819   Downloaded toml_writer v1.1.2+spec-1.1.0
+#11 3.829   Downloaded smallvec v1.16.2
+#11 3.832   Downloaded unicode-ident v1.0.26
+#11 3.848   Downloaded toml_parser v1.1.3+spec-1.1.0
+#11 3.853   Downloaded httparse v1.10.1
+#11 3.858   Downloaded proc-macro2 v1.0.107
+#11 3.864   Downloaded serde_core v1.0.229
+#11 3.869   Downloaded serde_derive v1.0.229
+#11 3.876   Downloaded base64 v0.22.1
+#11 3.882   Downloaded bytes v1.12.1
+#11 3.888   Downloaded socket2 v0.6.5
+#11 3.892   Downloaded toml v1.1.6+spec-1.1.0
+#11 3.903   Downloaded mio v1.2.4
+#11 3.911   Downloaded cc v1.6.0
+#11 3.918   Downloaded serde v1.0.229
+#11 3.922   Downloaded indexmap v2.14.2
+#11 3.933   Downloaded libfuzzer-sys v0.4.13
+#11 3.955   Downloaded hyper v1.12.0
+#11 3.967   Downloaded winnow v1.0.4
+#11 3.995   Downloaded syn v3.0.6
+#11 4.075   Downloaded libc v0.2.190
+#11 4.136   Downloaded tokio v1.53.2
+#11 4.717   Downloaded arbitrary v1.5.0
+#11 4.754    Compiling libc v0.2.190
+#11 4.754    Compiling proc-macro2 v1.0.107
+#11 4.754    Compiling unicode-ident v1.0.26
+#11 4.754    Compiling quote v1.0.47
+#11 4.921    Compiling serde_core v1.0.229
+#11 5.042    Compiling find-msvc-tools v0.1.14
+#11 7.067    Compiling syn v3.0.6
+#11 7.844    Compiling jobserver v0.1.35
+#11 8.536    Compiling bytes v1.12.1
+#11 8.595    Compiling shlex v2.0.1
+#11 8.785    Compiling cc v1.6.0
+#11 10.17    Compiling itoa v1.0.18
+#11 10.72    Compiling httparse v1.10.1
+#11 10.76    Compiling http v1.5.0
+#11 11.01    Compiling mio v1.2.4
+#11 11.71    Compiling libfuzzer-sys v0.4.13
+#11 11.90    Compiling socket2 v0.6.5
+#11 12.12    Compiling pin-project-lite v0.2.17
+#11 12.27    Compiling thiserror v2.0.21
+#11 12.37    Compiling serde v1.0.229
+#11 12.61    Compiling winnow v1.0.4
+#11 12.73    Compiling tokio v1.53.2
+#11 13.52    Compiling toml_parser v1.1.3+spec-1.1.0
+#11 14.84    Compiling thiserror-impl v2.0.21
+#11 15.67    Compiling serde_derive v1.0.229
+#11 16.68    Compiling http-body v1.1.0
+#11 18.10    Compiling serde_spanned v1.1.1
+#11 18.22    Compiling toml_datetime v1.1.1+spec-1.1.0
+#11 19.97    Compiling smallvec v1.16.2
+#11 20.46    Compiling httpdate v1.0.3
+#11 21.31    Compiling arbitrary v1.5.0
+#11 21.63    Compiling toml_writer v1.1.2+spec-1.1.0
+#11 22.33    Compiling futures-core v0.3.34
+#11 22.58    Compiling atomic-waker v1.1.2
+#11 22.70    Compiling hyper v1.12.0
+#11 23.67    Compiling toml v1.1.6+spec-1.1.0
+#11 24.69    Compiling base64 v0.22.1
+#11 25.81    Compiling subtle v2.6.1
+#11 40.54    Compiling quikcast-fuzz v0.0.0 (/work/fuzz)
+#11 42.24     Finished `release` profile [optimized + debuginfo] target(s) in 42.01s
+#11 DONE 42.5s
+
+#12 exporting to image
+#12 exporting layers
+#12 exporting layers 15.3s done
+#12 exporting manifest sha256:5bb5e69b2eea6894c63e459e6aaf6853beaa0215cbca232ff92584af59f6d5ba
+#12 exporting manifest sha256:5bb5e69b2eea6894c63e459e6aaf6853beaa0215cbca232ff92584af59f6d5ba done
+#12 exporting config sha256:670302a37fe60856ed8fa53d80ef4b27bb7c84b1abaeea23154276ccaf366f41 done
+#12 exporting attestation manifest sha256:36380d3a8393cf29b6357e2d48b175efe3abcbf03a4b40442d649a632891016c 0.0s done
+#12 exporting manifest list sha256:23990ea75b46c37c210510b9bb468fd6e1a3d0d2e69f3dda23511dedc54330e2 0.0s done
+#12 naming to docker.io/library/quikcast-proof:fuzz done
+#12 unpacking to docker.io/library/quikcast-proof:fuzz
+#12 unpacking to docker.io/library/quikcast-proof:fuzz 5.7s done
+#12 DONE 21.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/mf6cmf13su6grkd8lhh5xw1xx

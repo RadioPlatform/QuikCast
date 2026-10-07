@@ -1,0 +1,6 @@
+GET /ffg.mp3/ffmpeg.mp3 HTTP/1.1
+Host: loc%lhost
+Connection: clo HTTP/1.1
+Host: loc%lhost
+Connection: close
+

@@ -1,0 +1,9 @@
+SOURCE /station.mp3 ICE/1.0
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+Content-Type: audio/mpeg
+Ice-Name:l capture
+Ice-URL: https://example.inralid/
+Ice-Public: 0
+Ice-Audio-Info: bitrate=‘28;samplerate=44100;channels=2
+

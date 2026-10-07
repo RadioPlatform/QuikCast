@@ -1,0 +1,7 @@
+GET / HTTP/1.1
+Host: l˜ocalho+t
+Connection: close
+Icy-MetaData:t
+Connection: close
+Icy-MetaData: 1
+

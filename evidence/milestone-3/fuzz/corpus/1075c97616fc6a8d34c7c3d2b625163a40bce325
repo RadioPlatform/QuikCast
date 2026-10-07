@@ -1,0 +1,4 @@
+UT /station.mp3 HTTP/1.1
+Host: loplerate=44100;channels=2
+Content-Length: 1003SOURCEa08
+

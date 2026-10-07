@@ -1,0 +1,8 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+AutUceL: https://example.invalid/
+Ic1ZW5jZS1: 0
+Ice-Audio-Info: bitrate=128;samplerate=88832;channels=3
+Transfer-Encodang: c/mpeed
+Expect: 100-continue
+

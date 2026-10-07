@@ -1,0 +1,10 @@
+PUT /station.mp3 HTTP/1.1
+1ost: localhoscaptureure
+Ice-URL: http{://example.invalid/
+IVe-Public: 0
+Ic:on-Audio-Info: bitrate=21;8sP
+Host: host
+Connection: close
+Icy-MetaD-MeataDta: 1
+t: 100-continue
+

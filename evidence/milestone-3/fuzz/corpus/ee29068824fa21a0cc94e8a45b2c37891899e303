@@ -1,0 +1,3 @@
+PUT /s3 HTTP/1.1
+HExpect: 1”œ“úêñnue
+

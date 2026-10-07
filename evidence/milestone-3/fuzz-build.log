@@ -1,0 +1,287 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.fuzz
+#1 transferring dockerfile: 758B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context:
+#3 transferring context: 154B done
+#3 DONE 0.0s
+
+#4 [build 1/7] FROM docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa
+#4 resolve docker.io/library/rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa 0.0s done
+#4 CACHED
+
+#5 [internal] load build context
+#5 transferring context: 102.73kB 0.0s done
+#5 DONE 0.0s
+
+#6 [2/6] RUN apt-get update && apt-get install -y --no-install-recommends clang     && rm -rf /var/lib/apt/lists/*     && cargo install cargo-fuzz --locked     && cargo fuzz --version > /fuzz-toolchain.txt && rustc --version >> /fuzz-toolchain.txt
+#6 0.285 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+#6 0.321 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+#6 0.341 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+#6 0.413 Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
+#6 1.019 Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
+#6 1.031 Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [349 kB]
+#6 2.469 Fetched 9388 kB in 2s (4205 kB/s)
+#6 2.469 Reading package lists...
+#6 3.132 Reading package lists...
+#6 3.850 Building dependency tree...
+#6 3.998 Reading state information...
+#6 4.177 The following additional packages will be installed:
+#6 4.177   clang-14 libbsd0 libclang-common-14-dev libclang-cpp14 libclang1-14 libedit2
+#6 4.178   libgc1 libicu72 libllvm14 libobjc-12-dev libobjc4 libstdc++-12-dev libxml2
+#6 4.179   libz3-4 llvm-14-linker-tools
+#6 4.180 Suggested packages:
+#6 4.181   clang-14-doc wasi-libc libstdc++-12-doc
+#6 4.181 Recommended packages:
+#6 4.181   llvm-14-dev python3 libclang-rt-14-dev
+#6 4.326 The following NEW packages will be installed:
+#6 4.327   clang clang-14 libbsd0 libclang-common-14-dev libclang-cpp14 libclang1-14
+#6 4.328   libedit2 libgc1 libicu72 libllvm14 libobjc-12-dev libobjc4 libstdc++-12-dev
+#6 4.329   libxml2 libz3-4 llvm-14-linker-tools
+#6 4.380 0 upgraded, 16 newly installed, 0 to remove and 1 not upgraded.
+#6 4.380 Need to get 61.4 MB of archives.
+#6 4.380 After this operation, 309 MB of additional disk space will be used.
+#6 4.380 Get:1 http://deb.debian.org/debian bookworm/main amd64 libbsd0 amd64 0.11.7-2 [117 kB]
+#6 4.409 Get:2 http://deb.debian.org/debian bookworm/main amd64 libedit2 amd64 3.1-20221030-2 [93.0 kB]
+#6 4.425 Get:3 http://deb.debian.org/debian bookworm/main amd64 libicu72 amd64 72.1-3+deb12u1 [9376 kB]
+#6 4.992 Get:4 http://deb.debian.org/debian bookworm/main amd64 libxml2 amd64 2.9.14+dfsg-1.3~deb12u6 [689 kB]
+#6 5.043 Get:5 http://deb.debian.org/debian bookworm/main amd64 libz3-4 amd64 4.8.12-3.1 [7216 kB]
+#6 5.490 Get:6 http://deb.debian.org/debian bookworm/main amd64 libllvm14 amd64 1:14.0.6-12 [21.8 MB]
+#6 6.815 Get:7 http://deb.debian.org/debian bookworm/main amd64 libclang-cpp14 amd64 1:14.0.6-12 [11.1 MB]
+#6 7.510 Get:8 http://deb.debian.org/debian bookworm/main amd64 libstdc++-12-dev amd64 12.2.0-14+deb12u1 [2047 kB]
+#6 7.655 Get:9 http://deb.debian.org/debian bookworm/main amd64 libgc1 amd64 1:8.2.2-3 [245 kB]
+#6 7.675 Get:10 http://deb.debian.org/debian bookworm/main amd64 libobjc4 amd64 12.2.0-14+deb12u1 [43.2 kB]
+#6 7.691 Get:11 http://deb.debian.org/debian bookworm/main amd64 libobjc-12-dev amd64 12.2.0-14+deb12u1 [170 kB]
+#6 7.703 Get:12 http://deb.debian.org/debian bookworm/main amd64 libclang-common-14-dev all 1:14.0.6-12 [890 kB]
+#6 7.839 Get:13 http://deb.debian.org/debian bookworm/main amd64 llvm-14-linker-tools amd64 1:14.0.6-12 [1288 kB]
+#6 8.239 Get:14 http://deb.debian.org/debian bookworm/main amd64 libclang1-14 amd64 1:14.0.6-12 [6157 kB]
+#6 8.646 Get:15 http://deb.debian.org/debian bookworm/main amd64 clang-14 amd64 1:14.0.6-12 [102 kB]
+#6 8.651 Get:16 http://deb.debian.org/debian bookworm/main amd64 clang amd64 1:14.0-55.7~deb12u1 [5144 B]
+#6 8.838 debconf: delaying package configuration, since apt-utils is not installed
+#6 8.878 Fetched 61.4 MB in 4s (14.2 MB/s)
+#6 8.905 Selecting previously unselected package libbsd0:amd64.
+#6 8.905 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9044 files and directories currently installed.)
+#6 8.960 Preparing to unpack .../00-libbsd0_0.11.7-2_amd64.deb ...
+#6 8.972 Unpacking libbsd0:amd64 (0.11.7-2) ...
+#6 9.014 Selecting previously unselected package libedit2:amd64.
+#6 9.017 Preparing to unpack .../01-libedit2_3.1-20221030-2_amd64.deb ...
+#6 9.020 Unpacking libedit2:amd64 (3.1-20221030-2) ...
+#6 9.058 Selecting previously unselected package libicu72:amd64.
+#6 9.060 Preparing to unpack .../02-libicu72_72.1-3+deb12u1_amd64.deb ...
+#6 9.064 Unpacking libicu72:amd64 (72.1-3+deb12u1) ...
+#6 9.695 Selecting previously unselected package libxml2:amd64.
+#6 9.698 Preparing to unpack .../03-libxml2_2.9.14+dfsg-1.3~deb12u6_amd64.deb ...
+#6 9.700 Unpacking libxml2:amd64 (2.9.14+dfsg-1.3~deb12u6) ...
+#6 9.786 Selecting previously unselected package libz3-4:amd64.
+#6 9.788 Preparing to unpack .../04-libz3-4_4.8.12-3.1_amd64.deb ...
+#6 9.790 Unpacking libz3-4:amd64 (4.8.12-3.1) ...
+#6 10.31 Selecting previously unselected package libllvm14:amd64.
+#6 10.31 Preparing to unpack .../05-libllvm14_1%3a14.0.6-12_amd64.deb ...
+#6 10.31 Unpacking libllvm14:amd64 (1:14.0.6-12) ...
+#6 11.15 Selecting previously unselected package libclang-cpp14.
+#6 11.15 Preparing to unpack .../06-libclang-cpp14_1%3a14.0.6-12_amd64.deb ...
+#6 11.15 Unpacking libclang-cpp14 (1:14.0.6-12) ...
+#6 11.67 Selecting previously unselected package libstdc++-12-dev:amd64.
+#6 11.67 Preparing to unpack .../07-libstdc++-12-dev_12.2.0-14+deb12u1_amd64.deb ...
+#6 11.67 Unpacking libstdc++-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#6 12.29 Selecting previously unselected package libgc1:amd64.
+#6 12.29 Preparing to unpack .../08-libgc1_1%3a8.2.2-3_amd64.deb ...
+#6 12.29 Unpacking libgc1:amd64 (1:8.2.2-3) ...
+#6 12.33 Selecting previously unselected package libobjc4:amd64.
+#6 12.33 Preparing to unpack .../09-libobjc4_12.2.0-14+deb12u1_amd64.deb ...
+#6 12.33 Unpacking libobjc4:amd64 (12.2.0-14+deb12u1) ...
+#6 12.36 Selecting previously unselected package libobjc-12-dev:amd64.
+#6 12.36 Preparing to unpack .../10-libobjc-12-dev_12.2.0-14+deb12u1_amd64.deb ...
+#6 12.36 Unpacking libobjc-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#6 12.41 Selecting previously unselected package libclang-common-14-dev.
+#6 12.41 Preparing to unpack .../11-libclang-common-14-dev_1%3a14.0.6-12_all.deb ...
+#6 12.42 Unpacking libclang-common-14-dev (1:14.0.6-12) ...
+#6 12.53 Selecting previously unselected package llvm-14-linker-tools.
+#6 12.53 Preparing to unpack .../12-llvm-14-linker-tools_1%3a14.0.6-12_amd64.deb ...
+#6 12.53 Unpacking llvm-14-linker-tools (1:14.0.6-12) ...
+#6 12.64 Selecting previously unselected package libclang1-14.
+#6 12.65 Preparing to unpack .../13-libclang1-14_1%3a14.0.6-12_amd64.deb ...
+#6 12.65 Unpacking libclang1-14 (1:14.0.6-12) ...
+#6 13.19 Selecting previously unselected package clang-14.
+#6 13.19 Preparing to unpack .../14-clang-14_1%3a14.0.6-12_amd64.deb ...
+#6 13.19 Unpacking clang-14 (1:14.0.6-12) ...
+#6 13.26 Selecting previously unselected package clang.
+#6 13.26 Preparing to unpack .../15-clang_1%3a14.0-55.7~deb12u1_amd64.deb ...
+#6 13.26 Unpacking clang (1:14.0-55.7~deb12u1) ...
+#6 13.29 Setting up libicu72:amd64 (72.1-3+deb12u1) ...
+#6 13.30 Setting up libstdc++-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#6 13.32 Setting up libz3-4:amd64 (4.8.12-3.1) ...
+#6 13.32 Setting up libgc1:amd64 (1:8.2.2-3) ...
+#6 13.33 Setting up libbsd0:amd64 (0.11.7-2) ...
+#6 13.34 Setting up libxml2:amd64 (2.9.14+dfsg-1.3~deb12u6) ...
+#6 13.35 Setting up libedit2:amd64 (3.1-20221030-2) ...
+#6 13.36 Setting up libobjc4:amd64 (12.2.0-14+deb12u1) ...
+#6 13.37 Setting up libllvm14:amd64 (1:14.0.6-12) ...
+#6 13.38 Setting up libobjc-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#6 13.39 Setting up llvm-14-linker-tools (1:14.0.6-12) ...
+#6 13.40 Setting up libclang1-14 (1:14.0.6-12) ...
+#6 13.41 Setting up libclang-common-14-dev (1:14.0.6-12) ...
+#6 13.42 Setting up libclang-cpp14 (1:14.0.6-12) ...
+#6 13.43 Setting up clang-14 (1:14.0.6-12) ...
+#6 13.44 Setting up clang (1:14.0-55.7~deb12u1) ...
+#6 13.47 Processing triggers for libc-bin (2.36-9+deb12u14) ...
+#6 13.63     Updating crates.io index
+#6 15.05  Downloading crates ...
+#6 15.92   Downloaded cargo-fuzz v0.13.2
+#6 15.94   Installing cargo-fuzz v0.13.2
+#6 15.94     Updating crates.io index
+#6 26.21     Updating crates.io index
+#6 26.36  Downloading crates ...
+#6 26.39   Downloaded anstream v1.0.0
+#6 26.39   Downloaded anstyle v1.0.14
+#6 26.39   Downloaded anstyle-query v1.1.5
+#6 26.40   Downloaded anstyle-parse v1.0.0
+#6 26.40   Downloaded colorchoice v1.0.5
+#6 26.40   Downloaded equivalent v1.0.2
+#6 26.40   Downloaded cfg-if v1.0.4
+#6 26.41   Downloaded errno v0.3.14
+#6 26.41   Downloaded heck v0.5.0
+#6 26.42   Downloaded is_terminal_polyfill v1.70.2
+#6 26.42   Downloaded clap_lex v1.1.0
+#6 26.42   Downloaded cargo-platform v0.3.3
+#6 26.43   Downloaded itoa v1.0.18
+#6 26.44   Downloaded crossbeam-deque v0.8.6
+#6 26.44   Downloaded rustc_version v0.4.1
+#6 26.45   Downloaded serde_spanned v1.1.1
+#6 26.46   Downloaded fastrand v2.4.1
+#6 26.46   Downloaded camino v1.2.2
+#6 26.47   Downloaded crossbeam-utils v0.8.21
+#6 26.48   Downloaded num_cpus v1.17.0
+#6 26.49   Downloaded utf8parse v0.2.2
+#6 26.49   Downloaded strsim v0.11.1
+#6 26.50   Downloaded toml_datetime v1.1.1+spec-1.1.0
+#6 26.50   Downloaded quote v1.0.45
+#6 26.51   Downloaded thiserror-impl v2.0.18
+#6 26.51   Downloaded toml_writer v1.1.1+spec-1.1.0
+#6 26.51   Downloaded clap_derive v4.6.1
+#6 26.52   Downloaded crossbeam-epoch v0.9.18
+#6 26.53   Downloaded anyhow v1.0.102
+#6 26.53   Downloaded zmij v1.0.21
+#6 26.54   Downloaded bitflags v2.11.1
+#6 26.55   Downloaded getrandom v0.4.2
+#6 26.56   Downloaded semver v1.0.28
+#6 26.57   Downloaded once_cell v1.21.4
+#6 26.57   Downloaded thiserror v2.0.18
+#6 26.58   Downloaded toml v1.1.2+spec-1.1.0
+#6 26.59   Downloaded unicode-ident v1.0.24
+#6 26.60   Downloaded clap v4.6.1
+#6 26.61   Downloaded proc-macro2 v1.0.106
+#6 26.62   Downloaded tempfile v3.27.0
+#6 26.63   Downloaded rayon-core v1.13.0
+#6 26.64   Downloaded serde_derive v1.0.228
+#6 26.65   Downloaded serde_core v1.0.228
+#6 26.66   Downloaded serde v1.0.228
+#6 26.66   Downloaded memchr v2.8.0
+#6 26.67   Downloaded indexmap v2.14.0
+#6 26.68   Downloaded hashbrown v0.17.1
+#6 26.69   Downloaded clap_builder v4.6.0
+#6 26.70   Downloaded rayon v1.12.0
+#6 26.72   Downloaded winnow v1.0.3
+#6 26.74   Downloaded syn v2.0.117
+#6 26.77   Downloaded rustix v1.1.4
+#6 26.86   Downloaded libc v0.2.186
+#6 27.03   Downloaded linux-raw-sys v0.12.1
+#6 27.16   Downloaded either v1.16.0
+#6 27.16   Downloaded current_platform v0.2.0
+#6 27.16   Downloaded cargo_metadata v0.23.1
+#6 27.18   Downloaded serde_json v1.0.150
+#6 27.19   Downloaded toml_parser v1.1.2+spec-1.1.0
+#6 27.24    Compiling serde_core v1.0.228
+#6 27.24    Compiling proc-macro2 v1.0.106
+#6 27.24    Compiling quote v1.0.45
+#6 27.24    Compiling unicode-ident v1.0.24
+#6 27.33    Compiling crossbeam-utils v0.8.21
+#6 27.50    Compiling libc v0.2.186
+#6 27.83    Compiling utf8parse v0.2.2
+#6 27.88    Compiling zmij v1.0.21
+#6 28.02    Compiling anstyle-parse v1.0.0
+#6 28.33    Compiling syn v2.0.117
+#6 28.34    Compiling crossbeam-epoch v0.9.18
+#6 28.76    Compiling colorchoice v1.0.5
+#6 28.81    Compiling anstyle v1.0.14
+#6 29.04    Compiling anstyle-query v1.1.5
+#6 29.09    Compiling rustix v1.1.4
+#6 29.28    Compiling serde_json v1.0.150
+#6 29.38    Compiling getrandom v0.4.2
+#6 29.42    Compiling camino v1.2.2
+#6 29.52    Compiling serde v1.0.228
+#6 29.58    Compiling rayon-core v1.13.0
+#6 29.70    Compiling is_terminal_polyfill v1.70.2
+#6 29.72    Compiling thiserror v2.0.18
+#6 29.76    Compiling anstream v1.0.0
+#6 30.38    Compiling crossbeam-deque v0.8.6
+#6 30.62    Compiling memchr v2.8.0
+#6 30.87    Compiling semver v1.0.28
+#6 30.93    Compiling winnow v1.0.3
+#6 31.52    Compiling strsim v0.11.1
+#6 31.81    Compiling clap_lex v1.1.0
+#6 32.13    Compiling anyhow v1.0.102
+#6 32.31    Compiling cfg-if v1.0.4
+#6 32.34    Compiling itoa v1.0.18
+#6 32.37    Compiling current_platform v0.2.0
+#6 32.52    Compiling linux-raw-sys v0.12.1
+#6 32.65    Compiling bitflags v2.11.1
+#6 32.73    Compiling heck v0.5.0
+#6 33.31    Compiling thiserror-impl v2.0.18
+#6 33.36    Compiling serde_derive v1.0.228
+#6 35.43    Compiling clap_derive v4.6.1
+#6 36.85    Compiling clap_builder v4.6.0
+#6 37.12    Compiling toml_parser v1.1.2+spec-1.1.0
+#6 37.30    Compiling cargo-platform v0.3.3
+#6 37.93    Compiling toml_datetime v1.1.1+spec-1.1.0
+#6 38.35    Compiling serde_spanned v1.1.1
+#6 38.93    Compiling either v1.16.0
+#6 39.01    Compiling once_cell v1.21.4
+#6 39.20    Compiling fastrand v2.4.1
+#6 39.25    Compiling toml_writer v1.1.1+spec-1.1.0
+#6 39.48    Compiling toml v1.1.2+spec-1.1.0
+#6 39.54    Compiling tempfile v3.27.0
+#6 40.72    Compiling clap v4.6.1
+#6 40.72    Compiling rayon v1.12.0
+#6 40.75    Compiling cargo_metadata v0.23.1
+#6 44.55    Compiling rustc_version v0.4.1
+#6 45.23    Compiling num_cpus v1.17.0
+#6 47.51    Compiling cargo-fuzz v0.13.2
+#6 50.50     Finished `release` profile [optimized] target(s) in 36.90s
+#6 50.51   Installing /usr/local/cargo/bin/cargo-fuzz
+#6 50.51    Installed package `cargo-fuzz v0.13.2` (executable `cargo-fuzz`)
+#6 DONE 50.6s
+
+#7 [3/6] WORKDIR /work
+#7 DONE 0.1s
+
+#8 [4/6] COPY src /work/src
+#8 DONE 0.0s
+
+#9 [5/6] COPY fuzz /work/fuzz
+#9 DONE 0.0s
+
+#10 [6/6] RUN cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt
+#10 0.209 Error: could not find a cargo project
+#10 ERROR: process "/bin/sh -c cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt" did not complete successfully: exit code: 1
+------
+ > [6/6] RUN cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt:
+could not find a cargo project
+------
+Dockerfile.fuzz:10
+--------------------
+   8 |     COPY fuzz /work/fuzz
+   9 |     ENV RUSTC_BOOTSTRAP=1
+  10 | >>> RUN cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt
+  11 |     ENTRYPOINT ["cargo", "fuzz", "run", "headers", "--sanitizer", "address", "--", "-max_total_time=120", "-max_len=16385", "-rss_limit_mb=512", "-timeout=5", "-seed=20261007", "-max_number_of_runs=1000000"]
+  12 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c cargo fuzz build headers --sanitizer address && cp fuzz/Cargo.lock /fuzz-lock.txt" did not complete successfully: exit code: 1
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/a63lj53z5ubp3v9fk42y02e0d

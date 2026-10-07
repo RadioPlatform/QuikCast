@@ -1,0 +1,1054 @@
+[
+  {
+    "connection": "auth-failure",
+    "at_seconds": 0.014036,
+    "event": "send",
+    "bytes": 353,
+    "request_offset": 0,
+    "global_seconds": 0.323325
+  },
+  {
+    "connection": "auth-failure",
+    "at_seconds": 0.016239,
+    "event": "receive",
+    "bytes": 182,
+    "response_offset": 0,
+    "global_seconds": 0.325193
+  },
+  {
+    "connection": "auth-failure",
+    "at_seconds": 0.016305,
+    "event": "eof",
+    "global_seconds": 0.325255
+  },
+  {
+    "connection": "auth-failure",
+    "at_seconds": 0.016381,
+    "event": "client_close",
+    "global_seconds": 0.325329
+  },
+  {
+    "connection": "auth-missing",
+    "at_seconds": 0.000294,
+    "event": "send",
+    "bytes": 317,
+    "request_offset": 0,
+    "global_seconds": 0.326959
+  },
+  {
+    "connection": "auth-missing",
+    "at_seconds": 0.002318,
+    "event": "receive",
+    "bytes": 182,
+    "response_offset": 0,
+    "global_seconds": 0.328984
+  },
+  {
+    "connection": "auth-missing",
+    "at_seconds": 0.002349,
+    "event": "eof",
+    "global_seconds": 0.32901
+  },
+  {
+    "connection": "auth-missing",
+    "at_seconds": 0.002412,
+    "event": "client_close",
+    "global_seconds": 0.329077
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.0003,
+    "event": "send",
+    "bytes": 335,
+    "request_offset": 0,
+    "global_seconds": 0.331051
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.002496,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0,
+    "global_seconds": 0.333251
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.454907,
+    "event": "before_first_audio",
+    "global_seconds": 0.785658
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.455128,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 335,
+    "global_seconds": 0.785876
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.579067,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 4431,
+    "global_seconds": 0.90982
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.704317,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 8527,
+    "global_seconds": 1.035086
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.830238,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 12623,
+    "global_seconds": 1.16099
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.000317,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 1.236763
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.002282,
+    "event": "receive",
+    "bytes": 12634,
+    "response_offset": 0,
+    "global_seconds": 1.23873
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.002438,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 12634,
+    "global_seconds": 1.238882
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 0.954145,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 16719,
+    "global_seconds": 1.2849
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.049465,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 16730,
+    "global_seconds": 1.285914
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.079202,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 17053,
+    "global_seconds": 1.409956
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.174657,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 17064,
+    "global_seconds": 1.411102
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.20567,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 21149,
+    "global_seconds": 1.536423
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.301236,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 21160,
+    "global_seconds": 1.53768
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.331705,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 25245,
+    "global_seconds": 1.662457
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.427266,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 25256,
+    "global_seconds": 1.66371
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.460482,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 29341,
+    "global_seconds": 1.791235
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.555889,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 29352,
+    "global_seconds": 1.792337
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.586173,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 33437,
+    "global_seconds": 1.916926
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.681755,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 33448,
+    "global_seconds": 1.918201
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.7094,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 33771,
+    "global_seconds": 2.040151
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.804606,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 33782,
+    "global_seconds": 2.041052
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.837668,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 37867,
+    "global_seconds": 2.168419
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.933147,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 37878,
+    "global_seconds": 2.169592
+  },
+  {
+    "connection": "put-eof-listener",
+    "at_seconds": 0.933372,
+    "event": "client_close",
+    "global_seconds": 2.169814
+  },
+  {
+    "connection": "put-eof",
+    "at_seconds": 1.991641,
+    "event": "client_close",
+    "global_seconds": 2.322393
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.000272,
+    "event": "send",
+    "bytes": 357,
+    "request_offset": 0,
+    "global_seconds": 2.574911
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.001672,
+    "event": "receive",
+    "bytes": 63,
+    "response_offset": 0,
+    "global_seconds": 2.576312
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.452127,
+    "event": "before_first_audio",
+    "global_seconds": 3.026768
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.452283,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 357,
+    "global_seconds": 3.026919
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.579945,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 4453,
+    "global_seconds": 3.154587
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.704951,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 8549,
+    "global_seconds": 3.279595
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.828345,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 12645,
+    "global_seconds": 3.402995
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.000376,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 3.477673
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.004856,
+    "event": "receive",
+    "bytes": 4442,
+    "response_offset": 0,
+    "global_seconds": 3.482154
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.005166,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 4442,
+    "global_seconds": 3.482461
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.005999,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 8538,
+    "global_seconds": 3.483294
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.006729,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 12634,
+    "global_seconds": 3.484025
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 0.954989,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 16741,
+    "global_seconds": 3.529633
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.054014,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 16730,
+    "global_seconds": 3.531312
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.081758,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 17075,
+    "global_seconds": 3.656399
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.180194,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 17064,
+    "global_seconds": 3.657487
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.210242,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 21171,
+    "global_seconds": 3.784883
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.308537,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 21160,
+    "global_seconds": 3.78583
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.338272,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 25267,
+    "global_seconds": 3.912915
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.43693,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 25256,
+    "global_seconds": 3.914229
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.458423,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 29363,
+    "global_seconds": 4.033067
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.557016,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 29352,
+    "global_seconds": 4.034316
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.58196,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 33459,
+    "global_seconds": 4.156603
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.68042,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 33448,
+    "global_seconds": 4.157713
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.71031,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 33793,
+    "global_seconds": 4.284972
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.814711,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 33782,
+    "global_seconds": 4.29201
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.830626,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 37889,
+    "global_seconds": 4.405271
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.929325,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 37878,
+    "global_seconds": 4.406622
+  },
+  {
+    "connection": "put-expect-listener",
+    "at_seconds": 0.929581,
+    "event": "client_close",
+    "global_seconds": 4.406872
+  },
+  {
+    "connection": "put-expect",
+    "at_seconds": 1.985047,
+    "event": "client_close",
+    "global_seconds": 4.55969
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.000396,
+    "event": "send",
+    "bytes": 337,
+    "request_offset": 0,
+    "global_seconds": 4.81718
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.001902,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0,
+    "global_seconds": 4.818686
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.45242,
+    "event": "before_first_audio",
+    "global_seconds": 5.269205
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.452604,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 337,
+    "global_seconds": 5.269384
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.575004,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 4433,
+    "global_seconds": 5.391788
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.695959,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 8529,
+    "global_seconds": 5.512744
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.819073,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 12625,
+    "global_seconds": 5.635859
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.000421,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 5.722137
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.002381,
+    "event": "receive",
+    "bytes": 4442,
+    "response_offset": 0,
+    "global_seconds": 5.724105
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.002454,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 4442,
+    "global_seconds": 5.724167
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.002732,
+    "event": "receive",
+    "bytes": 8192,
+    "response_offset": 8538,
+    "global_seconds": 5.724444
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 0.944164,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 16721,
+    "global_seconds": 5.760954
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.0405,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 16730,
+    "global_seconds": 5.762222
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.070509,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 17055,
+    "global_seconds": 5.887292
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.16658,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 17064,
+    "global_seconds": 5.888293
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.199504,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 21151,
+    "global_seconds": 6.016289
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.295846,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 21160,
+    "global_seconds": 6.017561
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.319763,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 25247,
+    "global_seconds": 6.136548
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.416146,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 25256,
+    "global_seconds": 6.13786
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.4459,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 29343,
+    "global_seconds": 6.262684
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.542184,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 29352,
+    "global_seconds": 6.263898
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.573965,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 33439,
+    "global_seconds": 6.39075
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.670311,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 33448,
+    "global_seconds": 6.392027
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.700939,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 33773,
+    "global_seconds": 6.517722
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.797199,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 33782,
+    "global_seconds": 6.518917
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.822551,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 37869,
+    "global_seconds": 6.639334
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.918562,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 37878,
+    "global_seconds": 6.640275
+  },
+  {
+    "connection": "source-ice-listener",
+    "at_seconds": 0.918716,
+    "event": "client_close",
+    "global_seconds": 6.640428
+  },
+  {
+    "connection": "source-ice",
+    "at_seconds": 1.975501,
+    "event": "client_close",
+    "global_seconds": 6.792286
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.000294,
+    "event": "send",
+    "bytes": 338,
+    "request_offset": 0,
+    "global_seconds": 7.050893
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.001844,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0,
+    "global_seconds": 7.052442
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.453063,
+    "event": "before_first_audio",
+    "global_seconds": 7.503663
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.453231,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 338,
+    "global_seconds": 7.503829
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.579994,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 4434,
+    "global_seconds": 7.630594
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.708579,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 8530,
+    "global_seconds": 7.75918
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.834287,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 12626,
+    "global_seconds": 7.884886
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.000235,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 7.954572
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.001811,
+    "event": "receive",
+    "bytes": 4442,
+    "response_offset": 0,
+    "global_seconds": 7.95615
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.001851,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 4442,
+    "global_seconds": 7.956183
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.002012,
+    "event": "receive",
+    "bytes": 8192,
+    "response_offset": 8538,
+    "global_seconds": 7.956345
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 0.955787,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 16722,
+    "global_seconds": 8.006388
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.053106,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 16730,
+    "global_seconds": 8.007439
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.084726,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 17056,
+    "global_seconds": 8.135326
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.181993,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 17064,
+    "global_seconds": 8.136327
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.209805,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 21152,
+    "global_seconds": 8.260406
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.307139,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 21160,
+    "global_seconds": 8.261472
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.334352,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 25248,
+    "global_seconds": 8.384953
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.431612,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 25256,
+    "global_seconds": 8.385948
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.458615,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 29344,
+    "global_seconds": 8.509217
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.555884,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 29352,
+    "global_seconds": 8.510221
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.585303,
+    "event": "send",
+    "bytes": 334,
+    "request_offset": 33440,
+    "global_seconds": 8.635904
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.682566,
+    "event": "receive",
+    "bytes": 334,
+    "response_offset": 33448,
+    "global_seconds": 8.6369
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.711101,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 33774,
+    "global_seconds": 8.761708
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.809486,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 33782,
+    "global_seconds": 8.763827
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.836951,
+    "event": "send",
+    "bytes": 4096,
+    "request_offset": 37870,
+    "global_seconds": 8.887552
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.934601,
+    "event": "receive",
+    "bytes": 4096,
+    "response_offset": 37878,
+    "global_seconds": 8.888934
+  },
+  {
+    "connection": "source-http-listener",
+    "at_seconds": 0.934749,
+    "event": "client_close",
+    "global_seconds": 8.889081
+  },
+  {
+    "connection": "source-http",
+    "at_seconds": 1.991686,
+    "event": "client_close",
+    "global_seconds": 9.042293
+  },
+  {
+    "connection": "curl-ready-0",
+    "at_seconds": 0.000229,
+    "event": "send",
+    "bytes": 44,
+    "request_offset": 0,
+    "global_seconds": 9.446235
+  },
+  {
+    "connection": "curl-ready-0",
+    "at_seconds": 0.003016,
+    "event": "receive",
+    "bytes": 143,
+    "response_offset": 0,
+    "global_seconds": 9.449032
+  },
+  {
+    "connection": "curl-ready-0",
+    "at_seconds": 0.003073,
+    "event": "eof",
+    "global_seconds": 9.449074
+  },
+  {
+    "connection": "curl-ready-0",
+    "at_seconds": 0.003102,
+    "event": "client_close",
+    "global_seconds": 9.449102
+  },
+  {
+    "connection": "curl-ready-1",
+    "at_seconds": 0.000265,
+    "event": "send",
+    "bytes": 44,
+    "request_offset": 0,
+    "global_seconds": 9.559292
+  },
+  {
+    "connection": "curl-ready-1",
+    "at_seconds": 0.001863,
+    "event": "receive",
+    "bytes": 136,
+    "response_offset": 0,
+    "global_seconds": 9.560898
+  },
+  {
+    "connection": "curl-ready-1",
+    "at_seconds": 0.001943,
+    "event": "eof",
+    "global_seconds": 9.560967
+  },
+  {
+    "connection": "curl-ready-1",
+    "at_seconds": 0.002003,
+    "event": "client_close",
+    "global_seconds": 9.561027
+  },
+  {
+    "connection": "curl-listener",
+    "at_seconds": 0.000205,
+    "event": "send",
+    "bytes": 62,
+    "request_offset": 0,
+    "global_seconds": 9.562508
+  },
+  {
+    "connection": "curl-listener",
+    "at_seconds": 0.001621,
+    "event": "receive",
+    "bytes": 8328,
+    "response_offset": 0,
+    "global_seconds": 9.563924
+  },
+  {
+    "connection": "curl-listener",
+    "at_seconds": 0.890694,
+    "event": "receive",
+    "bytes": 8192,
+    "response_offset": 8328,
+    "global_seconds": 10.453001
+  },
+  {
+    "connection": "curl-listener",
+    "at_seconds": 1.889594,
+    "event": "eof",
+    "global_seconds": 11.45192
+  },
+  {
+    "connection": "curl-listener",
+    "at_seconds": 1.889985,
+    "event": "client_close",
+    "global_seconds": 11.452288
+  }
+]

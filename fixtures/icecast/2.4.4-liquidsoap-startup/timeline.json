@@ -1,0 +1,58 @@
+[
+  {
+    "connection": "liquidsoap-listener",
+    "at_seconds": 0.000367,
+    "event": "send",
+    "bytes": 68,
+    "request_offset": 0,
+    "global_seconds": 5.298841
+  },
+  {
+    "connection": "liquidsoap-listener",
+    "at_seconds": 0.007869,
+    "event": "receive",
+    "bytes": 362,
+    "response_offset": 0,
+    "global_seconds": 5.306334
+  },
+  {
+    "connection": "liquidsoap-listener",
+    "at_seconds": 0.007967,
+    "event": "eof",
+    "global_seconds": 5.306425
+  },
+  {
+    "connection": "liquidsoap-listener",
+    "at_seconds": 0.00806,
+    "event": "client_close",
+    "global_seconds": 5.306516
+  },
+  {
+    "connection": "liquidsoap-icy",
+    "at_seconds": 0.000296,
+    "event": "send",
+    "bytes": 85,
+    "request_offset": 0,
+    "global_seconds": 5.308037
+  },
+  {
+    "connection": "liquidsoap-icy",
+    "at_seconds": 0.007607,
+    "event": "receive",
+    "bytes": 362,
+    "response_offset": 0,
+    "global_seconds": 5.315353
+  },
+  {
+    "connection": "liquidsoap-icy",
+    "at_seconds": 0.007657,
+    "event": "eof",
+    "global_seconds": 5.315393
+  },
+  {
+    "connection": "liquidsoap-icy",
+    "at_seconds": 0.007755,
+    "event": "client_close",
+    "global_seconds": 5.315493
+  }
+]

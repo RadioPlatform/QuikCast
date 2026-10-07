@@ -1,0 +1,7 @@
+[2026-10-07  01:12:26] WARN CONFIG/__found_bad_tag Obsolete tag in config: /icecast/limits/burst-on-connect
+[2026-10-07  01:12:26] WARN CONFIG/__found_bad_tag Obsolete tag /icecast/limits/burst-on-connect can be replaced: Use <burst-size>.
+[2026-10-07  01:12:26] WARN CONFIG/_parse_root Warning, no PRNG seed configured, falling back to libigloo defaults.
+[2026-10-07  01:12:26] WARN CONFIG/__check_hostname Warning, <hostname> not configured, using default value "localhost". This will cause problems, e.g. this breaks YP directory listings. YP directory listing support will be disabled.
+[2026-10-07  01:12:26] EROR util/util_test_file_modes File "/reference/icecast.xml" has world read permission. This might be insecure. Future versions of Icecast may reject this file.
+[2026-10-07  01:12:26] EROR util/util_test_file_modes File "/tmp" has world write permission. This might be insecure. Future versions of Icecast may reject this file.
+[2026-10-07  01:12:26] WARN util/util_test_file_modes Requesting file status for "/tmp/icecast.pid" failed

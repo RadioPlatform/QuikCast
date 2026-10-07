@@ -1,0 +1,36 @@
+[
+  {
+    "at_seconds": 0.000333,
+    "event": "send",
+    "bytes": 335,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.007746,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0
+  },
+  {
+    "at_seconds": 0.459189,
+    "event": "before_first_audio"
+  },
+  {
+    "at_seconds": 0.459291,
+    "event": "send",
+    "bytes": 33436,
+    "request_offset": 335
+  },
+  {
+    "at_seconds": 1.365932,
+    "event": "client_write_half_close"
+  },
+  {
+    "at_seconds": 1.367376,
+    "event": "eof"
+  },
+  {
+    "at_seconds": 1.367513,
+    "event": "client_close"
+  }
+]

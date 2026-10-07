@@ -1,0 +1,1 @@
+{"enabled": "[always] madvise never\n", "defrag": "always defer defer+madvise [madvise] never\n", "khugepaged/max_ptes_none": "511\n", "khugepaged/scan_sleep_millisecs": "10000\n"}

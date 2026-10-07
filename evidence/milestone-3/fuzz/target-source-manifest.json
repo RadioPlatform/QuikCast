@@ -1,0 +1,11 @@
+{
+  "fuzz/Cargo.toml": "6171277b7eb525ff7cde3fb007d91f52beba7a975259eeb3c78027383a907e88",
+  "fuzz/Cargo.lock": "5f4b9b824a4dd4c4a0cbf7df5e147c297e20da1a7d016627e90126bc0e3d4352",
+  "fuzz/fuzz_targets/headers.rs": "597f9f2838d5ad1558db405f644045202718c29bc5ba1ceab0425a7a63fe08c0",
+  "src/auth.rs": "28b2022c2d2337bc9835c607059ecd081b05f1c70c94d96e3bec172e59397d56",
+  "src/config.rs": "56c97704440f90680815a5bfdabd8bc329a4d049de1bddf575baaa421ca374f0",
+  "src/error.rs": "0be5cb9125f0c9f834f28674c24863da29dd1b12ec85c4437d781e12fb628803",
+  "src/metrics.rs": "d7dccf8ec4cc2d3fcada7666218b0059884bdbfb6f610a8921441812bf9b2280",
+  "src/protocol.rs": "82e6fff8304fda38a00eb21c767109553ad61fb790759b302ebf56780dcec908",
+  "src/ring.rs": "f45e301e58a29ca871c9056fd75c4ce5d461e2026aabdba1c8a9de6be6c954d5"
+}

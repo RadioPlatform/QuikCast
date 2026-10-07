@@ -1,0 +1,49 @@
+{
+  "max_sampling_gap_seconds": 1.4945511320000833,
+  "post_warmup_samples": 90,
+  "sample_errors": [],
+  "warmup_seconds": 30,
+  "steady_seconds": 88.99864180000009,
+  "server_mean_cpu_cores": 1.1631638180797486,
+  "server_rss_min_bytes": 284282880,
+  "server_rss_max_bytes": 306229248,
+  "server_rss_median_growth_bytes": -7413760.0,
+  "application_payload_max_bytes": 262144.0,
+  "ingest_bytes_per_second": 16338.226860446297,
+  "egress_bytes_per_second": 162323183.31851202,
+  "active_healthy_listener_min": 10000.0,
+  "healthy_delivery_byte_exact": true,
+  "expected_healthy_listeners": 10000,
+  "metrics_latency_ms": {
+    "0.5": 36.43936800006031,
+    "0.95": 475.59872199997244,
+    "0.99": 637.1186989999842
+  },
+  "admission_latency_ms_first_100000": {
+    "0.5": 0.4719849999901271,
+    "0.95": 0.7367089999661403,
+    "0.99": 1.7552649999288406
+  },
+  "source_schedule_lag_ms": {
+    "max": 6561.498598999947,
+    "p99": 5922.225923000042
+  },
+  "disconnect_reasons": {
+    "listeners_disconnected_total{reason=\"client_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"slow_consumer\"}": 0.0,
+    "listeners_disconnected_total{reason=\"write_stall\"}": 0.0,
+    "listeners_disconnected_total{reason=\"shutdown\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_timeout\"}": 0.0,
+    "listeners_disconnected_total{reason=\"malformed_input\"}": 0.0,
+    "listeners_disconnected_total{reason=\"internal_fault\"}": 0.0,
+    "source_disconnects_total{reason=\"client_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"source_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"slow_consumer\"}": 0.0,
+    "source_disconnects_total{reason=\"write_stall\"}": 0.0,
+    "source_disconnects_total{reason=\"shutdown\"}": 0.0,
+    "source_disconnects_total{reason=\"source_timeout\"}": 0.0,
+    "source_disconnects_total{reason=\"malformed_input\"}": 0.0,
+    "source_disconnects_total{reason=\"internal_fault\"}": 0.0
+  }
+}

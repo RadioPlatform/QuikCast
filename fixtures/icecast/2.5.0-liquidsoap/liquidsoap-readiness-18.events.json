@@ -1,0 +1,18 @@
+[
+  {
+    "at_seconds": 0.000397,
+    "event": "send",
+    "bytes": 68,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.002144,
+    "event": "receive",
+    "bytes": 734,
+    "response_offset": 0
+  },
+  {
+    "at_seconds": 0.002216,
+    "event": "client_close"
+  }
+]

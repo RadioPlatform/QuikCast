@@ -1,0 +1,7 @@
+tools/icecast-reference/vendor/
+tools/icecast-reference/.build/
+__pycache__/
+target/
+secrets/
+
+fuzz/target/

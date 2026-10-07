@@ -1,0 +1,7 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic 
+Content-Type: audio/mpeg
+Ice-Name: ost: ¨localhost
+Authorization: Basic cosamþÿÿÿÿÿÿÿplerate=441,0;channels=2
+

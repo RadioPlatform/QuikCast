@@ -1,0 +1,31 @@
+GET /.mp3 HTTP/1.1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTPlhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: c 
+Con: clo1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos: 
+alhos: 
+Con: 1
+-ocos: 
+alhos:3 HTTP/1.1
+-ocos:admin/metadata?mount=%2Fother.mp3&mode=upst: localhost
+Connection: close
+Authorization: Basic c291cmNlannels=2
+
+VyZW5jZ 
+alhos: 
+Conc 
+C:no close
+

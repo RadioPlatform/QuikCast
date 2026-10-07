@@ -1,0 +1,30 @@
+<icecast>
+  <location>Disposable loopback reference</location>
+  <admin>reference@example.invalid</admin>
+  <hostname>localhost</hostname>
+  <limits>
+    <clients>20</clients><sources>4</sources><queue-size>524288</queue-size>
+    <client-timeout>5</client-timeout><header-timeout>5</header-timeout>
+    <source-timeout>5</source-timeout><burst-on-connect>1</burst-on-connect>
+    <burst-size>65536</burst-size>
+  </limits>
+  <authentication>
+    <source-password>reference-source-only</source-password>
+    <relay-password>reference-relay-only</relay-password>
+    <admin-user>admin</admin-user><admin-password>reference-admin-only</admin-password>
+  </authentication>
+  <listen-socket><port>8000</port><bind-address>0.0.0.0</bind-address></listen-socket>
+  <mount type="normal">
+    <mount-name>/other.mp3</mount-name><username>source</username>
+    <password>reference-other-only</password>
+  </mount>
+  <fileserve>1</fileserve>
+  <paths>
+    <basedir>/opt/icecast/share/icecast</basedir>
+    <logdir>/tmp</logdir>
+    <webroot>/opt/icecast/share/icecast/web</webroot>
+    <adminroot>/opt/icecast/share/icecast/admin</adminroot>
+    <pidfile>/tmp/icecast.pid</pidfile>
+  </paths>
+  <logging><accesslog>access.log</accesslog><errorlog>error.log</errorlog><loglevel>3</loglevel></logging>
+</icecast>

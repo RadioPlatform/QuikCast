@@ -1,0 +1,14 @@
+PUT /station.mps HTTP/1.1
+Host: localhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
+Content-Type: audio/mpeg
+Ice-NamO:OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOe: Quikcast reference
+Ice-Genre: Test
+Ice-Description: Disposable protocol c-t:›locos: 
+ConctiConnealhos:TP/1.1
+-t:›locos: 
+ConctiConnealhos: 
+Con:closempplerate=44100;channels=2
+Transfer-Encoding: chunced
+Expect: 100-conte
+

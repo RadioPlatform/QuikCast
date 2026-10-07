@@ -1,0 +1,8 @@
+PUT /station.mp3 HTTP/1.1
+Hosost: locwalhost
+Authorization: Basic c291cmNlOnJlZmVyZW5jZS1te=88832;channels=2
+Tra.sfer-Encodang: ce=128;samplerate=888
+Tra.sfer-Encodang: c/mpeed
+Eppect: t: lce-Audio-Info: bitrate=128;samplerathannels=2
+Tra.sfer-Encodang:ect: 100-con’’’’.mp3 HTTtinue
+

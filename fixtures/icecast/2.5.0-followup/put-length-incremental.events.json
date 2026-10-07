@@ -1,0 +1,48 @@
+[
+  {
+    "at_seconds": 0.000322,
+    "event": "send",
+    "bytes": 359,
+    "request_offset": 0
+  },
+  {
+    "at_seconds": 0.00198,
+    "event": "eof"
+  },
+  {
+    "at_seconds": 0.002002,
+    "event": "before_first_audio"
+  },
+  {
+    "at_seconds": 0.002068,
+    "event": "send",
+    "bytes": 33436,
+    "request_offset": 359
+  },
+  {
+    "at_seconds": 0.002087,
+    "event": "eof"
+  },
+  {
+    "at_seconds": 0.004908,
+    "event": "send",
+    "bytes": 66872,
+    "request_offset": 33795
+  },
+  {
+    "at_seconds": 0.004928,
+    "event": "eof"
+  },
+  {
+    "at_seconds": 0.004938,
+    "event": "client_write_half_close"
+  },
+  {
+    "at_seconds": 0.004968,
+    "event": "eof"
+  },
+  {
+    "at_seconds": 0.004999,
+    "event": "client_close"
+  }
+]

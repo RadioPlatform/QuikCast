@@ -1,0 +1,178 @@
+[
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 0.000333,
+    "event": "send",
+    "bytes": 335,
+    "request_offset": 0,
+    "global_seconds": 0.883767
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 0.007746,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0,
+    "global_seconds": 0.891171
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 0.459189,
+    "event": "before_first_audio",
+    "global_seconds": 1.342614
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 0.459291,
+    "event": "send",
+    "bytes": 33436,
+    "request_offset": 335,
+    "global_seconds": 1.342712
+  },
+  {
+    "connection": "put-eof-half-close-listener-during-body",
+    "at_seconds": 0.000301,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 1.643305
+  },
+  {
+    "connection": "put-eof-half-close-listener-during-body",
+    "at_seconds": 0.45347,
+    "event": "receive",
+    "bytes": 421,
+    "response_offset": 0,
+    "global_seconds": 2.096484
+  },
+  {
+    "connection": "put-eof-half-close-listener-during-body",
+    "at_seconds": 0.604761,
+    "event": "client_close",
+    "global_seconds": 2.247769
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 1.365932,
+    "event": "client_write_half_close",
+    "global_seconds": 2.249353
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 1.367376,
+    "event": "eof",
+    "global_seconds": 2.250806
+  },
+  {
+    "connection": "put-eof-half-close",
+    "at_seconds": 1.367513,
+    "event": "client_close",
+    "global_seconds": 2.250935
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 0.000367,
+    "event": "send",
+    "bytes": 359,
+    "request_offset": 0,
+    "global_seconds": 2.5069
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 0.007565,
+    "event": "receive",
+    "bytes": 19,
+    "response_offset": 0,
+    "global_seconds": 2.514099
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 0.459894,
+    "event": "before_first_audio",
+    "global_seconds": 2.966427
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 0.46,
+    "event": "send",
+    "bytes": 33436,
+    "request_offset": 359,
+    "global_seconds": 2.966528
+  },
+  {
+    "connection": "put-length-incremental-listener-during-body",
+    "at_seconds": 0.00025,
+    "event": "send",
+    "bytes": 65,
+    "request_offset": 0,
+    "global_seconds": 3.268561
+  },
+  {
+    "connection": "put-length-incremental-listener-during-body",
+    "at_seconds": 0.451249,
+    "event": "receive",
+    "bytes": 421,
+    "response_offset": 0,
+    "global_seconds": 3.719563
+  },
+  {
+    "connection": "put-length-incremental-listener-during-body",
+    "at_seconds": 0.602101,
+    "event": "client_close",
+    "global_seconds": 3.870413
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 1.365087,
+    "event": "send",
+    "bytes": 66872,
+    "request_offset": 33795,
+    "global_seconds": 3.871618
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 1.817227,
+    "event": "client_write_half_close",
+    "global_seconds": 4.323759
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 1.818514,
+    "event": "eof",
+    "global_seconds": 4.325053
+  },
+  {
+    "connection": "put-length-incremental",
+    "at_seconds": 1.818648,
+    "event": "client_close",
+    "global_seconds": 4.325178
+  },
+  {
+    "connection": "expect-auth-denied",
+    "at_seconds": 0.000277,
+    "event": "send",
+    "bytes": 333,
+    "request_offset": 0,
+    "global_seconds": 4.578105
+  },
+  {
+    "connection": "expect-auth-denied",
+    "at_seconds": 0.006699,
+    "event": "receive",
+    "bytes": 328,
+    "response_offset": 0,
+    "global_seconds": 4.584528
+  },
+  {
+    "connection": "expect-auth-denied",
+    "at_seconds": 0.006729,
+    "event": "eof",
+    "global_seconds": 4.584553
+  },
+  {
+    "connection": "expect-auth-denied",
+    "at_seconds": 0.006772,
+    "event": "client_close",
+    "global_seconds": 4.584597
+  }
+]

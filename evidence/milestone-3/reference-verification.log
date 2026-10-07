@@ -1,0 +1,10 @@
+2.4.4: verified 127 files, 37 raw dialogues, 34 summaries
+2.4.4-followup: verified 26 files, 5 raw dialogues, 5 summaries
+2.4.4-liquidsoap: verified 98 files, 28 raw dialogues, 28 summaries
+2.4.4-liquidsoap-startup: verified 20 files, 2 raw dialogues, 2 summaries
+2.5.0: verified 127 files, 37 raw dialogues, 34 summaries
+2.5.0-followup: verified 26 files, 5 raw dialogues, 5 summaries
+2.5.0-liquidsoap: verified 95 files, 27 raw dialogues, 27 summaries
+2.5.0-liquidsoap-startup: verified 20 files, 2 raw dialogues, 2 summaries
+initial-2.4.4: verified 119 files, 35 raw dialogues, 32 summaries
+compatibility: verified 20 case classifications and evidence links

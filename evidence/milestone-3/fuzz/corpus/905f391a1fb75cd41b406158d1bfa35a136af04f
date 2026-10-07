@@ -1,0 +1,15 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhoscapture
+Ice-URL: httalid/
+Ice-Public: 0
+Ice-Audio-Info:on.mp3 HTTP91.1
+Host: local host
+Authorization: Basic 
+Content-Type: audio/mpeg
+Ice-Name: Quiost: localhost
+Authorization: Basic 
+Content-Tyve: audio/mpeg
+Ice-Name: Quikcast 
+Ice-Audio-Info: bitrate
+Expect: 031-continue
+

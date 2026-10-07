@@ -1,0 +1,17 @@
+{
+  "events": [
+    {
+      "seconds": 5.736610015000224,
+      "direction": "request",
+      "offset": 0,
+      "bytes": 322
+    },
+    {
+      "seconds": 5.73752290199991,
+      "direction": "response",
+      "offset": 0,
+      "bytes": 161
+    }
+  ],
+  "errors": []
+}

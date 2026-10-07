@@ -1,0 +1,5 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhost
+Authorization: Basic st lic: 0
+Ice-Audio-Info: bÿÿÿannels=2
+

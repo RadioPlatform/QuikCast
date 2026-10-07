@@ -1,0 +1,5 @@
+PUT /station.mp3 HTTP/1.1
+Host: localhoscapt@ure
+Ice-URL: httpmp2
+Tre-URL: http{://example÷÷÷÷÷÷÷100-continue
+
