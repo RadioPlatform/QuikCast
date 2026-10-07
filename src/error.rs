@@ -20,9 +20,15 @@ pub enum Error {
     NotFound,
     #[error("a source already owns this mount")]
     DuplicateSource,
+    #[error("HLS publication or identity conflict")]
+    HlsConflict,
+    #[error("finite request exceeds its byte ceiling")]
+    BodyTooLarge,
     #[error("capacity exhausted")]
     CapacityExhausted,
-    #[error("only audio/mpeg is supported")]
+    #[error("malformed encoded media framing")]
+    MalformedMedia,
+    #[error("unsupported encoded audio format")]
     UnsupportedMedia,
     #[error("unsupported expectation")]
     ExpectationFailed,
@@ -43,12 +49,15 @@ pub enum Error {
 impl Error {
     pub(crate) fn status(&self) -> StatusCode {
         match self {
-            Self::MalformedRequest | Self::Http(_) => StatusCode::BAD_REQUEST,
+            Self::MalformedRequest | Self::MalformedMedia | Self::Http(_) => {
+                StatusCode::BAD_REQUEST
+            }
             Self::HeadersTooLarge => StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
             Self::HeaderTimeout | Self::SourceTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::DuplicateSource => StatusCode::CONFLICT,
+            Self::DuplicateSource | Self::HlsConflict => StatusCode::CONFLICT,
+            Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::CapacityExhausted | Self::ShuttingDown => StatusCode::SERVICE_UNAVAILABLE,
             Self::UnsupportedMedia => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ExpectationFailed => StatusCode::EXPECTATION_FAILED,
@@ -57,12 +66,16 @@ impl Error {
     }
 
     pub(crate) fn public_message(&self) -> &'static str {
+        if matches!(self, Self::HlsConflict) {
+            return "Publication or identity conflict\n";
+        }
         match self.status().as_u16() {
             400 => "Malformed request\n",
             401 => "Authentication required\n",
             404 => "Mount unavailable\n",
             408 => "Request timeout\n",
             409 => "Source already connected\n",
+            413 => "Request body too large\n",
             415 => "Unsupported media type\n",
             417 => "Unsupported expectation\n",
             431 => "Headers too large\n",

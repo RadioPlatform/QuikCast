@@ -1,0 +1,49 @@
+{
+  "max_sampling_gap_seconds": 1.0054738020000968,
+  "post_warmup_samples": 30,
+  "sample_errors": [],
+  "warmup_seconds": 270,
+  "steady_seconds": 29.000004181000122,
+  "server_mean_cpu_cores": 0.23724134510668654,
+  "server_rss_min_bytes": 39403520,
+  "server_rss_max_bytes": 39403520,
+  "server_rss_median_growth_bytes": 0.0,
+  "application_payload_max_bytes": 4194304.0,
+  "ingest_bytes_per_second": 15995.583900774544,
+  "egress_bytes_per_second": 15995583.900774544,
+  "active_healthy_listener_min": 1000.0,
+  "healthy_delivery_byte_exact": true,
+  "expected_healthy_listeners": 1000,
+  "metrics_latency_ms": {
+    "0.5": 2.429194000114876,
+    "0.95": 4.455898000060188,
+    "0.99": 7.689402000096379
+  },
+  "admission_latency_ms_first_100000": {
+    "0.5": 0.5518250000022817,
+    "0.95": 1.1639530000593368,
+    "0.99": 2.2142139998777566
+  },
+  "source_schedule_lag_ms": {
+    "max": 113.58303599990904,
+    "p99": 3.551851999873179
+  },
+  "disconnect_reasons": {
+    "listeners_disconnected_total{reason=\"client_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"slow_consumer\"}": 0.0,
+    "listeners_disconnected_total{reason=\"write_stall\"}": 0.0,
+    "listeners_disconnected_total{reason=\"shutdown\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_timeout\"}": 0.0,
+    "listeners_disconnected_total{reason=\"malformed_input\"}": 0.0,
+    "listeners_disconnected_total{reason=\"internal_fault\"}": 0.0,
+    "source_disconnects_total{reason=\"client_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"source_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"slow_consumer\"}": 0.0,
+    "source_disconnects_total{reason=\"write_stall\"}": 0.0,
+    "source_disconnects_total{reason=\"shutdown\"}": 0.0,
+    "source_disconnects_total{reason=\"source_timeout\"}": 0.0,
+    "source_disconnects_total{reason=\"malformed_input\"}": 0.0,
+    "source_disconnects_total{reason=\"internal_fault\"}": 0.0
+  }
+}

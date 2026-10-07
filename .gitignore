@@ -1,7 +1,29 @@
-tools/icecast-reference/vendor/
-tools/icecast-reference/.build/
-__pycache__/
-target/
-secrets/
+# Rust build output and local dev-server files (including test credentials).
+/target/
+/fuzz/target/
+/secrets/
 
-fuzz/target/
+# Generated benchmark, protocol capture, and sanitizer output.
+/evidence/
+/fuzz/artifacts/
+/fuzz/coverage/
+
+# Generated Icecast captures. Keep the media fixtures required by Rust tests.
+/fixtures/icecast/*/
+!/fixtures/icecast/2.5.0/
+/fixtures/icecast/2.5.0/*
+!/fixtures/icecast/2.5.0/tone.mp3
+!/fixtures/icecast/2.4.4-media-complete/
+/fixtures/icecast/2.4.4-media-complete/*
+!/fixtures/icecast/2.4.4-media-complete/aac.adts
+!/fixtures/icecast/2.4.4-media-complete/opus.ogg
+!/fixtures/icecast/2.4.4-media-complete/vorbis.ogg
+
+# Disposable reference-environment downloads and builds.
+/tools/icecast-reference/vendor/
+/tools/icecast-reference/.build/
+
+# Python caches and macOS metadata.
+__pycache__/
+*.py[cod]
+.DS_Store

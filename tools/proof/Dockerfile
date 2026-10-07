@@ -4,8 +4,10 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY tests ./tests
 COPY fixtures/icecast/2.5.0/tone.mp3 ./fixtures/icecast/2.5.0/tone.mp3
+COPY fixtures/icecast/2.4.4-media-complete ./fixtures/icecast/2.4.4-media-complete
+COPY fixtures/hls ./fixtures/hls
 RUN cargo build --release --locked && cargo test --locked --all \
-    && sha256sum Cargo.toml Cargo.lock src/*.rs > /build/source-manifest.txt \
+    && sha256sum Cargo.toml Cargo.lock src/*.rs src/media/*.rs src/hls/*.rs > /build/source-manifest.txt \
     && rustc --version > /build/toolchain.txt && cargo --version >> /build/toolchain.txt
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 RUN apt-get update && apt-get install -y --no-install-recommends python3 curl ffmpeg \

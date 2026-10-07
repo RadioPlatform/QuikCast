@@ -7,6 +7,9 @@ use std::{
 
 pub(crate) struct Entry {
     sequence: u64,
+    position: u64,
+    first_boundary: Option<usize>,
+    last_boundary: Option<usize>,
     bytes: Bytes,
 }
 pub(crate) fn entry_size() -> usize {
@@ -39,12 +42,19 @@ pub(crate) struct Ring {
     retained: usize,
     next: u64,
     closed: bool,
+    total: u64,
+    framed: bool,
+    detector: Option<crate::media::Boundaries>,
+    initialization: Option<Bytes>,
+    chain: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cursor {
     pub sequence: u64,
     offset: usize,
+    waiting_boundary: bool,
+    chain: u64,
 }
 pub(crate) enum Read {
     Data(Bytes),
@@ -69,7 +79,64 @@ impl Ring {
             retained: 0,
             next: 0,
             closed: false,
+            total: 0,
+            framed: false,
+            detector: None,
+            initialization: Some(Bytes::new()),
+            chain: 0,
         })
+    }
+    pub(crate) fn format(mut self, media: crate::media::Media) -> Self {
+        self.framed = true;
+        if media.is_ogg() {
+            self.initialization = None;
+        } else {
+            self.detector = Some(crate::media::Boundaries::new(media));
+        }
+        self
+    }
+    pub(crate) fn initialization(&self) -> Result<Bytes, Error> {
+        self.initialization.clone().ok_or(Error::NotFound)
+    }
+    fn mark(&mut self, position: u64) {
+        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+            entry.position <= position && position < entry.position + entry.bytes.len() as u64
+        }) {
+            let offset = (position - entry.position) as usize;
+            entry.first_boundary = Some(entry.first_boundary.map_or(offset, |old| old.min(offset)));
+            entry.last_boundary = Some(entry.last_boundary.map_or(offset, |old| old.max(offset)));
+        }
+    }
+    pub(crate) fn ogg_page(
+        &mut self,
+        page: crate::media::ogg::Page<'_>,
+        metrics: &Arc<Metrics>,
+    ) -> Result<(), Error> {
+        if page.chain_start {
+            self.chain = self.chain.checked_add(1).ok_or(Error::SequenceExhausted)?;
+            self.initialization = None;
+            for entry in &mut self.entries {
+                entry.first_boundary = None;
+                entry.last_boundary = None;
+            }
+        }
+        let start = self.total;
+        for chunk in page
+            .bytes
+            .chunks(crate::config::CHUNK_BYTES.min(self.capacity_bytes))
+        {
+            self.append(chunk, metrics)?;
+        }
+        if page.joinable {
+            self.mark(start);
+        }
+        if let Some(initialization) = page.initialization {
+            self.initialization = Some(initialization);
+        }
+        if page.ended {
+            self.initialization = None;
+        }
+        Ok(())
     }
     pub(crate) fn append(&mut self, data: &[u8], metrics: &Arc<Metrics>) -> Result<(), Error> {
         if self.closed {
@@ -82,6 +149,10 @@ impl Ring {
             return Err(Error::CapacityExhausted);
         }
         let next = self.next.checked_add(1).ok_or(Error::SequenceExhausted)?;
+        let start = self.total;
+        let total = start
+            .checked_add(data.len() as u64)
+            .ok_or(Error::SequenceExhausted)?;
         while self.retained > self.capacity_bytes - data.len()
             || self.entries.len() >= self.capacity_entries
         {
@@ -101,10 +172,24 @@ impl Ring {
             .fetch_add(data.len() as u64, Ordering::Relaxed);
         self.entries.push_back(Entry {
             sequence: self.next,
+            position: start,
+            first_boundary: None,
+            last_boundary: None,
             bytes: Bytes::from_owner(allocation),
         });
         self.retained += data.len();
         self.next = next;
+        self.total = total;
+        for (index, byte) in data.iter().enumerate() {
+            let markers = self
+                .detector
+                .as_mut()
+                .and_then(|detector| detector.byte(*byte, start + index as u64));
+            if let Some((first, second)) = markers {
+                self.mark(first);
+                self.mark(second);
+            }
+        }
         metrics
             .bytes_ingested
             .fetch_add(data.len() as u64, Ordering::Relaxed);
@@ -115,7 +200,31 @@ impl Ring {
         let mut cursor = Cursor {
             sequence: self.next,
             offset: 0,
+            waiting_boundary: self.framed && self.total != 0,
+            chain: self.chain,
         };
+        if self.framed {
+            let target = self.total.saturating_sub(window as u64);
+            for entry in &self.entries {
+                if let Some(offset) = entry
+                    .first_boundary
+                    .filter(|offset| entry.position + *offset as u64 >= target)
+                    .or_else(|| {
+                        entry
+                            .last_boundary
+                            .filter(|offset| entry.position + *offset as u64 >= target)
+                    })
+                {
+                    return Cursor {
+                        sequence: entry.sequence,
+                        offset,
+                        waiting_boundary: false,
+                        chain: self.chain,
+                    };
+                }
+            }
+            return cursor;
+        }
         for entry in self.entries.iter().rev() {
             if remaining == 0 {
                 break;
@@ -124,6 +233,8 @@ impl Ring {
             cursor = Cursor {
                 sequence: entry.sequence,
                 offset: entry.bytes.len() - take,
+                waiting_boundary: false,
+                chain: self.chain,
             };
             remaining -= take;
         }
@@ -138,6 +249,27 @@ impl Ring {
         }
         if cursor.sequence < self.floor() {
             return Read::Lagged;
+        }
+        if cursor.waiting_boundary && cursor.chain != self.chain {
+            // A waiting join has old initialization but no audio yet. Close it
+            // rather than attach the next chain with mismatched headers.
+            return Read::Closed;
+        }
+        if cursor.waiting_boundary {
+            for entry in &self.entries {
+                if entry.sequence < cursor.sequence {
+                    continue;
+                }
+                if let Some(offset) = entry.first_boundary {
+                    cursor.sequence = entry.sequence;
+                    cursor.offset = offset;
+                    cursor.waiting_boundary = false;
+                    break;
+                }
+            }
+            if cursor.waiting_boundary {
+                return Read::Wait;
+            }
         }
         if cursor.sequence == self.next {
             return Read::Wait;
@@ -157,6 +289,7 @@ impl Ring {
         self.closed = true;
         self.entries.clear();
         self.retained = 0;
+        self.initialization = None;
     }
 }
 
@@ -242,6 +375,56 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn framed_joins_wait_and_use_retained_boundaries() -> Result<(), Error> {
+        let metrics = Arc::new(Metrics::default());
+        let mut ring = Ring::new(4096, 4096)?.format(crate::media::Media::Mp3);
+        ring.append(b"not framed", &metrics)?;
+        let mut waiting = ring.join(64);
+        assert!(matches!(ring.read(&mut waiting), Read::Wait));
+        let mut frames = vec![0; 417 * 3];
+        for offset in [0, 417, 834] {
+            frames[offset..offset + 4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        }
+        for byte in &frames {
+            ring.append(&[*byte], &metrics)?;
+        }
+        let Read::Data(bytes) = ring.read(&mut waiting) else {
+            panic!("known frame must release waiter")
+        };
+        assert_eq!(bytes.as_ref(), &[0xff]);
+        let mut late = ring.join(500);
+        let Read::Data(bytes) = ring.read(&mut late) else {
+            panic!("retained boundary missing")
+        };
+        assert_eq!(bytes.as_ref(), &[0xff]);
+        assert_eq!(late.sequence, 836);
+        let mut ogg = Ring::new(4096, 16)?.format(crate::media::Media::Ogg);
+        ogg.ogg_page(
+            crate::media::ogg::Page {
+                bytes: b"old",
+                chain_start: true,
+                initialization: Some(Bytes::from_static(b"headers")),
+                joinable: false,
+                ended: false,
+            },
+            &metrics,
+        )?;
+        let mut pending = ogg.join(0);
+        ogg.ogg_page(
+            crate::media::ogg::Page {
+                bytes: b"new",
+                chain_start: true,
+                initialization: None,
+                joinable: false,
+                ended: false,
+            },
+            &metrics,
+        )?;
+        assert!(matches!(ogg.read(&mut pending), Read::Closed));
         Ok(())
     }
 

@@ -18,9 +18,14 @@ use tokio::{
 #[derive(Default)]
 pub(crate) struct FlushGate {
     epoch: AtomicU64,
+    metadata: AtomicBool,
     waker: Mutex<Option<Waker>>,
 }
 impl FlushGate {
+    pub(crate) fn metadata_frame(&self, metadata: bool) {
+        self.metadata.store(metadata, Ordering::Release);
+    }
+
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
     }
@@ -46,6 +51,7 @@ pub(crate) struct WriteProgress {
     start: Instant,
     pending_since: AtomicU64,
     pub listener: AtomicBool,
+    pub hls: AtomicBool,
     header: Mutex<(usize, bool)>,
     pub bytes: AtomicU64,
     metrics: Arc<Metrics>,
@@ -57,6 +63,7 @@ impl WriteProgress {
             start: Instant::now(),
             pending_since: AtomicU64::new(0),
             listener: AtomicBool::new(false),
+            hls: AtomicBool::new(false),
             header: Mutex::new((0, false)),
             bytes: AtomicU64::new(0),
             metrics,
@@ -81,7 +88,7 @@ impl WriteProgress {
             return;
         }
         self.pending_since.store(0, Ordering::Relaxed);
-        if !self.listener.load(Ordering::Relaxed) {
+        if !self.listener.load(Ordering::Relaxed) && !self.hls.load(Ordering::Relaxed) {
             return;
         }
         let Ok(mut header) = self.header.lock() else {
@@ -107,9 +114,23 @@ impl WriteProgress {
             }
         }
         self.bytes.fetch_add(body as u64, Ordering::Relaxed);
+        if self.hls.load(Ordering::Relaxed) {
+            self.metrics
+                .hls_bytes_served
+                .fetch_add(body as u64, Ordering::Relaxed);
+            return;
+        }
         self.metrics
             .bytes_served
             .fetch_add(body as u64, Ordering::Relaxed);
+        // The flush gate permits one body frame at a time. Its producer supplies
+        // the frame kind; no audio or metadata protocol parser is duplicated here.
+        let counter = if self.gate.metadata.load(Ordering::Acquire) {
+            &self.metrics.icy_bytes_served
+        } else {
+            &self.metrics.audio_bytes_served
+        };
+        counter.fetch_add(body as u64, Ordering::Relaxed);
     }
 }
 

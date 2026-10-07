@@ -54,12 +54,17 @@ pub(crate) struct AudioBody {
     notification: ReusableBoxFuture<'static, watch::Receiver<()>>,
     gate: Arc<FlushGate>,
     pending_epoch: Option<u64>,
+    icy: bool,
+    remaining: usize,
+    last_title: Option<u64>,
+    pending_audio: Bytes,
 }
 impl AudioBody {
     pub(crate) fn new(
         lease: ListenerLease,
         gate: Arc<FlushGate>,
         observation: &Observation,
+        icy: bool,
     ) -> Self {
         let monitor = Monitor {
             generation: lease.generation.clone(),
@@ -75,7 +80,27 @@ impl AudioBody {
             notification,
             gate,
             pending_epoch: None,
+            icy,
+            remaining: crate::icy::INTERVAL,
+            last_title: None,
+            pending_audio: Bytes::new(),
         }
+    }
+}
+impl AudioBody {
+    fn audio_frame(&mut self) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        let length = if self.icy {
+            self.pending_audio.len().min(self.remaining)
+        } else {
+            self.pending_audio.len()
+        };
+        let bytes = self.pending_audio.split_to(length);
+        self.gate.metadata_frame(false);
+        if self.icy {
+            self.remaining -= length;
+        }
+        self.pending_epoch = Some(self.gate.epoch());
+        Poll::Ready(Some(Ok(Frame::data(bytes))))
     }
 }
 impl Body for AudioBody {
@@ -100,6 +125,41 @@ impl Body for AudioBody {
             return Poll::Pending;
         }
         self.pending_epoch = None;
+        if self.icy && self.remaining == 0 {
+            let (revision, block) = match self.lease.generation.title() {
+                Ok(title) => title,
+                Err(_) => {
+                    self.lease
+                        .reason
+                        .store(DisconnectReason::InternalFault as u8, Ordering::Relaxed);
+                    return Poll::Ready(None);
+                }
+            };
+            let bytes = if self.last_title == Some(revision) {
+                Bytes::from_static(b"\0")
+            } else {
+                block
+            };
+            self.gate.metadata_frame(true);
+            self.last_title = Some(revision);
+            self.remaining = crate::icy::INTERVAL;
+            self.pending_epoch = Some(self.gate.epoch());
+            return Poll::Ready(Some(Ok(Frame::data(bytes))));
+        }
+        if !self.lease.initialization.is_empty() {
+            let length = self
+                .lease
+                .initialization
+                .len()
+                .min(crate::config::CHUNK_BYTES);
+            let bytes = self.lease.initialization.split_to(length);
+            self.gate.metadata_frame(false);
+            self.pending_epoch = Some(self.gate.epoch());
+            return Poll::Ready(Some(Ok(Frame::data(bytes))));
+        }
+        if !self.pending_audio.is_empty() {
+            return self.audio_frame();
+        }
         loop {
             let generation = self.lease.generation.clone();
             match generation.read(&mut self.lease.cursor) {
@@ -107,8 +167,8 @@ impl Body for AudioBody {
                     self.lease
                         .position
                         .store(self.lease.cursor.sequence, Ordering::Release);
-                    self.pending_epoch = Some(self.gate.epoch());
-                    return Poll::Ready(Some(Ok(Frame::data(bytes))));
+                    self.pending_audio = bytes;
+                    return self.audio_frame();
                 }
                 Ok(Read::Wait) => match self.notification.poll(cx) {
                     Poll::Pending => return Poll::Pending,

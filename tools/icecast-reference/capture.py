@@ -317,6 +317,29 @@ class Harness:
         finally:
             source.close()
 
+    def metadata_edges(self):
+        source = Source(self, "edge-source")
+        cases = [
+            ("precedence", "song=Song&artist=Artist&title=Title"),
+            ("empty-precedence", "song=&artist=Artist&title=Title"),
+            ("delimiter", "song=A%27%3BStreamUrl%3D%27injected"),
+            ("controls", "song=A%00B%0AC"),
+            ("utf8", "song=Beyonc%C3%A9%27s+%5C+Mix&charset=UTF-8"),
+            ("duplicate", "song=First&song=Second"),
+            ("invalid-percent", "song=%ZZ"),
+            ("invalid-utf8", "song=%FF"),
+            ("large-1024", "song=" + "x" * 1024),
+            ("large-4096", "song=" + "y" * 4096),
+        ]
+        try:
+            for name, query in cases:
+                self.get("edge-" + name, "/admin/metadata?mount=%2Fstation.mp3&mode=updinfo&" + query,
+                         AUTH, seconds=0.4)
+                self.get("edge-" + name + "-icy", "/station.mp3", icy=True,
+                         target=150000, seconds=3)
+        finally:
+            source.close()
+
     def followup(self):
         # Finite body completion versus source admission is version-sensitive.
         for name, extra in [("put-eof-half-close", {}),
@@ -419,7 +442,7 @@ def liquidsoap_client(harness, reference_container, audio_path):
         harness.get("liquidsoap-listener", "/liquidsoap.mp3", target=60000, seconds=4)
         harness.get("liquidsoap-icy", "/liquidsoap.mp3", icy=True, target=60000, seconds=4)
     finally:
-        with contextlib.suppress(subprocess.SubprocessError, OSError):
+        with contextlib.suppress(subprocess.SubprocessError, OSError, UnicodeError):
             (harness.out / "liquidsoap.log").write_text(command(["docker", "logs", client]))
         with contextlib.suppress(subprocess.SubprocessError):
             command(["docker", "stop", "--time", "3", client])
@@ -432,10 +455,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--release", choices=["2.4.4", "2.5.0"], required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--metadata-edges", action="store_true")
     parser.add_argument("--followup", action="store_true")
     parser.add_argument("--liquidsoap", action="store_true")
     args = parser.parse_args()
-    if args.followup and args.liquidsoap:
+    if sum([args.followup, args.liquidsoap, args.metadata_edges]) > 1:
         parser.error("choose one focused suite")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -446,7 +470,7 @@ def main():
     container = None
     harness = None
     provenance = {"release": args.release, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                  "suite": "liquidsoap" if args.liquidsoap else ("followup" if args.followup else "primary"),
+                  "suite": "metadata-edges" if args.metadata_edges else ("liquidsoap" if args.liquidsoap else ("followup" if args.followup else "primary")),
                   "host": platform.platform(), "python": platform.python_version(),
                   "image": json.loads(command(["docker", "image", "inspect", image]))[0],
                   "config_sha256": hashlib.sha256((HERE / "icecast.xml").read_bytes()).hexdigest(),
@@ -479,7 +503,9 @@ def main():
         provenance["binary_version"] = command(["docker", "exec", container, "cat", "/sources/binary-version.txt"])
         (out / "packages.txt").write_text(command(["docker", "exec", container, "cat", "/sources/packages.txt"]))
         harness = Harness(port, out, audio)
-        if args.liquidsoap:
+        if args.metadata_edges:
+            harness.metadata_edges()
+        elif args.liquidsoap:
             provenance["liquidsoap_client"] = liquidsoap_client(harness, container, out / "tone.mp3")
         elif args.followup:
             harness.followup()
@@ -492,10 +518,10 @@ def main():
                 harness.save()
         finally:
             if container is not None:
-                with contextlib.suppress(subprocess.SubprocessError, OSError):
+                with contextlib.suppress(subprocess.SubprocessError, OSError, UnicodeError):
                     (out / "container.log").write_text(command(["docker", "logs", container]))
-                    (out / "icecast-error.log").write_text(command(["docker", "exec", container, "cat", "/tmp/error.log"]))
-                    (out / "icecast-access.log").write_text(command(["docker", "exec", container, "cat", "/tmp/access.log"]))
+                    (out / "icecast-error.log").write_bytes(subprocess.check_output(["docker", "exec", container, "cat", "/tmp/error.log"], timeout=10))
+                    (out / "icecast-access.log").write_bytes(subprocess.check_output(["docker", "exec", container, "cat", "/tmp/access.log"], timeout=10))
                 with contextlib.suppress(subprocess.SubprocessError):
                     command(["docker", "stop", "--time", "3", container])
         provenance["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

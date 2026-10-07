@@ -53,3 +53,24 @@ The recorded run executes the already built AddressSanitizer binary with no exte
 Run `python3 -B tools/proof/verify.py` to check the retained recursive evidence manifest and semantic workload checks. The interruption record retains the former live sampler output and its detached snapshot. After the authorized Docker recovery the descriptor was closed and both files are immutable and hashed; original incomplete runs remain invalid benchmark evidence. `plot.py` renders the raw memory series with external matplotlib; it is a report dependency only. The measured conclusion and remaining dedicated-host/allocator gates are in `docs/milestone-3.md`. Failed diagnostic captures are retained alongside successful cases.
 
 Recovered measurements reject sampler errors or a post-warmup sampling gap above five seconds, and record every owned-container stop/removal result. `--memory-maps` additionally captures at most 2 MiB / 4,096 mappings from `/proc/1/smaps` every 30 seconds, without process injection. This locates RSS changes by mapping, not by Rust allocation call stack.
+
+
+For a per-process THP control, add `--disable-thp --memory-maps` to a run. The external `no_thp.py` launcher checks Linux `PR_SET_THP_DISABLE`/`PR_GET_THP_DISABLE` and replaces itself with the same Rust executable via `exec`. Python does not remain in the server process. The experiment changes no shared sysfs setting, production source, or deployment default. Compare the first 300 seconds of the quiet default-ring run with the 300-second control, respecting their different complete durations and warmup windows.
+
+## Current ICY capture tooling
+
+`compat.py` now validates milestone 4 ICY-enabled curl audio after deinterleaving and requires successful title setting/clearing. Use `--image quikcast-proof:milestone-4` built from current sources. The milestone 3 evidence retains its own original harness snapshots and image identities; those historical captures remain unchanged.
+
+Verify the milestone 4 capture with `python3 -B tools/proof/verify_icy.py evidence/milestone-4/compatibility-final`. This checks hashes, image/production source identity, actual deinterleaved audio, set/clear blocks, successful Liquidsoap metadata replies and the focused reference matrix.
+
+## Milestone-5 media delivery
+
+Build the native binary with `cargo build --locked`, then run `python3 -B tools/proof/media_compat.py --output NEW_DIRECTORY`. The script owns a separate server on temporary loopback ports, uses disposable credentials, captures six late-join media cases, checks unchanged audio/page bytes, and invokes external FFmpeg to decode saved outputs. It preserves binary/source identities and request/response files and joins the server after SIGTERM. The user dev server is not involved.
+
+The fuzz corpus additionally seeds actual AAC and Ogg initialization/page prefixes; the same production MPEG/ADTS boundary detector and Ogg parser run on every bounded fuzz input.
+
+## Milestone 6 HLS
+
+`cargo build --locked` then `python3 tools/proof/hls_compat.py --output NEW_DIRECTORY` captures typed MPEG-TS upload/publication/serving and rejection dialogues against an owned loopback server. It uses the fixture described in `fixtures/hls/provenance.json`, curl HEAD, and paced external FFmpeg HLS playback with seeking disabled while a continuous listener checks exact bytes. The 500-request sequential playlist workload is a local observation, not a capacity benchmark. Raw captures, process exits, source/binary/fixture hashes, commands and client versions are retained.
+
+`python3 tools/proof/verify_hls.py` verifies final-source captures, typed compatibility matrix, fixture/compiled fuzz-module identities, tests and the sealed checksum inventory. `--seal` writes the inventory only after verification. The final package is under `evidence/milestone-6`; historical failures/superseded captures are retained and identified in its validation summary. Quikcast never invokes FFmpeg or accepts fixture `.m3u8` uploads; those remain external test-tool operations.

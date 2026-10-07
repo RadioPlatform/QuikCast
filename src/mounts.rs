@@ -40,6 +40,7 @@ pub(crate) struct Mount {
 pub(crate) struct Generation {
     pub id: u64,
     pub metadata: SourceMetadata,
+    title: Mutex<(u64, bytes::Bytes)>,
     ring: Mutex<Ring>,
     changed: watch::Sender<()>,
     pub cancelled: CancellationToken,
@@ -81,10 +82,19 @@ impl Mount {
             .try_acquire_owned()
             .map_err(|_| Error::CapacityExhausted)?;
         let id = state.next.checked_add(1).ok_or(Error::SequenceExhausted)?;
+        let media = metadata.media;
+        let ogg = if media.is_ogg() {
+            Some(crate::media::Ogg::new()?)
+        } else {
+            None
+        };
         let generation = Arc::new(Generation {
             id,
             metadata,
-            ring: Mutex::new(Ring::new(self.limits.ring_bytes, self.limits.ring_entries)?),
+            title: Mutex::new((0, crate::icy::empty_block())),
+            ring: Mutex::new(
+                Ring::new(self.limits.ring_bytes, self.limits.ring_entries)?.format(media),
+            ),
             changed: watch::channel(()).0,
             cancelled: CancellationToken::new(),
             _reservation: reservation,
@@ -94,6 +104,7 @@ impl Mount {
         Ok(SourceLease {
             mount: self.clone(),
             generation,
+            ogg,
             started: false,
             reason: DisconnectReason::SourceDisconnected,
             start: Instant::now(),
@@ -122,7 +133,7 @@ impl Mount {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::CapacityExhausted)?;
-        let cursor = generation.join(self.limits.join_bytes)?;
+        let (cursor, initialization) = generation.join(self.limits.join_bytes)?;
         let id = self
             .metrics
             .listeners_connected
@@ -137,6 +148,7 @@ impl Mount {
         Ok(ListenerLease {
             generation,
             cursor,
+            initialization,
             position: Arc::new(AtomicU64::new(cursor.sequence)),
             reason: Arc::new(AtomicU8::new(DisconnectReason::ClientDisconnected as u8)),
             _global: global,
@@ -153,9 +165,43 @@ impl Mount {
             return Err(Error::ShuttingDown);
         }
         match &state.active {
-            Some((Phase::Streaming, generation)) => Ok(generation.metadata.headers.clone()),
+            Some((Phase::Streaming, generation)) => {
+                generation
+                    .ring
+                    .lock()
+                    .map_err(|_| Error::StateUnavailable)?
+                    .initialization()?;
+                let mut headers = generation.metadata.headers.clone();
+                headers.insert(
+                    "content-type",
+                    http::HeaderValue::from_static(generation.metadata.media.content_type()),
+                );
+                Ok(headers)
+            }
             _ => Err(Error::NotFound),
         }
+    }
+    pub(crate) fn update_title(&self, block: bytes::Bytes) -> Result<(), Error> {
+        // Admission and title commit are synchronous: reconnect cannot redirect this update.
+        let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
+        if state.closed {
+            return Err(Error::ShuttingDown);
+        }
+        let Some((Phase::Streaming, generation)) = &state.active else {
+            return Err(Error::NotFound);
+        };
+        let mut title = generation
+            .title
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?;
+        if title.1 != block {
+            title.0 = title.0.checked_add(1).ok_or(Error::SequenceExhausted)?;
+            title.1 = block;
+            self.metrics
+                .metadata_updates
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
     }
     pub(crate) fn shutdown(&self) {
         let generation = self.admission.lock().ok().and_then(|mut state| {
@@ -172,6 +218,14 @@ impl Mount {
 }
 
 impl Generation {
+    pub(crate) fn title(&self) -> Result<(u64, bytes::Bytes), Error> {
+        Ok(self
+            .title
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .clone())
+    }
+
     pub(crate) fn append(&self, data: &[u8], metrics: &Arc<Metrics>) -> Result<(), Error> {
         {
             self.ring
@@ -185,12 +239,21 @@ impl Generation {
     pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
-    pub(crate) fn join(&self, window: usize) -> Result<Cursor, Error> {
-        Ok(self
-            .ring
+    pub(crate) fn join(&self, window: usize) -> Result<(Cursor, bytes::Bytes), Error> {
+        let ring = self.ring.lock().map_err(|_| Error::StateUnavailable)?;
+        Ok((ring.join(window), ring.initialization()?))
+    }
+    fn ogg_page(
+        &self,
+        page: crate::media::ogg::Page<'_>,
+        metrics: &Arc<Metrics>,
+    ) -> Result<(), Error> {
+        self.ring
             .lock()
             .map_err(|_| Error::StateUnavailable)?
-            .join(window))
+            .ogg_page(page, metrics)?;
+        self.changed.send_replace(());
+        Ok(())
     }
     pub(crate) fn read(&self, cursor: &mut Cursor) -> Result<Read, Error> {
         Ok(self
@@ -219,11 +282,38 @@ impl Generation {
 pub(crate) struct SourceLease {
     mount: Arc<Mount>,
     pub generation: Arc<Generation>,
+    ogg: Option<crate::media::Ogg>,
     started: bool,
     pub reason: DisconnectReason,
     start: Instant,
 }
 impl SourceLease {
+    pub(crate) fn publish(
+        &mut self,
+        data: &[u8],
+        metrics: &Arc<Metrics>,
+        chunk: usize,
+    ) -> Result<(), Error> {
+        if let Some(ogg) = &mut self.ogg {
+            let generation = &self.generation;
+            ogg.feed(data, |page| generation.ogg_page(page, metrics))
+        } else {
+            for data in data.chunks(chunk) {
+                self.generation.append(data, metrics)?;
+            }
+            Ok(())
+        }
+    }
+    pub(crate) fn finish(&mut self) -> Result<(), Error> {
+        if let Some(ogg) = &self.ogg
+            && let Err(error) = ogg.finish()
+        {
+            self.reason = DisconnectReason::MalformedInput;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(crate) fn start(&mut self) -> Result<(), Error> {
         let mut state = self
             .mount
@@ -250,7 +340,7 @@ impl SourceLease {
             .metrics
             .source_connections
             .fetch_add(1, Ordering::Relaxed);
-        tracing::info!(mount=%self.mount.path,source_id=self.generation.id,content_type="audio/mpeg",codec="mp3","source admitted");
+        tracing::info!(mount=%self.mount.path,source_id=self.generation.id,content_type=self.generation.metadata.media.content_type(),codec=self.generation.metadata.media.codec(),"source admitted");
         Ok(())
     }
 }
@@ -277,6 +367,7 @@ impl Drop for SourceLease {
 pub(crate) struct ListenerLease {
     pub generation: Arc<Generation>,
     pub cursor: Cursor,
+    pub initialization: bytes::Bytes,
     pub position: Arc<AtomicU64>,
     pub reason: Arc<AtomicU8>,
     _global: OwnedSemaphorePermit,
@@ -319,9 +410,18 @@ mod tests {
             .active = None;
         let mut successor = mount.claim(SourceMetadata::default())?;
         successor.start()?;
+        mount.update_title(crate::icy::block("Successor")?)?;
+        assert_eq!(old_generation.title()?.1, crate::icy::empty_block());
         drop(old);
+        assert_eq!(
+            successor.generation.title()?.1,
+            crate::icy::block("Successor")?
+        );
         assert!(!successor.generation.cancelled.is_cancelled());
-        assert_eq!(mount.metadata()?.len(), 0);
+        assert_eq!(
+            mount.metadata()?.get("content-type"),
+            Some(&http::HeaderValue::from_static("audio/mpeg"))
+        );
         assert_eq!(metrics.active_sources.load(Ordering::Relaxed), 1);
         assert_eq!(mount.generations.available_permits(), 0);
         drop(old_generation);

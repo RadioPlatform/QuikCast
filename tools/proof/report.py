@@ -5,12 +5,13 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / 'evidence/milestone-3'
-NAMES = ['steady-1000-default','rotations-1000','stalled-1000','churn-1000','capacity-10000','capacity-10000-corrected','mounts-8','repeat-1000-1','repeat-1000-2','repeat-1000-3','repeat-1000-recovered-1','repeat-1000-recovered-2','repeat-1000-recovered-3','quiet-default-1000']
+NAMES = ['steady-1000-default','rotations-1000','stalled-1000','churn-1000','capacity-10000','capacity-10000-corrected','mounts-8','repeat-1000-1','repeat-1000-2','repeat-1000-3','repeat-1000-recovered-1','repeat-1000-recovered-2','repeat-1000-recovered-3','quiet-default-1000','thp-off-default-1000']
 lines = ['# Measured milestone 3 results', '', 'Docker Desktop lab results, not dedicated-host production sizing. See [the interpretation and review gate](milestone-3.md). Raw samples and exact source/image/harness identity are retained for each scenario. All rates below use the selected post-warmup interval.', '']
 for name in NAMES:
     path = EVIDENCE / name
     if not (path / 'provenance.json').exists():
-        lines += [f'## {name}', '', 'No completed capture at this path. Initial interruptions and not-yet-finished recovered runs are listed explicitly; only completed captures count as evidence.', '']
+        reason = 'Original series interrupted before completion; the recovered repetitions below provide replacement evidence.' if name in ['repeat-1000-2', 'repeat-1000-3'] else 'No completed capture at this path; unresolved and not counted as evidence.'
+        lines += [f'## {name}', '', reason, '']
         continue
     provenance = json.loads((path / 'provenance.json').read_text())
     lines += [f'## {name}', '', f'[Provenance](../evidence/milestone-3/{name}/provenance.json) · [Raw samples](../evidence/milestone-3/{name}/samples.jsonl)', '']
@@ -35,5 +36,5 @@ for name in NAMES:
     if name.startswith('capacity-10000'):
         lines += ['The single Python event loop is generator-limited at this scale. Exact byte completion, if passed, does not establish the requested sustained source rate or deployment capacity. Inspect scheduling lag and measured rate above.', '']
     lines += [f'[Summary](../evidence/milestone-3/{name}/summary.json) · [Exact byte totals](../evidence/milestone-3/{name}/load.json) · [Owner release](../evidence/milestone-3/{name}/after_disconnect.json)', '']
-lines += ['## Memory series', '', '![Raw RSS, payload backing and container charges](../evidence/milestone-3/memory.png)', '', 'The unexplained late RSS step in the default-ring run is visible and remains a review limitation. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.', '']
+lines += ['## Memory series', '', '![Raw RSS, payload backing and container charges](../evidence/milestone-3/memory.png)', '', 'The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.', '']
 (ROOT / 'docs/milestone-3-results.md').write_text('\n'.join(lines))

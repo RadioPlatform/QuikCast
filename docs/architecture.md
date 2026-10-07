@@ -4,7 +4,7 @@ Status: proposed implementation contracts, amended by the approved milestone-1 r
 
 ## Responsibilities and boundaries
 
-Quikcast is a data-plane service: source admission, bounded encoded-byte distribution, listener transport, ICY interleaving, and later authenticated HLS object ingest/publication/delivery. Laravel/Go own scheduling, business logic, orchestration, databases, and producer operation.
+Quikcast is a data-plane service: source admission, bounded encoded-byte distribution, listener transport, ICY interleaving, and authenticated HLS object ingest/publication/delivery. Laravel/Go own scheduling, business logic, orchestration, databases, and producer operation.
 
 The server never decodes, encodes, transcodes, or invokes FFmpeg or another media process. FFmpeg may be an external test encoder or upstream producer. TLS initially terminates outside Quikcast. Deployment must allow long-lived uploads/listeners without buffering and must route legacy SOURCE traffic through an appropriate TCP path if the HTTP edge rejects it. Do not trust forwarded client identity from arbitrary callers; use the immediate peer unless a trusted-edge policy is explicitly configured.
 
@@ -53,7 +53,7 @@ Use concrete types. Do not introduce generic repositories, codec factories, spec
 
 ## HTTP/source adapter contract
 
-Tokio owns sockets; Hyper handles ordinary HTTP framing; Axum is a routing/interface layer for finite APIs and HLS. Do not put source state machines in route handlers.
+Tokio owns sockets; Hyper handles ordinary HTTP framing. Concrete finite API/HLS routing uses the existing HTTP service; Axum has not been needed. Do not put source state machines in route handlers.
 
 The protocol boundary distinguishes standard framed PUT from legacy SOURCE and explicitly supported EOF-delimited source PUT. Both adapters produce the same SourceSession inputs and share all admission, authentication, metadata normalization, and source lifecycle logic. Chunked HTTP decoding belongs to the standard HTTP adapter, not the legacy adapter.
 
@@ -105,17 +105,17 @@ SIGTERM/SIGINT closes admission and listeners, marks mount admission closed, can
 
 ## ICY and track metadata (milestone 4)
 
-Support only the narrow `/admin/metadata` compatibility endpoint: mount, mode=updinfo, song, and useful bounded title/artist/album/genre fields. Authenticate against the target mount's source credentials and bind an update to the current source generation. Decode query fields once, reject duplicate control keys and invalid UTF-8, cap lengths, and prevent cross-mount updates. No metadata update may claim or restart a source.
+The implemented details are in [milestone 4](milestone-4.md). Support only the narrow `/admin/metadata` compatibility endpoint: mount, mode=updinfo, song, and useful bounded title/artist/album/genre fields. Authenticate against the target mount's source credentials and bind an update to the current source generation. Decode query fields once, reject duplicate control keys and invalid UTF-8, cap lengths, and prevent cross-mount updates. No metadata update may claim or restart a source.
 
 Normalize into typed TrackMetadata. Explicit song controls StreamTitle; otherwise derive from artist/title. Preserve the distinction between omitted fields and explicitly empty fields so clearing can follow reference behavior. The compatibility adapter translates measured wire semantics; internal consumers see immutable normalized state, not query syntax.
 
-Publish metadata atomically. ICY listener state counts only encoded audio bytes toward the configured interval (default 16,000). Emit the length byte and padded payload without modifying audio. Pending audio/metadata offsets survive partial writes. Metadata blocks fit 255 units of 16 bytes (4,080 bytes); fitting/escaping preserves UTF-8 boundaries and the complete syntax. Unchanged/empty emissions and escaping follow measured fixtures. No ICY framing for listeners that did not request it.
+Publish metadata atomically. ICY listener state counts only encoded audio bytes toward its interval (milestone 4 uses the measured fixed 16,000-byte interval). Emit the length byte and padded payload without modifying audio. Pending audio/metadata offsets survive partial writes. The protocol permits 255 units of 16 bytes (4,080 bytes); milestone 4 deliberately limits the normalized title to 1,024 UTF-8 bytes and its padded payload to 65 units. Oversized titles are rejected; valid UTF-8, apostrophes and backslashes are preserved. Unchanged/empty emissions and escaping follow measured fixtures. No ICY framing for listeners that did not request it.
 
 The narrow metadata endpoint may return the measured Icecast XML success/error envelope. That does not introduce XML administration, config compatibility, or other admin routes. Audio-history-associated metadata versus current-state metadata is a separate compatibility decision, recorded in the evidence package rather than silently chosen by the handler.
 
-## HLS contract (milestone 6, design only)
+## HLS contract (milestone 6)
 
-Separate identities: stream and rendition, with fixed admitted capacities. Source credentials and HLS ingest credentials have separate scopes. Public paths are `/hls/{stream}/master.m3u8`, `/hls/{stream}/{rendition}/index.m3u8`, and sequence-addressed `.ts` objects. Accept only bounded canonical identifiers; never translate them to filesystem paths.
+Separate identities: stream and rendition, with fixed admitted capacities. Source credentials and HLS ingest credentials have separate scopes. Public paths are `/hls/{stream}/master.m3u8`, `/hls/{stream}/{rendition}/index.m3u8`, and generation-and-sequence-addressed `.ts` objects. Accept only bounded canonical identifiers; never translate them to filesystem paths.
 
 Typed internal `/internal/v1/hls` operations register/end/delete streams and renditions, upload an MPEG-TS segment, publish a media description, and publish a master description. Input expresses sequence, positive duration, declared content type, references, and expected publication revision. It is not an arbitrary .m3u8 or generic-file upload API.
 
@@ -130,3 +130,5 @@ Retention honors RFC 8216: after removing a segment from a playlist, keep it for
 Atomic snapshot swaps alone are insufficient: referenced segments are accepted first, store lookup and retention preserve availability through the grace window, and response-held references continue charging allocation budgets until the last owner drops. Generation/publication tokens also prevent late HLS cleanup mutating a re-registered identity.
 
 Live playlists use revalidation and ETags; immutable segment cache lifetimes never exceed promised availability. Playlist MIME is application/vnd.apple.mpegurl. Unknown/expired objects return 404. GET/HEAD are supported; Range returns 416 in this milestone. CORS policy is explicit configuration, default disabled, rather than inferred from source headers.
+
+Implementation details, the typed API, allocation charges and evidence are documented in [milestone 6](milestone-6.md).

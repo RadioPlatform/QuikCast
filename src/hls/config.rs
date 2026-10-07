@@ -1,0 +1,105 @@
+use crate::{auth::Credential, config::MountConfig, error::Error};
+use serde::Deserialize;
+use std::path::PathBuf;
+pub(crate) const PLAYLIST_CAP: usize = 256 * 1024;
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HlsConfig {
+    pub username: String,
+    pub secret: Option<String>,
+    pub secret_file: Option<PathBuf>,
+    pub max_streams: usize,
+    pub renditions_per_stream: usize,
+    pub max_renditions: usize,
+    pub max_segment_bytes: usize,
+    pub max_segments: usize,
+    pub max_uploads: usize,
+    pub rendition_budget: usize,
+    pub allocation_budget: usize,
+    pub cors_origin: Option<String>,
+}
+impl Default for HlsConfig {
+    fn default() -> Self {
+        Self {
+            username: "hls".into(),
+            secret: None,
+            secret_file: None,
+            max_streams: 16,
+            renditions_per_stream: 8,
+            max_renditions: 64,
+            max_segment_bytes: 2 * 1024 * 1024,
+            max_segments: 1024,
+            max_uploads: 4,
+            rendition_budget: 128 * 1024 * 1024,
+            allocation_budget: 512 * 1024 * 1024,
+            cors_origin: None,
+        }
+    }
+}
+impl HlsConfig {
+    pub(crate) fn credential(&self) -> Result<Credential, Error> {
+        MountConfig {
+            path: String::new(),
+            username: self.username.clone(),
+            secret: self.secret.clone(),
+            secret_file: self.secret_file.clone(),
+        }
+        .credential()
+    }
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        if !(1..=64).contains(&self.max_streams)
+            || !(1..=16).contains(&self.renditions_per_stream)
+            || !(1..=128).contains(&self.max_renditions)
+            || !(188..=16 * 1024 * 1024).contains(&self.max_segment_bytes)
+            || !(16..=4096).contains(&self.max_segments)
+            || !(1..=16).contains(&self.max_uploads)
+            || self.rendition_budget > self.allocation_budget
+            || self.allocation_budget > 4 * 1024 * 1024 * 1024_usize
+            || self.rendition_budget < 8 * (self.max_segment_bytes + 128) + 4 * PLAYLIST_CAP
+        {
+            return Err(Error::Configuration(
+                "invalid HLS capacities or allocation budget",
+            ));
+        }
+        if self.secret.is_some() == self.secret_file.is_some() {
+            return Err(Error::Configuration(
+                "specify one HLS secret or secret_file",
+            ));
+        }
+        if let Some(origin) = &self.cors_origin
+            && (origin.len() > 256
+                || origin.is_empty()
+                || (origin != "*"
+                    && !origin.starts_with("https://")
+                    && !origin.starts_with("http://"))
+                || origin
+                    .bytes()
+                    .any(|b| b <= 32 || b >= 127 || matches!(b, b'"' | b',')))
+        {
+            return Err(Error::Configuration("invalid HLS CORS origin"));
+        }
+        if let Some(origin) = &self.cors_origin
+            && origin != "*"
+        {
+            let uri: http::Uri = origin
+                .parse()
+                .map_err(|_| Error::Configuration("invalid HLS CORS origin"))?;
+            let scheme = uri
+                .scheme_str()
+                .ok_or(Error::Configuration("HLS CORS origin requires scheme"))?;
+            let authority = uri
+                .authority()
+                .ok_or(Error::Configuration("HLS CORS origin requires authority"))?;
+            if !matches!(scheme, "http" | "https")
+                || authority.as_str().contains('@')
+                || format!("{scheme}://{authority}") != *origin
+            {
+                return Err(Error::Configuration(
+                    "HLS CORS origin must be an exact origin",
+                ));
+            }
+        }
+        Ok(())
+    }
+}

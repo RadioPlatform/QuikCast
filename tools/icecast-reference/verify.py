@@ -22,7 +22,11 @@ def verify(directory):
         raise ValueError(f"{directory}: binary release mismatch")
     if not provenance["image"]["Id"].startswith("sha256:"):
         raise ValueError(f"{directory}: image identity missing")
-    if hashlib.sha256((directory / "tone.mp3").read_bytes()).hexdigest() != provenance["tone_sha256"]:
+    if provenance.get("suite") == "media":
+        for name, digest in provenance["media_sha256"].items():
+            if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
+                raise ValueError(f"{directory}: media provenance mismatch")
+    elif hashlib.sha256((directory / "tone.mp3").read_bytes()).hexdigest() != provenance["tone_sha256"]:
         raise ValueError(f"{directory}: audio provenance mismatch")
     summary = json.loads((directory / "summary.json").read_text())
     for name, item in summary.items():

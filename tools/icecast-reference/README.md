@@ -46,3 +46,13 @@ Liquidsoap is installed only in a disposable client image; the host installation
 Official release selection: https://icecast.org/download/ and https://icecast.org/news/icecast-release-2_5_0/.
 
 `SHA256SUMS` contains the hashes measured after HTTPS download from the official Xiph release endpoint. These identify tested bytes; they are not a separately verified upstream signature. Images record the exact source/build identity and binary version. libigloo/librhash exist solely inside reference images and are not proposed Rust production dependencies.
+
+## Milestone 4 focused reference suite
+
+Run `capture.py --release 2.4.4 --metadata-edges --output NEW_DIRECTORY` and repeat with 2.5.0. Ten sequential queries cover song/artist/title precedence, empty song, delimiters, controls, explicit UTF-8 charset, duplicates, invalid percent/UTF-8 and 1024/4096-byte titles. Each admin read is capped at 0.4 seconds and each ICY read at 3 seconds/150,000 target bytes; the inherited 4 MiB hard capture ceiling and 60-second source lifetime remain. Logs are exported as binary because invalid UTF-8 can reach Icecast logs. See `docs/milestone-4.md` for measured differences and intentionally narrower Quikcast behavior.
+
+## AAC and Ogg reference cases
+
+`python3 -B tools/icecast-reference/media_capture.py --release 2.4.4 --output PATH` (or 2.5.0) captures five MIME/codec cases with source admission, plain/ICY listeners and authenticated metadata updates. It retains raw bytes, bounded event timelines, pinned Icecast image identities, actual encoder commands, external decoder logs, and a file manifest. Docker uses disposable loopback-only reference containers. Vorbis fixture encoding uses the recorded milestone-4 proof image because the host encoder lacks libvorbis; no encoder becomes a server dependency.
+
+The `*-media-complete` suites use 1.5-second listener observation windows and resolve the empty-body observation gaps in the retained original `*-media` suites. Verify each directory with `verify.py DIRECTORY`. The missing-host-encoder attempt is preserved as an incomplete run, not evidence.

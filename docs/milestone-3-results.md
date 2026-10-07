@@ -70,7 +70,19 @@ Retained failure: load generator failed (1); see client.log. This case is not co
 
 ## capacity-10000-corrected
 
-Unresolved: interrupted or not captured after the Docker execution/cleanup failure. Not counted as benchmark evidence.
+[Provenance](../evidence/milestone-3/capacity-10000-corrected/provenance.json) · [Raw samples](../evidence/milestone-3/capacity-10000-corrected/samples.jsonl)
+
+10,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 120 seconds requested / 121.3 seconds through final drain / 30 seconds warmup. Ring cap 262,144 bytes and 256 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **1.163 cores**. Egress: **1298.6 Mbit/s**. RSS: **271.11–292.04 MiB**; last-third versus first-third median change **-7.07 MiB**. Payload backing peak **0.25 MiB**.
+
+Sampled metrics latency p50/p95/p99: 36.44/475.60/637.12 ms. Admission p50/p95/p99: 0.47/0.74/1.76 ms. Generator scheduling lag p99/max: 5922.23/6561.50 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 492.61 MiB; process descriptors: 10,013; threads: 3. Generator maximum RSS: 474.56 MiB. There are 90 post-warmup samples covering 89.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+The single Python event loop is generator-limited at this scale. Exact byte completion, if passed, does not establish the requested sustained source rate or deployment capacity. Inspect scheduling lag and measured rate above.
+
+[Summary](../evidence/milestone-3/capacity-10000-corrected/summary.json) · [Exact byte totals](../evidence/milestone-3/capacity-10000-corrected/load.json) · [Owner release](../evidence/milestone-3/capacity-10000-corrected/after_disconnect.json)
 
 ## mounts-8
 
@@ -94,14 +106,84 @@ Retained failure: load generator failed (1); see client.log. This case is not co
 
 ## repeat-1000-2
 
-Unresolved: interrupted or not captured after the Docker execution/cleanup failure. Not counted as benchmark evidence.
+Original series interrupted before completion; the recovered repetitions below provide replacement evidence.
 
 ## repeat-1000-3
 
-Unresolved: interrupted or not captured after the Docker execution/cleanup failure. Not counted as benchmark evidence.
+Original series interrupted before completion; the recovered repetitions below provide replacement evidence.
+
+## repeat-1000-recovered-1
+
+[Provenance](../evidence/milestone-3/repeat-1000-recovered-1/provenance.json) · [Raw samples](../evidence/milestone-3/repeat-1000-recovered-1/samples.jsonl)
+
+1,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 120 seconds requested / 120.5 seconds through final drain / 30 seconds warmup. Ring cap 262,144 bytes and 256 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **0.247 cores**. Egress: **128.0 Mbit/s**. RSS: **33.31–33.31 MiB**; last-third versus first-third median change **+0.00 MiB**. Payload backing peak **0.25 MiB**.
+
+Sampled metrics latency p50/p95/p99: 2.19/5.02/13.10 ms. Admission p50/p95/p99: 0.45/0.60/1.10 ms. Generator scheduling lag p99/max: 37.44/94.35 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 83.49 MiB; process descriptors: 1,014; threads: 3. Generator maximum RSS: 32.25 MiB. There are 90 post-warmup samples covering 89.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+[Summary](../evidence/milestone-3/repeat-1000-recovered-1/summary.json) · [Exact byte totals](../evidence/milestone-3/repeat-1000-recovered-1/load.json) · [Owner release](../evidence/milestone-3/repeat-1000-recovered-1/after_disconnect.json)
+
+## repeat-1000-recovered-2
+
+[Provenance](../evidence/milestone-3/repeat-1000-recovered-2/provenance.json) · [Raw samples](../evidence/milestone-3/repeat-1000-recovered-2/samples.jsonl)
+
+1,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 120 seconds requested / 120.4 seconds through final drain / 30 seconds warmup. Ring cap 262,144 bytes and 256 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **0.242 cores**. Egress: **127.9 Mbit/s**. RSS: **33.47–33.47 MiB**; last-third versus first-third median change **+0.00 MiB**. Payload backing peak **0.25 MiB**.
+
+Sampled metrics latency p50/p95/p99: 2.32/3.94/10.04 ms. Admission p50/p95/p99: 0.45/0.64/1.68 ms. Generator scheduling lag p99/max: 2.59/71.29 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 48.47 MiB; process descriptors: 1,014; threads: 3. Generator maximum RSS: 31.71 MiB. There are 90 post-warmup samples covering 89.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+[Summary](../evidence/milestone-3/repeat-1000-recovered-2/summary.json) · [Exact byte totals](../evidence/milestone-3/repeat-1000-recovered-2/load.json) · [Owner release](../evidence/milestone-3/repeat-1000-recovered-2/after_disconnect.json)
+
+## repeat-1000-recovered-3
+
+[Provenance](../evidence/milestone-3/repeat-1000-recovered-3/provenance.json) · [Raw samples](../evidence/milestone-3/repeat-1000-recovered-3/samples.jsonl)
+
+1,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 120 seconds requested / 120.2 seconds through final drain / 30 seconds warmup. Ring cap 262,144 bytes and 256 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **0.255 cores**. Egress: **128.0 Mbit/s**. RSS: **33.28–33.29 MiB**; last-third versus first-third median change **+0.00 MiB**. Payload backing peak **0.25 MiB**.
+
+Sampled metrics latency p50/p95/p99: 2.31/3.70/6.00 ms. Admission p50/p95/p99: 0.48/0.91/2.29 ms. Generator scheduling lag p99/max: 2.66/74.15 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 48.61 MiB; process descriptors: 1,014; threads: 3. Generator maximum RSS: 31.92 MiB. There are 90 post-warmup samples covering 89.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+[Summary](../evidence/milestone-3/repeat-1000-recovered-3/summary.json) · [Exact byte totals](../evidence/milestone-3/repeat-1000-recovered-3/load.json) · [Owner release](../evidence/milestone-3/repeat-1000-recovered-3/after_disconnect.json)
+
+## quiet-default-1000
+
+[Provenance](../evidence/milestone-3/quiet-default-1000/provenance.json) · [Raw samples](../evidence/milestone-3/quiet-default-1000/samples.jsonl)
+
+1,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 900 seconds requested / 900.3 seconds through final drain / 300 seconds warmup. Ring cap 4,194,304 bytes and 4,096 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **0.237 cores**. Egress: **128.0 Mbit/s**. RSS: **44.62–45.07 MiB**; last-third versus first-third median change **+0.43 MiB**. Payload backing peak **4.00 MiB**.
+
+Sampled metrics latency p50/p95/p99: 2.26/6.82/25.92 ms. Admission p50/p95/p99: 0.45/0.75/1.08 ms. Generator scheduling lag p99/max: 19.75/348.77 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 74.24 MiB; process descriptors: 1,014; threads: 3. Generator maximum RSS: 38.05 MiB. There are 600 post-warmup samples covering 599.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+[Summary](../evidence/milestone-3/quiet-default-1000/summary.json) · [Exact byte totals](../evidence/milestone-3/quiet-default-1000/load.json) · [Owner release](../evidence/milestone-3/quiet-default-1000/after_disconnect.json)
+
+## thp-off-default-1000
+
+[Provenance](../evidence/milestone-3/thp-off-default-1000/provenance.json) · [Raw samples](../evidence/milestone-3/thp-off-default-1000/samples.jsonl)
+
+1,000 healthy listeners across 1 mount(s), 128 kbit/s per source, 300 seconds requested / 300.1 seconds through final drain / 270 seconds warmup. Ring cap 4,194,304 bytes and 4,096 entries per source. Only the 1,024 kbit/s cases use accelerated transport pressure with the 128 kbit/s MP3 fixture.
+
+Byte-exact delivery passed for every healthy reader. CPU: **0.237 cores**. Egress: **128.0 Mbit/s**. RSS: **37.58–37.58 MiB**; last-third versus first-third median change **+0.00 MiB**. Payload backing peak **4.00 MiB**.
+
+Sampled metrics latency p50/p95/p99: 2.43/4.46/7.69 ms. Admission p50/p95/p99: 0.55/1.16/2.21 ms. Generator scheduling lag p99/max: 3.55/113.58 ms.
+
+Peak sampled container memory (including sampler/kernel charges): 53.28 MiB; process descriptors: 1,014; threads: 3. Generator maximum RSS: 34.05 MiB. There are 30 post-warmup samples covering 29.0 seconds. After disconnect, source/listener/backing gauges were zero; server exit was zero, without OOM.
+
+[Summary](../evidence/milestone-3/thp-off-default-1000/summary.json) · [Exact byte totals](../evidence/milestone-3/thp-off-default-1000/load.json) · [Owner release](../evidence/milestone-3/thp-off-default-1000/after_disconnect.json)
 
 ## Memory series
 
 ![Raw RSS, payload backing and container charges](../evidence/milestone-3/memory.png)
 
-The unexplained late RSS step in the default-ring run is visible and remains a review limitation. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.
+The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.

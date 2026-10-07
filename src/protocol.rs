@@ -15,6 +15,7 @@ pub(crate) enum Framing {
 pub(crate) struct Head {
     pub method: Method,
     pub path: String,
+    pub query: String,
     pub headers: HeaderMap,
     pub framing: Framing,
     pub expect: bool,
@@ -99,6 +100,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Head, Error> {
                 "content-type",
                 "expect",
                 "host",
+                "icy-metadata",
             ]
             .contains(&name.as_str())
         {
@@ -140,6 +142,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Head, Error> {
     Ok(Head {
         method,
         path,
+        query: target
+            .split_once('?')
+            .map_or("", |(_, query)| query)
+            .to_owned(),
         headers,
         framing,
         expect,
@@ -197,6 +203,7 @@ pub(crate) fn canonical_path(target: &str) -> Result<String, Error> {
 #[derive(Default)]
 pub(crate) struct SourceMetadata {
     pub headers: HeaderMap,
+    pub media: crate::media::Media,
 }
 impl SourceMetadata {
     pub(crate) fn from_headers(source: &HeaderMap) -> Result<Self, Error> {
@@ -232,7 +239,10 @@ impl SourceMetadata {
                 }
             }
         }
-        Ok(Self { headers })
+        Ok(Self {
+            headers,
+            media: crate::media::Media::Mp3,
+        })
     }
 }
 

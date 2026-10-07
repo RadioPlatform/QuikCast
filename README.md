@@ -1,6 +1,6 @@
 # Quikcast
 
-Rust audio-streaming data plane for RadioPlatform. The reviewed architecture and Icecast reference evidence are preserved, and the milestone 2 opaque MP3 vertical slice is implemented.
+Rust audio-streaming data plane for RadioPlatform. The reviewed architecture and Icecast reference evidence are preserved, and continuous MP3, AAC ADTS, Vorbis/Ogg and Opus/Ogg delivery are implemented, alongside independent typed MPEG-TS HLS ingest and serving.
 
 Use `cargo run --locked -- --config PATH` with [the example configuration](config/quikcast.example.toml) and its referenced machine-secret file. Read [the implementation and review notes](docs/milestone-2.md) for protocol behavior, bounds, ownership, metrics, and validation.
 
@@ -12,4 +12,4 @@ Use `cargo run --locked -- --config PATH` with [the example configuration](confi
 
 Run `cargo fmt --all --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and `cargo check --all-targets`.
 
-[Milestone 3 proof and review notes](docs/milestone-3.md) retain real-client captures, sustained Linux resource measurements, churn, stopped-client tests and fuzzing. Dedicated-host capacity and the long-run allocator conclusion remain open review gates. Later milestones remain ICY → AAC/Ogg → independent MPEG-TS HLS.
+[Milestone 3 proof and review notes](docs/milestone-3.md) retain real-client captures, sustained Linux resource measurements, churn, stopped-client tests and fuzzing. The local RSS investigation and interrupted tests are resolved. Dedicated-host capacity remains an open review gate. The user approved proceeding with development while dedicated-host capacity testing is deferred. [Milestone 4](docs/milestone-4.md) adds bounded ICY titles and mount-authenticated metadata updates. [Milestone 5](docs/milestone-5.md) adds frame-aligned MP3/AAC joins and bounded Ogg initialization/page handling. [Milestone 6](docs/milestone-6.md) adds independently managed MPEG-TS HLS with typed ingest, immutable segments, revision-checked playlists, and charged retention.

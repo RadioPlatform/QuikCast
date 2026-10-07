@@ -88,16 +88,39 @@ def run(args):
                 argv += [f"http://127.0.0.1:{port}/station.mp3"]
                 provenance["commands"].append(argv)
                 player = subprocess.run(argv, capture_output=True, timeout=3)
-                audio = (out / f"{name}.mp3").read_bytes()
+                raw_audio = (out / f"{name}.mp3").read_bytes()
+                audio = raw_audio
+                if enabled:
+                    decoded = bytearray()
+                    position = 0
+                    while position < len(raw_audio):
+                        end = min(position + 16000, len(raw_audio))
+                        decoded.extend(raw_audio[position:end])
+                        position = end
+                        if position < len(raw_audio):
+                            position += 1 + raw_audio[position] * 16
+                    audio = bytes(decoded)
+                    (out / f"{name}-decoded.mp3").write_bytes(audio)
                 expected = tone * (len(audio) // len(tone) + 3)
                 position = (tone * 2).find(audio[:256])
                 exact = len(audio) > 4096 and position >= 0 and expected[position:position + len(audio)] == audio
                 harness.results[name] = {"exit_code": player.returncode, "byte_exact": exact, "bytes": len(audio),
                                          "icy_metadata_advertised": b"icy-metaint:" in (out / f"{name}.headers").read_bytes().lower()}
-                if player.returncode != 28 or not exact or harness.results[name]["icy_metadata_advertised"]:
+                if player.returncode != 28 or not exact or harness.results[name]["icy_metadata_advertised"] != enabled:
                     raise RuntimeError("curl player compatibility failed")
         finally:
             player_source.close()
+        metadata_source = reference.Source(harness, "metadata-source")
+        try:
+            for name, query in [("metadata-set", "song=Artist+-+Title"), ("metadata-clear", "song=")]:
+                harness.get(name, "/admin/metadata?mount=%2Fstation.mp3&mode=updinfo&" + query,
+                            reference.AUTH, seconds=0.5)
+                harness.get(name + "-icy", "/station.mp3", icy=True, seconds=2, target=80000)
+                expected_title = "StreamTitle='Artist - Title';" if name == "metadata-set" else "StreamTitle='';"
+                if "200" not in harness.results[name]["status"] or not any(block["text"] == expected_title for block in harness.results[name + "-icy"]["icy_blocks"]):
+                    raise RuntimeError("metadata delivery compatibility failed")
+        finally:
+            metadata_source.close()
         # Decoder runs only in a disposable external client, never in Quikcast.
         for name in ["curl", "ffmpeg", "liquidsoap"]:
             proxy_argv = ["docker", "exec", server, "python3", "/proof/proxy.py", "--prefix", f"/tmp/{name}", "--seconds", "30"]
@@ -135,7 +158,10 @@ def run(args):
             provenance["commands"].append(argv)
             # HEAD readiness does not allocate a player or consume any retained audio.
             ready = False
-            for _ in range(60):
+            readiness_deadline = time.monotonic() + 20
+            for _ in range(200):
+                if time.monotonic() >= readiness_deadline:
+                    break
                 probe = harness.wire(f"{name}-ready-{_}")
                 probe.send(f"HEAD /{name}.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
                 response = probe.read(0.15)
@@ -194,6 +220,7 @@ def run(args):
         raise
     finally:
         if isinstance(client, str):
+            (out / "client-failure.log").write_bytes(subprocess.check_output(["docker", "logs", client], timeout=5))
             command(["docker", "stop", "--time", "3", client])
             command(["docker", "rm", client])
         elif client and client.poll() is None:
@@ -223,6 +250,6 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--image", default="quikcast-proof:baseline")
+    parser.add_argument("--image", default="quikcast-proof:milestone-4")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     run(parser.parse_args())

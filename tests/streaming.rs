@@ -137,7 +137,7 @@ async fn source(server: &TestServer, method: &str, version: &str) -> TestResult<
 async fn listener(server: &TestServer) -> TestResult<TcpStream> {
     let mut socket = TcpStream::connect(server.address).await?;
     socket
-        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nIcy-MetaData: 1\r\n\r\n")
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .await?;
     let response = String::from_utf8(head(&mut socket).await?)?;
     assert!(response.starts_with("HTTP/1.0 200 OK"), "{response}");
@@ -394,9 +394,16 @@ async fn stopped_socket_does_not_backpressure_source_or_healthy_listener() -> Te
     socket.set_recv_buffer_size(1024)?;
     let mut stopped = socket.connect(server.address).await?;
     stopped
-        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: x\r\n\r\n")
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n")
         .await?;
-    assert!(head(&mut stopped).await?.starts_with(b"HTTP/1.0 200"));
+    let stopped_head = head(&mut stopped).await?;
+    assert!(stopped_head.starts_with(b"HTTP/1.0 200"));
+    assert!(
+        String::from_utf8_lossy(&stopped_head)
+            .to_lowercase()
+            .contains("icy-metaint: 16000")
+    );
+    update_title(&server, "song=Stalled+listener+title", SECRET).await?;
     let mut healthy = listener(&server).await?;
     let received = Arc::new(AtomicU64::new(0));
     let received_task = received.clone();
@@ -478,4 +485,852 @@ async fn malformed_chunked_source_is_isolated_and_idle_source_expires() -> TestR
     until(|| metric(&server.metrics, "active_sources") == 0).await?;
     let _replacement = source(&server, "SOURCE", "HTTP/1.0").await?;
     server.stop().await
+}
+
+async fn icy_listener(server: &TestServer, negotiation: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket.write_all(format!("GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nIcy-MetaData: {negotiation}\r\n\r\n").as_bytes()).await?;
+    let response = String::from_utf8(head(&mut socket).await?)?;
+    assert!(response.starts_with("HTTP/1.0 200 OK"));
+    assert_eq!(
+        response.to_lowercase().contains("icy-metaint: 16000"),
+        negotiation == "1"
+    );
+    Ok(socket)
+}
+
+async fn update_title(server: &TestServer, query: &str, secret: &str) -> TestResult<Vec<u8>> {
+    request(server.address, format!("GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&{query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n", auth(secret)).as_bytes()).await
+}
+
+async fn read_icy_interval(
+    encoder: &mut TcpStream,
+    reader: &mut TcpStream,
+    plain: &mut TcpStream,
+    seed: u8,
+) -> TestResult<Vec<u8>> {
+    let audio: Vec<u8> = (0..16000).map(|i| (i as u8).wrapping_add(seed)).collect();
+    // Deliberately irregular source writes cross both ingress and ICY boundaries.
+    for chunk in audio.chunks(997) {
+        encoder.write_all(chunk).await?;
+    }
+    let mut received = vec![0; 16000];
+    timeout(Duration::from_secs(2), reader.read_exact(&mut received)).await??;
+    assert_eq!(received, audio);
+    timeout(Duration::from_secs(2), plain.read_exact(&mut received)).await??;
+    assert_eq!(received, audio);
+    let units = timeout(Duration::from_secs(2), reader.read_u8()).await??;
+    let mut metadata = vec![0; usize::from(units) * 16];
+    timeout(Duration::from_secs(2), reader.read_exact(&mut metadata)).await??;
+    Ok(metadata)
+}
+
+#[tokio::test]
+async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult {
+    let server = TestServer::start(config()).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut reader = icy_listener(&server, "1").await?;
+    let mut plain = icy_listener(&server, "0").await?;
+    let headers = request(
+        server.address,
+        b"HEAD /station.mp3 HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n",
+    )
+    .await?;
+    assert!(
+        String::from_utf8_lossy(&headers)
+            .to_lowercase()
+            .contains("icy-metaint: 16000")
+    );
+    assert_eq!(metric(&server.metrics, "active_listeners"), 2);
+    let duplicate = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\nIcy-MetaData: 0\r\n\r\n",
+    )
+    .await?;
+    assert!(duplicate.starts_with(b"HTTP/1.0 400"));
+    let unauthenticated = request(server.address, b"GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Denied HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    assert!(unauthenticated.starts_with(b"HTTP/1.1 401"));
+    assert_eq!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 0).await?,
+        b"StreamTitle='';\0"
+    );
+    assert!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 1)
+            .await?
+            .is_empty()
+    );
+    let response = update_title(&server, "song=Beyonc%C3%A9%27s+%5C+Mix", SECRET).await?;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert!(response.windows(18).any(|w| w == b"<return>1</return>"));
+    let metadata = read_icy_interval(&mut encoder, &mut reader, &mut plain, 2).await?;
+    assert_eq!(
+        metadata.split(|b| *b == 0).next(),
+        Some("StreamTitle='Beyoncé's \\ Mix';".as_bytes())
+    );
+    let denied = update_title(&server, "song=Denied", "wrong-machine-secret").await?;
+    assert!(denied.starts_with(b"HTTP/1.1 401"));
+    let cross = request(server.address, format!("GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=Cross HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(SECRET)).as_bytes()).await?;
+    assert!(cross.starts_with(b"HTTP/1.1 401"));
+    for query in [
+        "song=A%00B",
+        "song=A%3BB",
+        "song=%FF",
+        "song=%ZZ",
+        "song=A&song=B",
+        "song=x&charset=latin1",
+    ] {
+        assert!(
+            update_title(&server, query, SECRET)
+                .await?
+                .starts_with(b"HTTP/1.1 400")
+        );
+    }
+    assert!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 3)
+            .await?
+            .is_empty()
+    );
+    update_title(&server, "artist=Artist&title=Title", SECRET).await?;
+    let fields = read_icy_interval(&mut encoder, &mut reader, &mut plain, 4).await?;
+    assert!(fields.starts_with(b"StreamTitle='Artist - Title';"));
+    update_title(&server, "song=&artist=Ignored&title=Ignored", SECRET).await?;
+    assert_eq!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 5).await?,
+        b"StreamTitle='';\0"
+    );
+    let long = format!("song={}", "x".repeat(1024));
+    update_title(&server, &long, SECRET).await?;
+    let maximum = read_icy_interval(&mut encoder, &mut reader, &mut plain, 6).await?;
+    assert_eq!(maximum.len(), 1040);
+    assert_eq!(&maximum[13..1037], vec![b'x'; 1024]);
+    assert!(
+        update_title(&server, &format!("song={}", "x".repeat(1025)), SECRET)
+            .await?
+            .starts_with(b"HTTP/1.1 400")
+    );
+    drop(encoder);
+    drop(reader);
+    drop(plain);
+    until(|| {
+        metric(&server.metrics, "active_sources") == 0
+            && metric(&server.metrics, "active_listeners") == 0
+    })
+    .await?;
+    assert!(
+        update_title(&server, "song=Inactive", SECRET)
+            .await?
+            .starts_with(b"HTTP/1.1 404")
+    );
+    let mut successor = source(&server, "SOURCE", "ICE/1.0").await?;
+    let mut next = icy_listener(&server, "1").await?;
+    let mut next_plain = listener(&server).await?;
+    assert_eq!(
+        read_icy_interval(&mut successor, &mut next, &mut next_plain, 7).await?,
+        b"StreamTitle='';\0"
+    );
+    assert_eq!(metric(&server.metrics, "metadata_updates_total"), 4);
+    drop(successor);
+    drop(next);
+    drop(next_plain);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn icy_boundary_inside_single_ingress_allocation() -> TestResult {
+    let server = TestServer::start(config()).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut reader = icy_listener(&server, "1").await?;
+    let audio: Vec<u8> = (0..48001).map(|i| (i % 251) as u8).collect();
+    encoder.write_all(&audio).await?;
+    let mut decoded = Vec::new();
+    for index in 0..3 {
+        let mut part = vec![0; 16000];
+        timeout(Duration::from_secs(2), reader.read_exact(&mut part)).await??;
+        decoded.extend_from_slice(&part);
+        let units = timeout(Duration::from_secs(2), reader.read_u8()).await??;
+        assert_eq!(units, if index == 0 { 1 } else { 0 });
+        let mut block = vec![0; usize::from(units) * 16];
+        timeout(Duration::from_secs(2), reader.read_exact(&mut block)).await??;
+    }
+    decoded.push(timeout(Duration::from_secs(2), reader.read_u8()).await??);
+    assert_eq!(decoded, audio);
+    until(|| metric(&server.metrics, "audio_bytes_served_total") == audio.len() as u64).await?;
+    assert_eq!(
+        metric(&server.metrics, "icy_metadata_bytes_served_total"),
+        19
+    );
+    assert_eq!(
+        metric(&server.metrics, "bytes_served_total"),
+        audio.len() as u64 + 19
+    );
+    drop(reader);
+    drop(encoder);
+    server.stop().await
+}
+
+fn ogg_pages(input: &[u8]) -> Vec<&[u8]> {
+    let mut pages = Vec::new();
+    let mut offset = 0;
+    while offset < input.len() {
+        let count = usize::from(input[offset + 26]);
+        let length = 27
+            + count
+            + input[offset + 27..offset + 27 + count]
+                .iter()
+                .map(|v| usize::from(*v))
+                .sum::<usize>();
+        pages.push(&input[offset..offset + length]);
+        offset += length;
+    }
+    pages
+}
+async fn media_source(server: &TestServer, mime: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket
+        .write_all(
+            source_head("PUT", "HTTP/1.1", "")
+                .replace("audio/mpeg", mime)
+                .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut socket).await?.starts_with(b"HTTP/1.0 200"));
+    Ok(socket)
+}
+async fn media_listener(server: &TestServer, mime: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nIcy-Metadata: 1\r\n\r\n")
+        .await?;
+    let response = String::from_utf8(head(&mut socket).await?)?.to_lowercase();
+    assert!(response.starts_with("http/1.0 200"), "{response}");
+    assert!(response.contains(&format!("content-type: {mime}")));
+    assert!(!response.contains("icy-metaint:"));
+    Ok(socket)
+}
+#[tokio::test]
+async fn ogg_late_join_headers_chains_and_corruption_isolation() -> TestResult {
+    for (mime, input) in [
+        (
+            "audio/ogg",
+            include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg").as_slice(),
+        ),
+        (
+            "application/ogg",
+            include_bytes!("../fixtures/icecast/2.4.4-media-complete/vorbis.ogg").as_slice(),
+        ),
+    ] {
+        let mut settings = config();
+        settings.limits.join_bytes = 64 * 1024;
+        settings.limits.ring_bytes = 64 * 1024;
+        let server = TestServer::start(settings).await?;
+        let mut encoder = media_source(&server, mime).await?;
+        let not_ready = request(
+            server.address,
+            b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?;
+        assert!(not_ready.starts_with(b"HTTP/1.1 404"));
+        let pages = ogg_pages(input);
+        let header_pages = 2;
+        let prefix: Vec<u8> = pages[..header_pages].concat();
+        let accepted: Vec<u8> = pages[..pages.len() - 1].concat();
+        encoder.write_all(&accepted).await?;
+        until(|| metric(&server.metrics, "bytes_ingested_total") == accepted.len() as u64).await?;
+        let mut listener = media_listener(&server, mime).await?;
+        let mut initialization = vec![0; prefix.len()];
+        timeout(
+            Duration::from_secs(2),
+            listener.read_exact(&mut initialization),
+        )
+        .await??;
+        assert_eq!(initialization, prefix);
+        let mut first_page = [0; 27];
+        timeout(Duration::from_secs(2), listener.read_exact(&mut first_page)).await??;
+        assert_eq!(&first_page[..4], b"OggS");
+        assert_eq!(first_page[5] & 3, 0);
+        // Every subsequent byte through EOS and the next chain is delivered unchanged.
+        // A fresh listener after EOS is refused until new initialization is ready.
+        encoder.write_all(pages[pages.len() - 1]).await?;
+        until(|| metric(&server.metrics, "bytes_ingested_total") == input.len() as u64).await?;
+        assert!(
+            request(
+                server.address,
+                b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            )
+            .await?
+            .starts_with(b"HTTP/1.1 404")
+        );
+        encoder.write_all(&prefix).await?;
+        until(|| {
+            metric(&server.metrics, "bytes_ingested_total") == (input.len() + prefix.len()) as u64
+        })
+        .await?;
+        let mut next = media_listener(&server, mime).await?;
+        let mut cache = vec![0; prefix.len()];
+        timeout(Duration::from_secs(2), next.read_exact(&mut cache)).await??;
+        assert_eq!(cache, prefix);
+        drop(next);
+        drop(listener);
+        drop(encoder);
+        server.stop().await?;
+    }
+    let server = TestServer::start(config()).await?;
+    let mut healthy = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut sink = listener(&server).await?;
+    let mut bad = TcpStream::connect(server.address).await?;
+    let head = source_head("PUT", "HTTP/1.1", "")
+        .replace("/station.mp3", "/other.mp3")
+        .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")))
+        .replace("audio/mpeg", "audio/ogg");
+    bad.write_all(head.as_bytes()).await?;
+    assert!(crate::head(&mut bad).await?.starts_with(b"HTTP/1.0 200"));
+    bad.write_all(&[0; 27]).await?;
+    until(|| metric(&server.metrics, "active_sources") == 1).await?;
+    healthy.write_all(AUDIO).await?;
+    let mut received = vec![0; AUDIO.len()];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut received)).await??;
+    assert_eq!(received, AUDIO);
+    drop(bad);
+    drop(healthy);
+    drop(sink);
+    server.stop().await
+}
+#[tokio::test]
+async fn adts_passthrough_and_frame_aligned_late_join() -> TestResult {
+    let input = include_bytes!("../fixtures/icecast/2.4.4-media-complete/aac.adts");
+    let mut settings = config();
+    settings.limits.join_bytes = 4096;
+    let server = TestServer::start(settings).await?;
+    let mut encoder = media_source(&server, "audio/aacp").await?;
+    encoder.write_all(input).await?;
+    until(|| metric(&server.metrics, "bytes_ingested_total") == input.len() as u64).await?;
+    let mut sink = TcpStream::connect(server.address).await?;
+    sink.write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    assert!(String::from_utf8(head(&mut sink).await?)?.contains("audio/aacp"));
+    let mut header = [0; 7];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut header)).await??;
+    let mut offsets = Vec::new();
+    let mut position = 0;
+    while position < input.len() {
+        offsets.push(position);
+        let h = &input[position..];
+        let length =
+            (usize::from(h[3] & 3) << 11) | (usize::from(h[4]) << 3) | usize::from(h[5] >> 5);
+        assert!(length >= 7);
+        position += length;
+    }
+    let offset = offsets
+        .into_iter()
+        .find(|offset| *offset >= input.len() - 4096 && input[*offset..*offset + 7] == header)
+        .ok_or("join outside known ADTS frames")?;
+    let mut tail = vec![0; input.len() - offset - 7];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut tail)).await??;
+    assert_eq!(tail, &input[offset + 7..]);
+    drop(sink);
+    drop(encoder);
+    server.stop().await
+}
+
+const HLS_SECRET: &str = "disposable-hls-test-secret-0123456789";
+fn hls_settings() -> quikcast::hls::HlsConfig {
+    quikcast::hls::HlsConfig {
+        secret: Some(HLS_SECRET.into()),
+        max_segment_bytes: 64 * 1024,
+        max_segments: 32,
+        rendition_budget: 4 * 1024 * 1024,
+        allocation_budget: 16 * 1024 * 1024,
+        ..quikcast::hls::HlsConfig::default()
+    }
+}
+#[allow(clippy::too_many_arguments)] // Explicit wire fields keep test requests reviewable.
+async fn hls_api(
+    server: &TestServer,
+    method: &str,
+    path: &str,
+    stream: Option<u64>,
+    rendition: Option<u64>,
+    mime: Option<&str>,
+    body: &[u8],
+    extra: &str,
+) -> TestResult<Vec<u8>> {
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Length: {}\r\n",
+        STANDARD.encode(format!("hls:{HLS_SECRET}")),
+        body.len()
+    );
+    if let Some(g) = stream {
+        head.push_str(&format!("X-HLS-Generation: {g}\r\n"));
+    }
+    if let Some(g) = rendition {
+        head.push_str(&format!("X-HLS-Rendition-Generation: {g}\r\n"));
+    }
+    if let Some(mime) = mime {
+        head.push_str(&format!("Content-Type: {mime}\r\n"));
+    }
+    head.push_str(extra);
+    head.push_str("\r\n");
+    let mut bytes = head.into_bytes();
+    bytes.extend_from_slice(body);
+    finite_request(server.admin, &bytes)
+        .await
+        .map_err(|error| format!("{method} {path}: {error}").into())
+}
+fn response_body(raw: &[u8]) -> TestResult<&[u8]> {
+    let offset = raw
+        .windows(4)
+        .position(|v| v == b"\r\n\r\n")
+        .ok_or("missing response head")?;
+    Ok(&raw[offset + 4..])
+}
+fn generation(raw: &[u8]) -> TestResult<u64> {
+    assert!(
+        raw.starts_with(b"HTTP/1.1 201"),
+        "{}",
+        String::from_utf8_lossy(raw)
+    );
+    let value: serde_json::Value = serde_json::from_slice(response_body(raw)?)?;
+    value["generation"]
+        .as_str()
+        .ok_or("missing generation")?
+        .parse()
+        .map_err(Into::into)
+}
+fn description(revision: u64, start: u64, end: u64, ended: bool) -> Vec<u8> {
+    format!(
+        "{{\"expected_revision\":{revision},\"end\":{ended},\"segments\":[{}]}}",
+        (start..=end)
+            .map(|sequence| format!("{{\"sequence\":{sequence},\"duration_ms\":2000}}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+    .into_bytes()
+}
+#[tokio::test]
+async fn typed_hls_upload_publication_and_independent_lifecycles() -> TestResult {
+    let mut settings = config();
+    settings.hls = Some(hls_settings());
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut audio = listener(&server).await?;
+    let path = "/internal/v1/hls/streams/station";
+    let stream = generation(&hls_api(&server, "PUT", path, None, None, None, b"", "").await?)?;
+    let rendpath = format!("{path}/renditions/aac");
+    let rendition = generation(
+        &hls_api(
+            &server,
+            "PUT",
+            &rendpath,
+            Some(stream),
+            None,
+            Some("application/json"),
+            br#"{"target_duration":3,"window_segments":6,"bandwidth":96000,"codecs":"mp4a.40.2"}"#,
+            "",
+        )
+        .await?,
+    )?;
+    let segment = include_bytes!("../fixtures/hls/tone-0.ts");
+    for sequence in 0..7 {
+        let response = hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/segments/{sequence}"),
+            Some(stream),
+            Some(rendition),
+            Some("video/mp2t"),
+            segment,
+            "X-HLS-Duration-Ms: 2000\r\n",
+        )
+        .await?;
+        assert!(
+            response.starts_with(b"HTTP/1.1 201"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+    let publish = format!("{rendpath}/publication");
+    let wrong = hls_api(
+        &server,
+        "PUT",
+        &publish,
+        Some(stream),
+        Some(rendition),
+        Some("application/json"),
+        &description(0, 0, 8, false),
+        "",
+    )
+    .await?;
+    assert!(wrong.starts_with(b"HTTP/1.1 400") || wrong.starts_with(b"HTTP/1.1 409"));
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &publish,
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            &description(0, 0, 5, false),
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &publish,
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            &description(0, 0, 5, false),
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 409")
+    );
+    let index = request(
+        server.address,
+        b"GET /hls/station/aac/index.m3u8 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(response_body(&index)?.starts_with(b"#EXTM3U\n"));
+    assert!(String::from_utf8_lossy(&index).contains("application/vnd.apple.mpegurl"));
+    assert!(String::from_utf8_lossy(&index).contains(&format!("{rendition}-0.ts")));
+    let object = format!("/hls/station/aac/{rendition}-0.ts");
+    let response = request(
+        server.address,
+        format!("GET {object} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes(),
+    )
+    .await?;
+    assert_eq!(response_body(&response)?, segment);
+    let head = request(
+        server.address,
+        format!("HEAD {object} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes(),
+    )
+    .await?;
+    assert!(response_body(&head)?.is_empty());
+    assert!(String::from_utf8_lossy(&head).contains(&format!("content-length: {}", segment.len())));
+    assert!(
+        request(
+            server.address,
+            format!("GET {object} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-10\r\n\r\n")
+                .as_bytes()
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 416")
+    );
+    assert!(request(server.address,format!("GET {object} HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: \"{rendition}-0\"\r\n\r\n").as_bytes()).await?.starts_with(b"HTTP/1.1 304"));
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{path}/master"),
+            Some(stream),
+            None,
+            Some("application/json"),
+            br#"{"expected_revision":0,"renditions":["aac"]}"#,
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    let master = request(
+        server.address,
+        b"GET /hls/station/master.m3u8 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&master).contains("BANDWIDTH=96000,CODECS=\"mp4a.40.2\""));
+    let mut partial = TcpStream::connect(server.admin).await?;
+    let partial_head = format!(
+        "PUT {rendpath}/segments/9 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+        STANDARD.encode(format!("hls:{HLS_SECRET}")),
+        segment.len()
+    );
+    partial.write_all(partial_head.as_bytes()).await?;
+    assert!(
+        crate::head(&mut partial)
+            .await?
+            .starts_with(b"HTTP/1.1 100")
+    );
+    partial.write_all(&segment[..100]).await?;
+    until(|| metric(&server.metrics, "hls_active_uploads") == 1).await?;
+    let missing = request(
+        server.address,
+        format!("GET /hls/station/aac/{rendition}-9.ts HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .as_bytes(),
+    )
+    .await?;
+    assert!(missing.starts_with(b"HTTP/1.1 404"));
+    encoder.write_all(AUDIO).await?;
+    let mut bytes = vec![0; AUDIO.len()];
+    timeout(Duration::from_secs(2), audio.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO);
+    drop(partial);
+    until(|| metric(&server.metrics, "hls_active_uploads") == 0).await?;
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/segments/0"),
+            Some(stream),
+            Some(rendition),
+            Some("video/mp2t"),
+            segment,
+            "X-HLS-Duration-Ms: 2000\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 409")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/segments/7"),
+            Some(stream),
+            Some(rendition),
+            Some("video/mp2t"),
+            b"not transport packets",
+            "X-HLS-Duration-Ms: 2000\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 400")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &publish,
+            Some(stream + 1),
+            Some(rendition),
+            Some("application/json"),
+            &description(1, 1, 6, false),
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 409")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &publish,
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            &description(1, 1, 6, false),
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    drop(encoder);
+    drop(audio);
+    until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    assert!(
+        request(
+            server.address,
+            format!("GET {object} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "POST",
+            &format!("{rendpath}/end"),
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            br#"{"expected_revision":2}"#,
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "POST",
+            &format!("{path}/end"),
+            Some(stream),
+            None,
+            None,
+            b"",
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 204")
+    );
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut audio = listener(&server).await?;
+    assert!(
+        hls_api(&server, "DELETE", path, Some(stream), None, None, b"", "")
+            .await?
+            .starts_with(b"HTTP/1.1 204")
+    );
+    assert!(
+        request(
+            server.address,
+            b"GET /hls/station/aac/index.m3u8 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 404")
+    );
+    encoder.write_all(AUDIO).await?;
+    timeout(Duration::from_secs(2), audio.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO);
+    drop(encoder);
+    drop(audio);
+    let metrics = server.metrics.clone();
+    server.stop().await?;
+    assert_eq!(metric(&metrics, "hls_allocation_reserved_bytes"), 0);
+    Ok(())
+}
+
+async fn finite_request(address: SocketAddr, bytes: &[u8]) -> TestResult<Vec<u8>> {
+    let mut socket = TcpStream::connect(address).await?;
+    socket.write_all(bytes).await?;
+    let mut response = head(&mut socket).await?;
+    let headers = String::from_utf8(response.clone())?;
+    let length = headers
+        .lines()
+        .find_map(|line| {
+            line.to_lowercase()
+                .strip_prefix("content-length:")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    if length > 256 * 1024 {
+        return Err("finite test response exceeds ceiling".into());
+    }
+    let mut body = vec![0; length];
+    timeout(Duration::from_secs(2), socket.read_exact(&mut body)).await??;
+    response.extend_from_slice(&body);
+    Ok(response)
+}
+
+#[tokio::test]
+async fn hls_only_authentication_bounds_chunking_and_owned_shutdown() -> TestResult {
+    let mut settings = config();
+    settings.mounts.clear();
+    settings.hls = Some(hls_settings());
+    let server = TestServer::start(settings).await?;
+    let path = "/internal/v1/hls/streams/only";
+    let denied=finite_request(server.admin,format!("PUT {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Length: 0\r\n\r\n",auth(SECRET)).as_bytes()).await?;
+    assert!(denied.starts_with(b"HTTP/1.1 401"));
+    assert!(String::from_utf8_lossy(&denied).contains("Quikcast HLS"));
+    assert!(
+        finite_request(
+            server.address,
+            format!("PUT {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+                .as_bytes()
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 404")
+    );
+    let stream = generation(&hls_api(&server, "PUT", path, None, None, None, b"", "").await?)?;
+    let rendition_path = format!("{path}/renditions/audio");
+    let rendition=generation(&hls_api(&server,"PUT",&rendition_path,Some(stream),None,Some("application/json"),br#"{"target_duration":2,"window_segments":6,"bandwidth":96000,"codecs":"mp4a\u002e40.2"}"#,"").await?)?;
+    let segment = include_bytes!("../fixtures/hls/tone-0.ts");
+    let authorization = STANDARD.encode(format!("hls:{HLS_SECRET}"));
+    let mut chunked=format!("PUT {rendition_path}/segments/0 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {authorization}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2005\r\nContent-Type: video/mp2t\r\nTransfer-Encoding: chunked\r\n\r\n").into_bytes();
+    for chunk in segment.chunks(317) {
+        chunked.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+        chunked.extend_from_slice(chunk);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+    assert!(
+        finite_request(server.admin, &chunked)
+            .await?
+            .starts_with(b"HTTP/1.1 201")
+    );
+    let oversized_body = segment.repeat(3);
+    let mut oversized_chunked=format!("PUT {rendition_path}/segments/5 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {authorization}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\nContent-Type: video/mp2t\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",oversized_body.len()).into_bytes();
+    oversized_chunked.extend_from_slice(&oversized_body);
+    oversized_chunked.extend_from_slice(b"\r\n0\r\n\r\n");
+    assert!(
+        finite_request(server.admin, &oversized_chunked)
+            .await?
+            .starts_with(b"HTTP/1.1 413")
+    );
+    let inspect = hls_api(&server, "GET", &rendition_path, None, None, None, b"", "").await?;
+    let state: serde_json::Value = serde_json::from_slice(response_body(&inspect)?)?;
+    assert_eq!(
+        state["generation"].as_str(),
+        Some(rendition.to_string().as_str())
+    );
+    assert_eq!(state["revision"].as_u64(), Some(0));
+    let mut pending = Vec::new();
+    for sequence in 1..=4 {
+        let mut socket = TcpStream::connect(server.admin).await?;
+        let head = format!(
+            "PUT {rendition_path}/segments/{sequence} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {authorization}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+            segment.len()
+        );
+        socket.write_all(head.as_bytes()).await?;
+        assert!(crate::head(&mut socket).await?.starts_with(b"HTTP/1.1 100"));
+        pending.push(socket);
+    }
+    until(|| metric(&server.metrics, "hls_active_uploads") == 4).await?;
+    let mut excess = TcpStream::connect(server.admin).await?;
+    let head = format!(
+        "PUT {rendition_path}/segments/5 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {authorization}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+        segment.len()
+    );
+    excess.write_all(head.as_bytes()).await?;
+    assert!(crate::head(&mut excess).await?.starts_with(b"HTTP/1.1 503"));
+    drop(excess);
+    drop(pending);
+    until(|| metric(&server.metrics, "hls_active_uploads") == 0).await?;
+    let oversized = format!(
+        "PUT {rendition_path}/segments/5 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {authorization}\r\nX-HLS-Generation: {stream}\r\nX-HLS-Rendition-Generation: {rendition}\r\nX-HLS-Duration-Ms: 2000\r\nContent-Type: video/mp2t\r\nContent-Length: 65537\r\nExpect: 100-continue\r\n\r\n"
+    );
+    let mut socket = TcpStream::connect(server.admin).await?;
+    socket.write_all(oversized.as_bytes()).await?;
+    assert!(crate::head(&mut socket).await?.starts_with(b"HTTP/1.1 413"));
+    drop(socket);
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendition_path}/arbitrary.m3u8"),
+            Some(stream),
+            Some(rendition),
+            None,
+            b"",
+            ""
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 404")
+    );
+    let mut interrupted = TcpStream::connect(server.admin).await?;
+    interrupted.write_all(head.as_bytes()).await?;
+    assert!(
+        crate::head(&mut interrupted)
+            .await?
+            .starts_with(b"HTTP/1.1 100")
+    );
+    until(|| metric(&server.metrics, "hls_active_uploads") == 1).await?;
+    let metrics = server.metrics.clone();
+    server.stop().await?;
+    drop(interrupted);
+    assert_eq!(metric(&metrics, "hls_active_uploads"), 0);
+    assert_eq!(metric(&metrics, "hls_allocation_reserved_bytes"), 0);
+    Ok(())
+}
+
+#[test]
+fn hls_credentials_cannot_reuse_a_source_secret() -> TestResult {
+    let mut settings = config();
+    let mut hls = hls_settings();
+    hls.secret = Some(SECRET.into());
+    settings.hls = Some(hls);
+    assert!(matches!(
+        Server::new(settings),
+        Err(quikcast::error::Error::Configuration(_))
+    ));
+    Ok(())
 }

@@ -36,6 +36,10 @@ impl Credential {
         Ok(result)
     }
 
+    pub(crate) fn same_secret(&self, other: &Self) -> bool {
+        bool::from(self.secret.ct_eq(&other.secret) & self.secret_len.ct_eq(&other.secret_len))
+    }
+
     pub(crate) fn accepts(&self, value: Option<&HeaderValue>) -> bool {
         let Some(value) = value.and_then(|v| v.to_str().ok()) else {
             return false;

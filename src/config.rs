@@ -15,6 +15,7 @@ pub struct Config {
     pub log_filter: String,
     pub limits: Limits,
     pub mounts: Vec<MountConfig>,
+    pub hls: Option<crate::hls::HlsConfig>,
 }
 
 impl Default for Config {
@@ -25,6 +26,7 @@ impl Default for Config {
             log_filter: "quikcast=info".into(),
             limits: Limits::default(),
             mounts: Vec::new(),
+            hls: None,
         }
     }
 }
@@ -98,12 +100,20 @@ impl Config {
                 }
             }
         }
+        if let (Some(parent), Some(hls)) = (path.parent(), &mut config.hls)
+            && let Some(file) = &mut hls.secret_file
+        {
+            *file = parent.join(&*file);
+        }
         Ok(config)
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let l = &self.limits;
-        if self.mounts.is_empty() || self.mounts.len() > 64 {
+        if let Some(hls) = &self.hls {
+            hls.validate()?;
+        }
+        if (self.mounts.is_empty() && self.hls.is_none()) || self.mounts.len() > 64 {
             return Err(Error::Configuration(
                 "configure between one and 64 static mounts",
             ));
@@ -148,12 +158,23 @@ impl Config {
             .ring_entries
             .checked_mul(crate::ring::entry_size())
             .and_then(|v| v.checked_add(l.ring_bytes))
-            .and_then(|v| v.checked_add(CHUNK_BYTES + 8192));
+            .and_then(|v| {
+                v.checked_add(
+                    CHUNK_BYTES
+                        + 8192
+                        + crate::icy::MAX_BLOCK
+                        + crate::media::MAX_PAGE
+                        + 2 * crate::media::MAX_HEADERS
+                        + 512,
+                )
+            });
         let required = generation
             .and_then(|v| v.checked_mul(2 * self.mounts.len()))
             .and_then(|v| {
                 l.max_listeners
-                    .checked_mul(2 * CHUNK_BYTES)
+                    .checked_mul(
+                        2 * CHUNK_BYTES + crate::icy::MAX_BLOCK + crate::media::MAX_HEADERS + 512,
+                    )
                     .and_then(|listeners| v.checked_add(listeners))
             });
         if required.is_none_or(|value| value > l.retained_audio_budget) {

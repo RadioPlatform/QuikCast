@@ -9,13 +9,23 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) hls_requests: AtomicU64,
+    pub(crate) hls_rejections: AtomicU64,
+    pub(crate) hls_allocated: AtomicU64,
+    pub(crate) hls_active_uploads: AtomicU64,
+    pub(crate) hls_segments: AtomicU64,
+    pub(crate) hls_publications: AtomicU64,
+    pub(crate) hls_bytes_served: AtomicU64,
     pub(crate) active_sources: AtomicU64,
     pub(crate) active_listeners: AtomicU64,
     pub(crate) listeners_connected: AtomicU64,
     pub(crate) source_connections: AtomicU64,
     pub(crate) bytes_ingested: AtomicU64,
+    pub(crate) audio_bytes_served: AtomicU64,
+    pub(crate) icy_bytes_served: AtomicU64,
     pub(crate) bytes_served: AtomicU64,
     pub(crate) audio_allocated: AtomicU64,
+    pub(crate) metadata_updates: AtomicU64,
     pub(crate) errors: AtomicU64,
     pub(crate) log_dropped: AtomicU64,
     pub(crate) admission_rejections: AtomicU64,
@@ -62,6 +72,29 @@ impl Metrics {
         let get = |value: &AtomicU64| value.load(Ordering::Relaxed);
         let mut out = String::with_capacity(4096);
         for (name, value, kind) in [
+            ("hls_requests_total", get(&self.hls_requests), "counter"),
+            ("hls_rejections_total", get(&self.hls_rejections), "counter"),
+            (
+                "hls_allocation_reserved_bytes",
+                get(&self.hls_allocated),
+                "gauge",
+            ),
+            ("hls_active_uploads", get(&self.hls_active_uploads), "gauge"),
+            (
+                "hls_segments_accepted_total",
+                get(&self.hls_segments),
+                "counter",
+            ),
+            (
+                "hls_publications_total",
+                get(&self.hls_publications),
+                "counter",
+            ),
+            (
+                "hls_bytes_served_total",
+                get(&self.hls_bytes_served),
+                "counter",
+            ),
             ("active_sources", get(&self.active_sources), "gauge"),
             ("active_mounts", get(&self.active_sources), "gauge"),
             ("active_listeners", get(&self.active_listeners), "gauge"),
@@ -79,6 +112,16 @@ impl Metrics {
             ("bytes_ingested_total", get(&self.bytes_ingested), "counter"),
             ("bytes_served_total", get(&self.bytes_served), "counter"),
             (
+                "audio_bytes_served_total",
+                get(&self.audio_bytes_served),
+                "counter",
+            ),
+            (
+                "icy_metadata_bytes_served_total",
+                get(&self.icy_bytes_served),
+                "counter",
+            ),
+            (
                 "retained_audio_allocation_bytes",
                 get(&self.audio_allocated),
                 "gauge",
@@ -86,6 +129,11 @@ impl Metrics {
             (
                 "slow_consumers_total",
                 get(&self.listener_reasons[DisconnectReason::SlowConsumer as usize]),
+                "counter",
+            ),
+            (
+                "metadata_updates_total",
+                get(&self.metadata_updates),
                 "counter",
             ),
             ("errors_total", get(&self.errors), "counter"),

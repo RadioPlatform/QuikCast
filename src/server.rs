@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
     pub mounts: HashMap<String, Arc<Mount>>,
+    pub hls: Option<crate::hls::Hls>,
     pub limits: Limits,
     pub metrics: Arc<Metrics>,
     pub shutdown: CancellationToken,
@@ -67,7 +68,21 @@ impl Server {
                 )),
             );
         }
+        let hls = config
+            .hls
+            .map(|config| crate::hls::Hls::new(config, metrics.clone()))
+            .transpose()?;
+        if let Some(hls) = &hls
+            && mounts
+                .values()
+                .any(|mount| hls.shares_secret(&mount.credential))
+        {
+            return Err(Error::Configuration(
+                "HLS and source scopes require different machine secrets",
+            ));
+        }
         let runtime = Arc::new(Runtime {
+            hls,
             mounts,
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
@@ -112,10 +127,13 @@ impl BoundServer {
         let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
         let mut tasks = JoinSet::new();
         let mut accept_error = None;
+        let mut maintenance = interval(Duration::from_secs(1));
+        maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 _=self.runtime.shutdown.cancelled()=>break,
+                _=maintenance.tick()=>{if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}},
                 Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
                 result=self.public.accept()=>match result {
                     Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
@@ -151,6 +169,9 @@ impl BoundServer {
             while let Some(result) = tasks.join_next().await {
                 log_completion(result);
             }
+        }
+        if let Some(hls) = &self.runtime.hls {
+            hls.close();
         }
         if let Some(error) = accept_error {
             return Err(error.into());
@@ -203,8 +224,8 @@ fn accept(
     });
 }
 
-type HttpBody = UnsyncBoxBody<Bytes, Infallible>;
-fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
+pub(crate) type HttpBody = UnsyncBoxBody<Bytes, Infallible>;
+pub(crate) fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
     let mut response = Response::new(Full::new(body.into()).boxed_unsync());
     *response.status_mut() = status;
     response
@@ -216,7 +237,7 @@ fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
     );
     response
 }
-fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpBody> {
+pub(crate) fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpBody> {
     metrics.rejected(error);
     let mut response = finite(error.status(), error.public_message());
     if matches!(error, Error::Unauthorized) {
@@ -275,6 +296,8 @@ async fn handle(
     drop(handshake);
     let progress = Arc::new(WriteProgress::new(runtime.metrics.clone()));
     if !admin
+        && !preface.head.path.starts_with("/internal/")
+        && !preface.head.path.starts_with("/hls/")
         && (preface.head.method == Method::PUT || preface.head.method.as_str() == "SOURCE")
         && preface.head.framing == Framing::Raw
     {
@@ -350,6 +373,12 @@ async fn route(
     observation: Observation,
     progress: Arc<WriteProgress>,
 ) -> Response<HttpBody> {
+    if head.path.starts_with("/hls/") || head.path.starts_with("/internal/") {
+        return match &runtime.hls {
+            Some(hls) => hls.route(request, &head, admin, &progress).await,
+            None => error_response(&Error::NotFound, &runtime.metrics),
+        };
+    }
     if admin {
         if head.method != Method::GET && head.method != Method::HEAD {
             return method_not_allowed("GET, HEAD");
@@ -389,6 +418,16 @@ async fn route(
     if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
         return error_response(&Error::MalformedRequest, &runtime.metrics);
     }
+    if head.path == "/admin/metadata" {
+        if head.method != Method::GET {
+            return method_not_allowed("GET");
+        }
+        return metadata_update(&head, &runtime);
+    }
+    let icy = head
+        .headers
+        .get("icy-metadata")
+        .is_some_and(|value| value.as_bytes() == b"1");
     let Some(mount) = runtime.mounts.get(&head.path) else {
         return error_response(&Error::NotFound, &runtime.metrics);
     };
@@ -402,9 +441,20 @@ async fn route(
             Ok(lease) => lease,
             Err(error) => return error_response(&error, &runtime.metrics),
         };
-        let headers = lease.generation.metadata.headers.clone();
+        let media = lease.generation.metadata.media;
+        let mut headers = lease.generation.metadata.headers.clone();
+        headers.insert(
+            CONTENT_TYPE,
+            http::HeaderValue::from_static(media.content_type()),
+        );
         progress.listener.store(true, Ordering::Relaxed);
-        let body = AudioBody::new(lease, progress.gate.clone(), &observation).boxed_unsync();
+        let body = AudioBody::new(
+            lease,
+            progress.gate.clone(),
+            &observation,
+            icy && !media.is_ogg(),
+        )
+        .boxed_unsync();
         (body, headers)
     };
     let mut response = Response::new(body);
@@ -413,15 +463,49 @@ async fn route(
     *response.headers_mut() = headers;
     response
         .headers_mut()
-        .insert(CONTENT_TYPE, http::HeaderValue::from_static("audio/mpeg"));
-    response
-        .headers_mut()
         .insert(CONNECTION, http::HeaderValue::from_static("close"));
     response.headers_mut().insert(
         "cache-control",
         http::HeaderValue::from_static("no-cache, no-store"),
     );
+    if icy
+        && response.headers().get(CONTENT_TYPE).is_some_and(|value| {
+            matches!(
+                value.as_bytes(),
+                b"audio/mpeg" | b"audio/aac" | b"audio/aacp"
+            )
+        })
+    {
+        response
+            .headers_mut()
+            .insert("icy-metaint", http::HeaderValue::from_static("16000"));
+    }
     response
+}
+
+fn metadata_update(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
+    let result = (|| {
+        let update = crate::icy::Update::parse(&head.query)?;
+        let mount = runtime.mounts.get(&update.mount).ok_or(Error::NotFound)?;
+        if !mount.credential.accepts(head.headers.get("authorization")) {
+            return Err(Error::Unauthorized);
+        }
+        mount.update_title(update.block)
+    })();
+    match result {
+        Err(error) => error_response(&error, &runtime.metrics),
+        Ok(()) => {
+            let mut response = finite(
+                StatusCode::OK,
+                "<?xml version=\"1.0\"?>\n<iceresponse><message>Metadata update successful</message><return>1</return></iceresponse>\n",
+            );
+            response.headers_mut().insert(
+                CONTENT_TYPE,
+                http::HeaderValue::from_static("text/xml; charset=utf-8"),
+            );
+            response
+        }
+    }
 }
 
 fn method_not_allowed(allow: &'static str) -> Response<HttpBody> {

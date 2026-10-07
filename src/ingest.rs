@@ -30,29 +30,29 @@ pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error
         return Err(Error::Unauthorized);
     }
     let content_type = head.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
-    if !content_type.is_some_and(|v| {
-        v.split(';')
-            .next()
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("audio/mpeg"))
-    }) {
-        return Err(Error::UnsupportedMedia);
-    }
-    let metadata = SourceMetadata::from_headers(&head.headers)?;
+    let media = content_type
+        .and_then(crate::media::Media::parse)
+        .ok_or(Error::UnsupportedMedia)?;
+    let mut metadata = SourceMetadata::from_headers(&head.headers)?;
+    metadata.media = media;
     mount.claim(metadata)
 }
 
-fn publish(lease: &SourceLease, data: &[u8], runtime: &Runtime) -> Result<(), Error> {
-    for chunk in data.chunks(runtime.limits.ring_bytes.min(CHUNK_BYTES)) {
-        lease.generation.append(chunk, &runtime.metrics)?;
-    }
-    Ok(())
+fn publish(lease: &mut SourceLease, data: &[u8], runtime: &Runtime) -> Result<(), Error> {
+    lease.publish(
+        data,
+        &runtime.metrics,
+        runtime.limits.ring_bytes.min(CHUNK_BYTES),
+    )
 }
 
 fn failure_reason(error: &Error) -> DisconnectReason {
     match error {
         Error::SourceTimeout => DisconnectReason::SourceTimeout,
         Error::Io(_) | Error::ClientDisconnected => DisconnectReason::SourceDisconnected,
-        Error::Http(_) | Error::MalformedRequest => DisconnectReason::MalformedInput,
+        Error::Http(_) | Error::MalformedRequest | Error::MalformedMedia => {
+            DisconnectReason::MalformedInput
+        }
         Error::ShuttingDown => DisconnectReason::Shutdown,
         _ => DisconnectReason::InternalFault,
     }
@@ -95,9 +95,9 @@ pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> 
             }
         };
         if read == 0 {
-            return Ok(());
+            return lease.finish();
         }
-        if let Err(error) = publish(&lease, &buffer[..read], &runtime) {
+        if let Err(error) = publish(&mut lease, &buffer[..read], &runtime) {
             lease.reason = failure_reason(&error);
             return Err(error);
         }
@@ -120,7 +120,7 @@ pub(crate) async fn framed(
             }
         };
         let Some(frame) = frame else {
-            return Ok(());
+            return lease.finish();
         };
         let frame = match frame {
             Ok(frame) => frame,
@@ -130,7 +130,7 @@ pub(crate) async fn framed(
             }
         };
         if let Ok(data) = frame.into_data()
-            && let Err(error) = publish(&lease, &data, runtime)
+            && let Err(error) = publish(&mut lease, &data, runtime)
         {
             lease.reason = failure_reason(&error);
             return Err(error);

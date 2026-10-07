@@ -22,3 +22,17 @@ shutdown_timeout_ms = 10000
 path = "/radio.mp3"
 username = "source"
 secret_file = "secrets/radio-source"
+
+# Optional, independent MPEG-TS HLS. Use a DIFFERENT machine secret from sources.
+# [hls]
+# username = "hls"
+# secret_file = "secrets/hls-ingest"
+# max_segment_bytes = 2097152 # Safety ceiling, configurable; not an expected size.
+# max_streams = 16
+# renditions_per_stream = 8
+# max_renditions = 64
+# max_segments = 1024
+# max_uploads = 4
+# rendition_budget = 134217728
+# allocation_budget = 536870912
+# cors_origin = "https://player.example" # Omit to disable CORS.
