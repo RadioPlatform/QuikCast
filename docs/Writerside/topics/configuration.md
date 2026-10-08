@@ -1,6 +1,6 @@
 # Quikcast configuration guide
 
-Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including the native FLAC limits added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
+Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits and continuous fallback mounts added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
 
 Quikcast reads one UTF-8 TOML file at startup. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
 
@@ -12,15 +12,16 @@ Quikcast reads one UTF-8 TOML file at startup. It serves externally encoded cont
 4. [Top-level settings](#top-level-settings)
 5. [Credentials and secret files](#credentials-and-secret-files)
 6. [Continuous mounts](#continuous-mounts)
-7. [Continuous resource limits](#continuous-resource-limits)
-8. [Native FLAC limits](#native-flac-limits)
-9. [Continuous relays](#continuous-relays)
-10. [HLS configuration and producer responsibilities](#hls-configuration-and-producer-responsibilities)
-11. [Management, health and metrics](#management-health-and-metrics)
-12. [TLS, reverse proxies and forwarded addresses](#tls-reverse-proxies-and-forwarded-addresses)
-13. [Drain, shutdown, restart and rotation](#drain-shutdown-restart-and-rotation)
-14. [Startup rejection and troubleshooting](#startup-rejection-and-troubleshooting)
-15. [Fixed limits and settings that do not exist](#fixed-limits-and-settings-that-do-not-exist)
+7. [Fallback mounts: configuration and behavior](#fallback-mount-configuration)
+8. [Continuous resource limits](#continuous-resource-limits)
+9. [Native FLAC limits](#native-flac-limits)
+10. [Continuous relays](#continuous-relays)
+11. [HLS configuration and producer responsibilities](#hls-configuration-and-producer-responsibilities)
+12. [Management, health and metrics](#management-health-and-metrics)
+13. [TLS, reverse proxies and forwarded addresses](#tls-reverse-proxies-and-forwarded-addresses)
+14. [Drain, shutdown, restart and rotation](#drain-shutdown-restart-and-rotation)
+15. [Startup rejection and troubleshooting](#startup-rejection-and-troubleshooting)
+16. [Fixed limits and settings that do not exist](#fixed-limits-and-settings-that-do-not-exist)
 
 ## Start the server and choose a configuration {id="start-the-server-and-choose-a-configuration"}
 
@@ -256,7 +257,7 @@ The path extension does not select the codec. `/beef` may carry MP3; `/radio.mp3
 
 ### `fallback`
 
-Default: **omitted**, no fallback. An exact configured canonical continuous mount path. Quikcast resolves the requested mount first, then its ordered fallback chain, with at most **eight mounts including the primary**. Unknown targets, self-reference, cycles, duplicate paths and excess depth reject startup before binding. HLS is excluded. See [Fallback mounts](fallback-mounts.md) for lifecycle and cross-codec behavior.
+Default: **omitted**, no fallback. An exact configured canonical continuous mount path. Quikcast resolves the requested mount first, then its ordered fallback chain, with at most **eight mounts including the primary**. Unknown targets, self-reference, cycles, duplicate paths and excess depth reject startup before binding. HLS is excluded. See [Fallback mount configuration](#fallback-mount-configuration) below for the complete example, routing, limits and recovery behavior.
 
 Fallback consumes the serving mount's listener permit and byte accounting, with one global listener permit. It does not consume the requested mount's permit or bypass capacity/drain errors. Existing listeners stay on their selected serving generation when the primary returns; new requests use the restored primary. Source loss closes existing listeners normally; players reconnect to resolve again.
 
@@ -294,6 +295,81 @@ Only one encoder/source generation owns a mount at a time. A second authenticate
 Direct continuous sources accept `audio/mpeg` (MP3), `audio/aac` and `audio/aacp` (AAC ADTS), `audio/ogg` and `application/ogg` (supported Vorbis/Opus/Ogg FLAC mappings), and `audio/flac` (native FLAC). This is a bounded parser/mapping contract, not support for arbitrary Ogg codecs or arbitrary FLAC packaging. MIME aliases such as `audio/x-flac` are not configured. See the [native FLAC](native-flac-review.md) and [Ogg FLAC](ogg-flac-review.md) reviews for mapping/frame restrictions and evidence.
 
 MP3/AAC listeners can negotiate ICY track metadata. Ogg and native FLAC have no inserted ICY byte blocks. Station headers come from the source/upstream, and source-authenticated `/admin/metadata` updates generation track state. These are not TOML station fields.
+
+## Fallback mounts: configuration and behavior {id="fallback-mount-configuration"}
+
+Set `fallback` on the mount listeners request. Its value is another configured continuous mount's exact `path`. The listener keeps its original URL; Quikcast attaches it internally to the first usable source in the chain, without an HTTP redirect.
+
+### Complete development example
+
+```toml
+[limits]
+max_listeners = 32
+listeners_per_mount = 32
+
+[[mounts]]
+path = "/beef"
+fallback = "/radio.mp3"
+username = "source"
+secret_file = "secrets/beef-source"
+listener_limit = 2
+
+[[mounts]]
+path = "/radio.mp3"
+fallback = "/last.mp3"
+username = "source"
+secret_file = "secrets/radio-source"
+listener_limit = 2
+
+[[mounts]]
+path = "/last.mp3"
+username = "source"
+secret_file = "secrets/last-source"
+listener_limit = 2
+```
+
+This declares `/beef -> /radio.mp3 -> /last.mp3`. For a single backup, omit `/radio.mp3`'s `fallback` line and the `/last.mp3` mount. For no fallback, omit the primary's `fallback` field. Keep any existing root, management, HLS and relay sections when adding these settings to your configuration; merge fields into an existing `[limits]` section rather than declaring it twice. Secret-file paths resolve relative to the TOML file; create the files with the machine-credential requirements described above.
+
+Mount declarations do not generate audio. Connect an encoder or configure a relay for a mount to supply it. For example, an existing `[[relays]]` with `mount = "/radio.mp3"` makes that relay the backup source for `/beef`; fallback needs no relay-specific field. Dedicated relay mounts keep their normal encoder-admission restrictions.
+
+### Routing and startup validation
+
+Each new GET for `/beef` tries these candidates in order:
+
+1. `/beef`, if its source generation is streaming, uncancelled and initialized sufficiently for its format.
+2. Otherwise `/radio.mp3`, under the same conditions.
+3. Otherwise `/last.mp3`.
+4. If none is usable, return **404 Mount unavailable**. There is no waiting for a source, and the public error does not disclose the chain.
+
+A source that is Connecting or has incomplete Ogg/native FLAC initialization is not yet usable by a listener. A full usable mount returns the normal **503** capacity error; Quikcast does not try a later mount to bypass its limit. Drain and other errors do not trigger fallback.
+
+Startup validates the entire graph before binding. Targets must be configured canonical continuous paths, using the same case-sensitive path rules as `path`. Unknown targets, self-reference, cycles, duplicate/ambiguous mount paths, noncanonical targets and chains longer than **eight mounts including the requested primary** reject startup. HLS paths cannot be fallback targets. Configuration changes require restart.
+
+HEAD follows the same availability order and reports the selected serving source's headers. It creates no listener, consumes no listener permit and does not increment fallback admissions. A later GET can select a different source if availability changes.
+
+### Primary recovery and serving-source loss
+
+If `/beef` is unavailable and a listener attaches to `/radio.mp3`, it stays on that exact `/radio.mp3` generation when `/beef` returns. **New requests prefer the restored `/beef`; existing fallback listeners are not moved back.** A request already preparing a usable backup can finish there even if the primary returns concurrently.
+
+If that serving `/radio.mp3` source disconnects, its connected listeners end normally. They are not moved to `/last.mp3` or a reconnected `/radio.mp3` generation. A player reconnecting to its original `/beef` URL resolves the chain afresh. Each candidate is attempted once per request; a candidate replaced during admission is skipped for that request, even if its replacement is now usable.
+
+A source may connect to `/beef` normally while its listeners are being served by a backup. Fallback does not replace sources: a second source on an already occupied mount still receives **409 Source already connected**. During drain, existing fallback listeners continue under normal drain semantics and new listener admissions are rejected; shutdown closes them.
+
+### Limits and reservation budgeting
+
+The **serving mount** owns the listener permit, generation, ring references, active-listener count and body-byte accounting. A `/beef` request served by `/radio.mp3` consumes `/radio.mp3`'s local permit and one global listener permit; it consumes no `/beef` listener permit and is not counted twice. Direct and fallback listeners share the backup's cap. Global inbound connection and listener limits remain authoritative.
+
+The development example sets the global listener maximum explicitly because startup reserves against `max_listeners`, even if each mount has a smaller `listener_limit`. Omitting `[limits]` inherits a global maximum of **10,000**, which can exceed the default retained-audio budget with multiple mounts. If startup reports `retained audio budget cannot cover admission reservations`, set a suitable `max_listeners` and ensure `listeners_per_mount` does not exceed it, or deliberately increase `retained_audio_budget` to cover your intended capacity. See [the reservation calculation](#continuous-resource-limits). Fallback bookkeeping reserves an additional **2,048 bytes per listener** for requested-mount identity.
+
+### Actual format, metadata and inspection
+
+Response Content-Type, station headers, initialization, track state and ICY behavior come from the actual serving generation. Mount extensions do not select formats: `/beef` can receive an Ogg backup even if its primary normally sends MP3. Quikcast does not convert audio; the player must support the serving format. MP3/AAC retain negotiated ICY insertion, while Ogg/native FLAC do not gain ICY byte blocks. Primary and backup metadata are not merged. Metadata updates still address the actual source's mount.
+
+Authenticated mount inspection exposes `fallback` as the configured target or null. Listener inspection exposes `requested_mount` and `serving_mount`; the existing `mount` field remains the serving mount. `/api/listeners?mount=...` filters the serving registry, so inspect `/radio.mp3` to find `/beef` requests currently served there. Counts and bytes are attributed to the serving mount only.
+
+Prometheus and `/api/stats` expose the fixed unlabeled `fallback_listener_admissions_total`, incremented once per successful fallback listener admission. Failed attempts, HEAD and direct-primary requests do not increment it. A structured admission log records requested mount, serving mount and generation.
+
+See [the dedicated fallback guide](fallback-mounts.md) and [completion review](fallback-mounts-review.md) for implementation evidence and concurrency coverage.
 
 ## Continuous resource limits {id="continuous-resource-limits"}
 
