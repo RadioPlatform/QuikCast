@@ -45,6 +45,7 @@ pub(crate) struct Runtime {
     listeners: Arc<Semaphore>,
     pub(crate) management: Option<crate::auth::Bearer>,
     pub(crate) trusted_proxies: Vec<crate::client::Network>,
+    pub(crate) access: crate::access::Access,
     pub(crate) started: std::time::Instant,
     pub(crate) started_at: u64,
 }
@@ -63,6 +64,7 @@ impl Server {
     /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
     pub fn new(config: Config) -> Result<Self, Error> {
         config.validate()?;
+        let access = crate::access::Access::build(&config)?;
         let management = config
             .management
             .as_ref()
@@ -90,6 +92,14 @@ impl Server {
                 metrics.clone(),
                 lifecycle.clone(),
             );
+            configured.access = crate::access::Policy::build(
+                mount.access.as_ref(),
+                &format!("mounts[{}].access", mount.path),
+            )?;
+            configured.source_access = crate::source_access::SourcePolicy::build(
+                mount.source_access.as_ref(),
+                &mount.path,
+            )?;
             configured.fallback = mount.fallback.clone();
             mounts.insert(mount.path.clone(), Arc::new(configured));
         }
@@ -127,6 +137,7 @@ impl Server {
             fallback_routes,
             management,
             trusted_proxies,
+            access,
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
@@ -430,6 +441,36 @@ async fn handle(
     }
 }
 
+fn access_response(
+    head: &Head,
+    runtime: &Runtime,
+    mount: Option<&crate::access::Policy>,
+) -> Option<Response<HttpBody>> {
+    let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
+    let reason = match head.connection.client_ip {
+        Some(ip) => runtime.access.evaluate(ip, ua, mount).err()?,
+        None => crate::access::Denial::IpNotAllowed,
+    };
+    use crate::access::Denial;
+    let counter = match reason {
+        Denial::IpDenied | Denial::IpNotAllowed => &runtime.metrics.listener_access_denied_ip,
+        Denial::UserAgentDenied | Denial::UserAgentNotAllowed => {
+            &runtime.metrics.listener_access_denied_user_agent
+        }
+        _ => &runtime.metrics.listener_access_denied_geo,
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+    tracing::debug!(requested_mount = %head.path, ?reason, "listener access rejected");
+    Some(finite(
+        StatusCode::FORBIDDEN,
+        if head.method == Method::HEAD {
+            ""
+        } else {
+            "Forbidden\n"
+        },
+    ))
+}
+
 fn stop_observer(observation: &Observation, reason: DisconnectReason) {
     if let Ok(value) = observation.lock()
         && let Some(monitor) = value.as_ref()
@@ -450,6 +491,13 @@ async fn route(
         return crate::management::route(&head, &runtime);
     }
     if head.path.starts_with("/hls/") || head.path.starts_with("/internal/") {
+        if !admin
+            && head.path.starts_with("/hls/")
+            && matches!(head.method, Method::GET | Method::HEAD)
+            && let Some(response) = access_response(&head, &runtime, None)
+        {
+            return response;
+        }
         return match &runtime.hls {
             Some(hls) => hls.route(request, &head, admin, &progress).await,
             None => error_response(&Error::NotFound, &runtime.metrics),
@@ -507,6 +555,18 @@ async fn route(
             return method_not_allowed("GET");
         }
         return metadata_update(&head, &runtime);
+    }
+    let Some(requested) = runtime.mounts.get(&head.path) else {
+        return error_response(&Error::NotFound, &runtime.metrics);
+    };
+    // GET drain precedence remains authoritative; HEAD remains metadata-only during drain.
+    if head.method == Method::GET
+        && let Err(error) = runtime.lifecycle.admit()
+    {
+        return error_response(&error, &runtime.metrics);
+    }
+    if let Some(response) = access_response(&head, &runtime, Some(&requested.access)) {
+        return response;
     }
     let icy = head
         .headers
@@ -635,6 +695,8 @@ mod tests {
             secret: Some("0123456789abcdef".into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         });
         let server = Server::new(config)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

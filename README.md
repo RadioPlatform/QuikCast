@@ -8,6 +8,8 @@ Use `cargo run --locked -- --config PATH` with [the example configuration](confi
 
 Native FLAC supports bounded initialization caching and frame-aligned late joins. It preserves source bytes and never interleaves ICY. Ogg FLAC is also supported through the existing Ogg page transport with `audio/ogg` or `application/ogg`, separate from native FLAC framing. See the [native FLAC review](docs/Writerside/topics/native-flac-review.md) and [Ogg FLAC review](docs/Writerside/topics/ogg-flac-review.md) for bounds, encoder/decode evidence and the outstanding manual BUTT validation. FLAC HLS and new relay compatibility work are outside these milestones.
 
+Optional [listener access control](docs/Writerside/topics/listener-access.md) supports bounded global and per-mount IP/CIDR, User-Agent and operator-provided MMDB country restrictions. Global policy also applies to public HLS playback. Continuous encoders may separately use [mount-local source IP ACLs](docs/Writerside/topics/configuration.md#source-ingest-ip-access-control), in addition to their source credentials.
+
 ## Build and run locally
 
 Install the Rust toolchain (`rustc` and `cargo`). Python, Docker and FFmpeg are only used by optional test tooling; the server runs directly as a Rust binary.

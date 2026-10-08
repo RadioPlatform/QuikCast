@@ -8,7 +8,7 @@ pub(crate) struct ConnectionInfo {
     pub client_ip: Option<IpAddr>,
     pub user_agent: Option<String>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Network {
     address: IpAddr,
     prefix: u8,
@@ -31,9 +31,29 @@ impl Network {
         if prefix > bits {
             return Err(Error::Configuration("invalid proxy CIDR prefix"));
         }
+        let (address, prefix) = match address {
+            IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some() => {
+                if prefix < 96 {
+                    return Err(Error::Configuration(
+                        "mapped IPv6 CIDR requires prefix >= 96",
+                    ));
+                }
+                (canonical_ip(address), prefix - 96)
+            }
+            _ => (address, prefix),
+        };
+        let address = match address {
+            IpAddr::V4(ip) => IpAddr::V4(
+                (u32::from(ip) & u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0)).into(),
+            ),
+            IpAddr::V6(ip) => IpAddr::V6(
+                (u128::from(ip) & u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0))
+                    .into(),
+            ),
+        };
         Ok(Self { address, prefix })
     }
-    fn contains(&self, ip: IpAddr) -> bool {
+    pub(crate) fn contains(&self, ip: IpAddr) -> bool {
         match (self.address, ip) {
             (IpAddr::V4(a), IpAddr::V4(b)) => {
                 self.prefix == 0
@@ -48,12 +68,39 @@ impl Network {
         }
     }
 }
+/// Shared bounded configuration parsing for listener and source IP rules.
+pub(crate) fn parse_access_networks(values: &[String], field: &str) -> Result<Vec<Network>, Error> {
+    if values.len() > crate::access::MAX_RULES {
+        return Err(Error::AccessConfiguration(format!(
+            "{field}: list bound exceeded (maximum 256 entries)"
+        )));
+    }
+    let mut networks = Vec::with_capacity(values.len());
+    for value in values {
+        let network = Network::parse(value).map_err(|_| {
+            Error::AccessConfiguration(format!("{field}: invalid IP/CIDR {value:?}"))
+        })?;
+        if !networks.contains(&network) {
+            networks.push(network);
+        }
+    }
+    Ok(networks)
+}
+pub(crate) fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(ip)),
+        _ => ip,
+    }
+}
 pub(crate) fn connection(
     peer: SocketAddr,
     headers: &http::HeaderMap,
     trusted: &[Network],
 ) -> ConnectionInfo {
-    let mut client = peer.ip();
+    let mut client = canonical_ip(peer.ip());
     if trusted.iter().any(|n| n.contains(client)) {
         let values = headers.get_all("x-forwarded-for");
         let mut iter = values.iter();
@@ -87,7 +134,7 @@ pub(crate) fn connection(
                     if !trusted.iter().any(|n| n.contains(client)) {
                         break;
                     }
-                    client = *ip;
+                    client = canonical_ip(*ip);
                 }
             }
         }
@@ -104,6 +151,28 @@ pub(crate) fn connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mapped_peer_and_forwarded_hops_are_canonical() -> Result<(), Box<dyn std::error::Error>> {
+        let peer: SocketAddr = "[::ffff:127.0.0.1]:1234".parse()?;
+        let trusted = [
+            Network::parse("127.0.0.0/8")?,
+            Network::parse("10.0.0.0/8")?,
+        ];
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "::ffff:203.0.113.8, ::ffff:10.0.0.1".parse()?,
+        );
+        assert_eq!(
+            connection(peer, &headers, &trusted).client_ip,
+            Some("203.0.113.8".parse()?)
+        );
+        assert_eq!(
+            connection(peer, &headers, &[]).client_ip,
+            Some("127.0.0.1".parse()?)
+        );
+        Ok(())
+    }
     #[test]
     fn forwarding_contract() -> Result<(), Box<dyn std::error::Error>> {
         let peer = "127.0.0.1:1234".parse()?;

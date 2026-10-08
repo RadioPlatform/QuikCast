@@ -8,6 +8,8 @@ pub enum Error {
     Configuration(&'static str),
     #[error("invalid TOML configuration")]
     Toml(#[from] toml::de::Error),
+    #[error("invalid access configuration: {0}")]
+    AccessConfiguration(String),
     #[error("malformed request")]
     MalformedRequest,
     #[error("request headers exceed the limit")]
@@ -16,6 +18,8 @@ pub enum Error {
     HeaderTimeout,
     #[error("authentication required")]
     Unauthorized,
+    #[error("source access forbidden")]
+    SourceAccessDenied,
     #[error("mount is unavailable")]
     NotFound,
     #[error("a source already owns this mount")]
@@ -62,6 +66,7 @@ impl Error {
             }
             Self::HeadersTooLarge => StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
             Self::HeaderTimeout | Self::SourceTimeout => StatusCode::REQUEST_TIMEOUT,
+            Self::SourceAccessDenied => StatusCode::FORBIDDEN,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::DuplicateSource | Self::HlsConflict | Self::RelayConflict => StatusCode::CONFLICT,
@@ -85,6 +90,7 @@ impl Error {
         }
         match self.status().as_u16() {
             400 => "Malformed request\n",
+            403 => "Forbidden\n",
             401 => "Authentication required\n",
             404 => "Mount unavailable\n",
             408 => "Request timeout\n",

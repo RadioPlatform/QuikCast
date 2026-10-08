@@ -30,6 +30,8 @@ struct Admission {
 
 pub(crate) struct Mount {
     pub path: String,
+    pub(crate) source_access: crate::source_access::SourcePolicy,
+    pub(crate) access: crate::access::Policy,
     pub(crate) fallback: Option<String>,
     pub credential: Credential,
     lifecycle: Arc<crate::lifecycle::Lifecycle>,
@@ -72,6 +74,8 @@ impl Mount {
         Self {
             path,
             fallback: None,
+            access: crate::access::Policy::default(),
+            source_access: crate::source_access::SourcePolicy::default(),
             credential,
             lifecycle,
             #[cfg(test)]
@@ -283,6 +287,8 @@ impl Mount {
         Ok(crate::management::MountInfo {
             path: self.path.clone(),
             fallback: self.fallback.clone(),
+            access: self.access.info(),
+            source_access: self.source_access.info(),
             source,
             active_listeners: self
                 .records
@@ -1280,6 +1286,8 @@ mod fallback_race_tests {
                 secret: Some("0123456789abcdef".into()),
                 secret_file: None,
                 listener_limit: None,
+                access: None,
+                source_access: None,
             })
             .collect();
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());

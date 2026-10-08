@@ -9,6 +9,10 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) source_access_denied_ip: AtomicU64,
+    pub(crate) listener_access_denied_ip: AtomicU64,
+    pub(crate) listener_access_denied_geo: AtomicU64,
+    pub(crate) listener_access_denied_user_agent: AtomicU64,
     pub(crate) fallback_listener_admissions: AtomicU64,
     pub(crate) relay_attempts: AtomicU64,
     pub(crate) relay_connections: AtomicU64,
@@ -52,6 +56,10 @@ pub struct Metrics {
 
 impl Metrics {
     pub(crate) fn rejected(&self, error: &Error) {
+        // Source ACL accounting occurs at the shared pre-auth gate, independent of framing.
+        if matches!(error, Error::SourceAccessDenied) {
+            return;
+        }
         self.errors.fetch_add(1, Ordering::Relaxed);
         if matches!(error, Error::ServerDraining) {
             self.drain_rejections.fetch_add(1, Ordering::Relaxed);
@@ -102,6 +110,26 @@ impl Metrics {
         let get = |value: &AtomicU64| value.load(Ordering::Relaxed);
         let mut out = String::with_capacity(4096);
         for (name, value, kind) in [
+            (
+                "source_access_denied_ip_total",
+                get(&self.source_access_denied_ip),
+                "counter",
+            ),
+            (
+                "listener_access_denied_ip_total",
+                get(&self.listener_access_denied_ip),
+                "counter",
+            ),
+            (
+                "listener_access_denied_geo_total",
+                get(&self.listener_access_denied_geo),
+                "counter",
+            ),
+            (
+                "listener_access_denied_user_agent_total",
+                get(&self.listener_access_denied_user_agent),
+                "counter",
+            ),
             (
                 "fallback_listener_admissions_total",
                 get(&self.fallback_listener_admissions),

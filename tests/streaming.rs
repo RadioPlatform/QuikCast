@@ -91,6 +91,8 @@ fn config() -> Config {
             secret: Some(SECRET.into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         },
         MountConfig {
             path: "/other.mp3".into(),
@@ -99,6 +101,8 @@ fn config() -> Config {
             secret: Some(format!("{SECRET}-other")),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         },
     ];
     config
@@ -2503,5 +2507,754 @@ async fn fallback_icy_track_belongs_only_to_serving_generation() -> TestResult {
     drop(backup);
     drop(icy);
     drop(plain);
+    server.stop().await
+}
+
+fn access_policy(text: &str) -> TestResult<quikcast::config::AccessPolicyConfig> {
+    Ok(toml::from_str(text)?)
+}
+fn global_access(text: &str) -> TestResult<quikcast::config::AccessConfig> {
+    Ok(toml::from_str(text)?)
+}
+async fn access_request(
+    server: &TestServer,
+    method: &str,
+    path: &str,
+    headers: &str,
+) -> TestResult<Vec<u8>> {
+    request(
+        server.address,
+        format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n{headers}\r\n").as_bytes(),
+    )
+    .await
+}
+async fn access_listener(server: &TestServer, path: &str, headers: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket
+        .write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{headers}\r\n").as_bytes())
+        .await?;
+    assert!(String::from_utf8_lossy(&head(&mut socket).await?).contains("200 OK"));
+    Ok(socket)
+}
+#[tokio::test]
+async fn access_denial_precedes_resources_and_head_has_no_admission() -> TestResult {
+    let mut settings = drain_settings();
+    settings.limits.max_listeners = 1;
+    settings.limits.listeners_per_mount = 1;
+    settings.access = Some(global_access("user_agent_deny=['exact:blocked-client']")?);
+    settings.mounts[0].access = Some(access_policy("user_agent_allow=['prefix:radio/']")?);
+    settings.mounts[0].source_access = Some(source_policy("ip_allow=['127.0.0.1']")?);
+    let server = TestServer::start(settings).await?;
+    // Ingest ignores listener UA rules, including a missing allowed UA.
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    for method in ["GET", "HEAD"] {
+        for ua in [
+            "User-Agent: blocked-client\r\n",
+            "",
+            "User-Agent: curl/8\r\n",
+        ] {
+            let response = access_request(&server, method, "/station.mp3", ua).await?;
+            assert!(response.starts_with(b"HTTP/1.1 403"));
+            assert_eq!(
+                response_body(&response)?,
+                if method == "HEAD" {
+                    &b""[..]
+                } else {
+                    &b"Forbidden\n"[..]
+                }
+            );
+        }
+    }
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_user_agent_total"),
+        6
+    );
+    assert_eq!(metric(&server.metrics, "listeners_connected_total"), 0);
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        0
+    );
+    assert_eq!(metric(&server.metrics, "admission_rejections_total"), 0);
+    assert_eq!(
+        management(&server, "GET", "/api/listeners?mount=%2Fstation.mp3")
+            .await?
+            .1["items"],
+        serde_json::json!([])
+    );
+    let response =
+        access_request(&server, "HEAD", "/station.mp3", "User-Agent: radio/1\r\n").await?;
+    assert!(String::from_utf8_lossy(&response).contains("200 OK"));
+    assert_eq!(response_body(&response)?, b"");
+    assert_eq!(metric(&server.metrics, "listeners_connected_total"), 0);
+    let live = access_listener(&server, "/station.mp3", "User-Agent: radio/1\r\n").await?;
+    assert_eq!(metric(&server.metrics, "active_listeners"), 1);
+    assert_eq!(metric(&server.metrics, "listeners_connected_total"), 1);
+    let info = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(info["access"]["user_agent_allow_rules"], 1);
+    let info = management(&server, "GET", "/api/server").await?.1;
+    assert_eq!(info["access"]["user_agent_deny_rules"], 1);
+    assert_eq!(info["geoip_loaded"], false);
+    assert_eq!(info["mount_access_enabled"], true);
+    assert!(
+        info["capabilities"]
+            .as_array()
+            .ok_or("capabilities missing")?
+            .contains(&serde_json::json!("listener-access-control"))
+    );
+    drop(live);
+    server.stop().await
+}
+#[tokio::test]
+async fn access_uses_trusted_resolved_address_and_ignores_spoofing() -> TestResult {
+    for trusted in [false, true] {
+        let mut settings = config();
+        settings.access = Some(global_access(
+            "ip_allow=['203.0.113.0/24']\nip_deny=['203.0.113.9']",
+        )?);
+        if trusted {
+            settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+        }
+        let server = TestServer::start(settings).await?;
+        let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+        let denied = access_request(
+            &server,
+            "GET",
+            "/station.mp3",
+            "X-Forwarded-For: 203.0.113.9\r\n",
+        )
+        .await?;
+        assert!(denied.starts_with(b"HTTP/1.1 403"));
+        for address in ["203.0.113.8", "::ffff:203.0.113.8"] {
+            let response = access_request(
+                &server,
+                "HEAD",
+                "/station.mp3",
+                &format!("X-Forwarded-For: {address}\r\n"),
+            )
+            .await?;
+            assert!(String::from_utf8_lossy(&response).contains(if trusted {
+                "200 OK"
+            } else {
+                "403 Forbidden"
+            }));
+        }
+        assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+        if trusted {
+            let live = access_listener(&server, "/station.mp3", "X-Forwarded-For: 203.0.113.8\r\n")
+                .await?;
+            drop(live);
+        }
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn access_country_global_ua_mount_country_and_private_unknown() -> TestResult {
+    let mut settings = drain_settings();
+    settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+    let mut access = global_access("user_agent_allow=['exact:radio']")?;
+    access.geoip_database = Some(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/geoip/GeoIP2-Country-Test.mmdb"
+        )
+        .into(),
+    );
+    settings.access = Some(access);
+    settings.mounts[0].access = Some(access_policy("countries_allow=['gb']")?);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    for ip in ["2001:218::1", "192.0.2.1", "10.1.2.3"] {
+        for method in ["GET", "HEAD"] {
+            assert!(
+                access_request(
+                    &server,
+                    method,
+                    "/station.mp3",
+                    &format!("User-Agent: radio\r\nX-Forwarded-For: {ip}\r\n")
+                )
+                .await?
+                .starts_with(b"HTTP/1.1 403")
+            );
+        }
+    }
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_geo_total"),
+        6
+    );
+    let response = access_request(
+        &server,
+        "HEAD",
+        "/station.mp3",
+        "User-Agent: radio\r\nX-Forwarded-For: 81.2.69.160\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&response).contains("200 OK"));
+    let live = access_listener(
+        &server,
+        "/station.mp3",
+        "User-Agent: radio\r\nX-Forwarded-For: 81.2.69.160\r\n",
+    )
+    .await?;
+    let info = management(&server, "GET", "/api/server").await?.1;
+    assert_eq!(info["geoip_loaded"], true);
+    assert!(!info.to_string().contains(".mmdb"));
+    let info = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(info["access"]["countries_allow"], serde_json::json!(["GB"]));
+    drop(live);
+    server.stop().await
+}
+#[tokio::test]
+async fn access_fallback_requested_policy_identity_head_and_serving_capacity() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.limits.max_listeners = 1;
+    settings.limits.listeners_per_mount = 1;
+    settings.mounts[0].access = Some(access_policy("user_agent_allow=['exact:radio']")?);
+    settings.mounts[1].access = Some(access_policy("ip_deny=['127.0.0.0/8']")?);
+    let server = TestServer::start(settings).await?;
+    let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let retained = metric(&server.metrics, "retained_audio_allocation_bytes");
+    for (path, ua) in [
+        ("/station.mp3", ""),
+        ("/other.mp3", "User-Agent: radio\r\n"),
+    ] {
+        for method in ["GET", "HEAD"] {
+            assert!(
+                access_request(&server, method, path, ua)
+                    .await?
+                    .starts_with(b"HTTP/1.1 403")
+            );
+        }
+    }
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    assert_eq!(metric(&server.metrics, "listeners_connected_total"), 0);
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        0
+    );
+    assert_eq!(
+        metric(&server.metrics, "retained_audio_allocation_bytes"),
+        retained
+    );
+    for path in ["/station.mp3", "/other.mp3"] {
+        assert_eq!(
+            management(&server, "GET", &format!("/api/mounts{}", path))
+                .await?
+                .1["active_listeners"],
+            0
+        );
+    }
+    let response = access_request(&server, "HEAD", "/station.mp3", "User-Agent: radio\r\n").await?;
+    assert!(String::from_utf8_lossy(&response).contains("icy-name: Backup Station"));
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        0
+    );
+    let mut live = access_listener(&server, "/station.mp3", "User-Agent: radio\r\n").await?;
+    backup.write_all(&AUDIO[..4096]).await?;
+    let mut audio = vec![0; 4096];
+    timeout(Duration::from_secs(2), live.read_exact(&mut audio)).await??;
+    assert_eq!(audio, AUDIO[..4096]);
+    let records = management(&server, "GET", "/api/listeners?mount=%2Fother.mp3")
+        .await?
+        .1;
+    assert_eq!(records["items"][0]["requested_mount"], "/station.mp3");
+    assert_eq!(records["items"][0]["serving_mount"], "/other.mp3");
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        1
+    );
+    assert_eq!(metric(&server.metrics, "active_listeners"), 1);
+    let exhausted = access_request(&server, "GET", "/station.mp3", "User-Agent: radio\r\n").await?;
+    assert!(exhausted.starts_with(b"HTTP/1.1 503"));
+    drop(live);
+    server.stop().await
+}
+#[tokio::test]
+async fn access_drain_get_wins_head_keeps_policy() -> TestResult {
+    let mut settings = drain_settings();
+    settings.access = Some(global_access("user_agent_deny=['exact:blocked']")?);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    let response =
+        access_request(&server, "GET", "/station.mp3", "User-Agent: blocked\r\n").await?;
+    assert!(response.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(response_body(&response)?, b"Server draining\n");
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_user_agent_total"),
+        0
+    );
+    assert!(
+        access_request(&server, "HEAD", "/station.mp3", "User-Agent: blocked\r\n")
+            .await?
+            .starts_with(b"HTTP/1.1 403")
+    );
+    assert!(
+        String::from_utf8_lossy(&access_request(&server, "HEAD", "/station.mp3", "").await?)
+            .contains("200 OK")
+    );
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    server.stop().await
+}
+#[tokio::test]
+async fn access_hls_global_policy_only_and_internal_ingest_is_exempt() -> TestResult {
+    let mut settings = config();
+    settings.hls = Some(hls_settings());
+    settings.access = Some(global_access("user_agent_deny=['exact:blocked']")?);
+    settings.mounts[0].access = Some(access_policy("ip_deny=['127.0.0.0/8']")?);
+    settings.mounts[0].source_access = Some(toml::from_str("ip_deny=['127.0.0.0/8']")?);
+    let server = TestServer::start(settings).await?;
+    for method in ["GET", "HEAD"] {
+        assert!(
+            access_request(
+                &server,
+                method,
+                "/hls/test/index.m3u8",
+                "User-Agent: blocked\r\n"
+            )
+            .await?
+            .starts_with(b"HTTP/1.1 403")
+        );
+        // No stream exists; an allowed request reaches the ordinary HLS 404.
+        assert!(
+            access_request(&server, method, "/hls/test/index.m3u8", "")
+                .await?
+                .starts_with(b"HTTP/1.1 404")
+        );
+    }
+    let path = "/internal/v1/hls/streams/acl";
+    let stream = generation(
+        &hls_api(
+            &server,
+            "PUT",
+            path,
+            None,
+            None,
+            None,
+            b"",
+            "User-Agent: blocked\r\n",
+        )
+        .await?,
+    )?;
+    let rendpath = format!("{path}/renditions/aac");
+    let rendition = generation(
+        &hls_api(
+            &server,
+            "PUT",
+            &rendpath,
+            Some(stream),
+            None,
+            Some("application/json"),
+            br#"{"target_duration":3,"window_segments":6,"bandwidth":96000,"codecs":"mp4a.40.2"}"#,
+            "User-Agent: blocked\r\n",
+        )
+        .await?,
+    )?;
+    let segment = include_bytes!("../fixtures/hls/tone-0.ts");
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/segments/0"),
+            Some(stream),
+            Some(rendition),
+            Some("video/mp2t"),
+            segment,
+            "X-HLS-Duration-Ms: 2000\r\nUser-Agent: blocked\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 201")
+    );
+    assert!(
+        hls_api(
+            &server,
+            "PUT",
+            &format!("{rendpath}/publication"),
+            Some(stream),
+            Some(rendition),
+            Some("application/json"),
+            &description(0, 0, 0, false),
+            "User-Agent: blocked\r\n"
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 200")
+    );
+    for path in [
+        "/hls/acl/aac/index.m3u8".to_owned(),
+        format!("/hls/acl/aac/{rendition}-0.ts"),
+    ] {
+        assert!(
+            access_request(&server, "GET", &path, "User-Agent: blocked\r\n")
+                .await?
+                .starts_with(b"HTTP/1.1 403")
+        );
+        assert!(
+            access_request(&server, "HEAD", &path, "")
+                .await?
+                .starts_with(b"HTTP/1.1 200")
+        );
+        let response = access_request(&server, "GET", &path, "").await?;
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        if path.ends_with(".ts") {
+            assert_eq!(response_body(&response)?, segment);
+        }
+    }
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_user_agent_total"),
+        4
+    );
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_ip_total"),
+        0
+    );
+    let response = request(server.admin, b"PUT /internal/v1/hls/streams/acl HTTP/1.1\r\nHost: localhost\r\nUser-Agent: blocked\r\nContent-Length: 0\r\n\r\n").await?;
+    assert!(response.starts_with(b"HTTP/1.1 401"));
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    server.stop().await
+}
+
+fn source_policy(text: &str) -> TestResult<quikcast::config::SourceAccessConfig> {
+    Ok(toml::from_str(text)?)
+}
+#[tokio::test]
+async fn source_access_denied_all_framings_expect_auth_and_resources() -> TestResult {
+    let mut settings = drain_settings();
+    settings.mounts[0].source_access = Some(source_policy(
+        "ip_allow=['127.0.0.0/8']\nip_deny=['127.0.0.1']",
+    )?);
+    let server = TestServer::start(settings).await?;
+    let cases = [
+        ("PUT", "HTTP/1.1", ""),
+        ("SOURCE", "ICE/1.0", ""),
+        ("PUT", "HTTP/1.1", "Expect: 100-continue\r\n"),
+        ("SOURCE", "ICE/1.0", "Expect: 100-continue\r\n"),
+        (
+            "PUT",
+            "HTTP/1.1",
+            "Content-Length: 4096\r\nExpect: 100-continue\r\n",
+        ),
+        (
+            "PUT",
+            "HTTP/1.1",
+            "Transfer-Encoding: chunked\r\nExpect: 100-continue\r\n",
+        ),
+        ("PUT", "HTTP/1.1", "Content-Length: 4096\r\n"),
+        ("PUT", "HTTP/1.1", "Transfer-Encoding: chunked\r\n"),
+    ];
+    for (method, version, extra) in cases {
+        for correct_password in [true, false] {
+            let mut headers = source_head(method, version, extra);
+            if !correct_password {
+                headers = headers.replace(&auth(SECRET), &auth("wrong-password"));
+            }
+            // Send only headers. A denied framed/Expect request must finish without its body.
+            let response = request(server.address, headers.as_bytes()).await?;
+            let text = String::from_utf8_lossy(&response);
+            assert!(text.contains("403 Forbidden"), "{text}");
+            assert!(!text.contains("100 Continue"), "{text}");
+            assert!(!text.to_ascii_lowercase().contains("www-authenticate"));
+            assert_eq!(response_body(&response)?, b"Forbidden\n");
+            for counter in [
+                "active_sources",
+                "source_connections_total",
+                "active_listeners",
+                "listeners_connected_total",
+                "retained_audio_allocation_bytes",
+                "source_auth_duration_seconds_count",
+                "admission_rejections_total",
+                "fallback_listener_admissions_total",
+            ] {
+                assert_eq!(metric(&server.metrics, counter), 0, "{counter}");
+            }
+            let info = management(&server, "GET", "/api/mounts/station.mp3")
+                .await?
+                .1;
+            assert_eq!(
+                management(&server, "GET", "/api/stats").await?.1["authentication_failures"],
+                0
+            );
+            assert!(info["source"].is_null());
+            assert_eq!(info["active_listeners"], 0);
+        }
+    }
+    assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 16);
+    let info = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(info["source_access"]["ip_allow_rules"], 1);
+    assert_eq!(info["source_access"]["ip_deny_rules"], 1);
+    assert!(!info.to_string().contains(SECRET));
+    assert!(!info.to_string().contains("127.0.0.1"));
+    let info = management(&server, "GET", "/api/server").await?.1;
+    assert!(
+        info["capabilities"]
+            .as_array()
+            .ok_or("capabilities missing")?
+            .contains(&serde_json::json!("source-ip-access-control"))
+    );
+    // An ACL on this mount does not block encoder admission to a different mount.
+    let _other = fallback_encoder(&server, "audio/mpeg").await?;
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    server.stop().await
+}
+#[tokio::test]
+async fn source_access_allowed_raw_put_source_auth_and_duplicate() -> TestResult {
+    for (method, version) in [("PUT", "HTTP/1.1"), ("SOURCE", "ICE/1.0")] {
+        let mut settings = drain_settings();
+        settings.mounts[0].source_access = Some(source_policy("ip_allow=['127.0.0.1']")?);
+        let server = TestServer::start(settings).await?;
+        let bad = source_head(method, version, "").replace(&auth(SECRET), &auth("wrong-password"));
+        assert!(
+            String::from_utf8_lossy(&request(server.address, bad.as_bytes()).await?)
+                .contains("401 Unauthorized")
+        );
+        assert_eq!(
+            management(&server, "GET", "/api/stats").await?.1["authentication_failures"],
+            1
+        );
+        assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 0);
+        let mut encoder = source(&server, method, version).await?;
+        assert!(
+            String::from_utf8_lossy(
+                &request(server.address, source_head(method, version, "").as_bytes()).await?
+            )
+            .contains("409 Conflict")
+        );
+        let mut reader = listener(&server).await?;
+        encoder.write_all(&AUDIO[..4096]).await?;
+        let mut received = vec![0; 4096];
+        timeout(Duration::from_secs(2), reader.read_exact(&mut received)).await??;
+        assert_eq!(received, AUDIO[..4096]);
+        assert_eq!(metric(&server.metrics, "active_sources"), 1);
+        assert_eq!(metric(&server.metrics, "source_connections_total"), 1);
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn source_access_allow_miss_put_and_legacy_source() -> TestResult {
+    let mut settings = config();
+    settings.mounts[0].source_access =
+        Some(source_policy("ip_allow=['203.0.113.20','2001:db8::10']")?);
+    let server = TestServer::start(settings).await?;
+    for (method, version) in [("PUT", "HTTP/1.1"), ("SOURCE", "ICE/1.0")] {
+        let response = request(server.address, source_head(method, version, "").as_bytes()).await?;
+        assert!(String::from_utf8_lossy(&response).contains("403 Forbidden"));
+    }
+    assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 2);
+    assert_eq!(
+        metric(&server.metrics, "retained_audio_allocation_bytes"),
+        0
+    );
+    assert_eq!(metric(&server.metrics, "source_connections_total"), 0);
+    server.stop().await
+}
+#[tokio::test]
+async fn source_access_allowed_expect_raw_length_chunked_and_legacy() -> TestResult {
+    for (method, version, framing) in [
+        ("PUT", "HTTP/1.1", "raw"),
+        ("SOURCE", "ICE/1.0", "raw"),
+        ("PUT", "HTTP/1.1", "length"),
+        ("PUT", "HTTP/1.1", "chunked"),
+    ] {
+        let mut settings = config();
+        settings.mounts[0].source_access = Some(source_policy("ip_allow=['127.0.0.0/8']")?);
+        let server = TestServer::start(settings).await?;
+        let framing_header = match framing {
+            "length" => format!("Content-Length: {}\r\n", AUDIO.len()),
+            "chunked" => "Transfer-Encoding: chunked\r\n".into(),
+            _ => String::new(),
+        };
+        let mut encoder = TcpStream::connect(server.address).await?;
+        encoder
+            .write_all(
+                source_head(
+                    method,
+                    version,
+                    &format!("Expect: 100-continue\r\n{framing_header}"),
+                )
+                .as_bytes(),
+            )
+            .await?;
+        assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.1 100"));
+        if framing == "raw" {
+            assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.0 200"));
+        }
+        until(|| metric(&server.metrics, "active_sources") == 1).await?;
+        let mut reader = listener(&server).await?;
+        if framing == "chunked" {
+            encoder
+                .write_all(format!("{:x}\r\n", 4096).as_bytes())
+                .await?;
+        }
+        encoder.write_all(&AUDIO[..4096]).await?;
+        if framing == "chunked" {
+            encoder.write_all(b"\r\n").await?;
+        }
+        let mut received = vec![0; 4096];
+        timeout(Duration::from_secs(2), reader.read_exact(&mut received)).await??;
+        assert_eq!(received, AUDIO[..4096]);
+        if framing == "length" {
+            encoder.write_all(&AUDIO[4096..]).await?;
+        }
+        if framing == "chunked" {
+            encoder.write_all(b"0\r\n\r\n").await?;
+        }
+        if framing != "raw" {
+            assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.1 200"));
+        }
+        assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 0);
+        assert_eq!(metric(&server.metrics, "source_connections_total"), 1);
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn source_access_proxy_resolution_spoofing_mapped_and_ipv6() -> TestResult {
+    for trusted in [true, false] {
+        let mut settings = drain_settings();
+        settings.limits.source_timeout_ms = 10_000;
+        settings.mounts[0].source_access = Some(source_policy(
+            "ip_allow=['203.0.113.0/24','2001:db8::/32']\nip_deny=['203.0.113.9','2001:db8::9']",
+        )?);
+        if trusted {
+            settings.trusted_proxies = vec!["127.0.0.1".into()];
+        }
+        let server = TestServer::start(settings).await?;
+        for (method, version) in [("PUT", "HTTP/1.1"), ("SOURCE", "ICE/1.0")] {
+            for ip in [
+                "203.0.113.8",
+                "::ffff:203.0.113.8",
+                "2001:db8::8",
+                "203.0.113.9",
+                "::ffff:203.0.113.9",
+                "2001:db8::9",
+                "198.51.100.1",
+            ] {
+                let mut encoder = TcpStream::connect(server.address).await?;
+                encoder
+                    .write_all(
+                        source_head(method, version, &format!("X-Forwarded-For: {ip}\r\n"))
+                            .as_bytes(),
+                    )
+                    .await?;
+                let response = head(&mut encoder).await?;
+                let allowed =
+                    trusted && ["203.0.113.8", "::ffff:203.0.113.8", "2001:db8::8"].contains(&ip);
+                assert!(String::from_utf8_lossy(&response).contains(if allowed {
+                    "200 OK"
+                } else {
+                    "403 Forbidden"
+                }));
+                if allowed {
+                    let info = management(&server, "GET", "/api/sources/station.mp3")
+                        .await?
+                        .1;
+                    assert_eq!(
+                        info["connection"]["client_ip"],
+                        if ip.starts_with("::ffff:") {
+                            "203.0.113.8"
+                        } else {
+                            ip
+                        }
+                    );
+                }
+                drop(encoder);
+                until(|| metric(&server.metrics, "active_sources") == 0).await?;
+            }
+        }
+        assert_eq!(
+            metric(&server.metrics, "source_access_denied_ip_total"),
+            if trusted { 8 } else { 14 }
+        );
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn source_access_metadata_listener_and_fallback_are_independent() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.trusted_proxies = vec!["127.0.0.1".into()];
+    settings.mounts[0].source_access = Some(source_policy("ip_deny=['127.0.0.0/8']")?);
+    settings.mounts[1].source_access = Some(source_policy("ip_allow=['203.0.113.20']")?);
+    let server = TestServer::start(settings).await?;
+    assert!(
+        String::from_utf8_lossy(
+            &request(
+                server.address,
+                source_head("PUT", "HTTP/1.1", "").as_bytes()
+            )
+            .await?
+        )
+        .contains("403 Forbidden")
+    );
+    let mut backup = TcpStream::connect(server.address).await?;
+    let headers = source_head("PUT", "HTTP/1.1", "X-Forwarded-For: 203.0.113.20\r\n")
+        .replace("/station.mp3", "/other.mp3")
+        .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")));
+    backup.write_all(headers.as_bytes()).await?;
+    assert!(head(&mut backup).await?.starts_with(b"HTTP/1.0 200"));
+    // Metadata caller's loopback IP would fail backup source allow, but metadata uses credentials.
+    let metadata = format!(
+        "GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=ACL HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",
+        auth(&format!("{SECRET}-other"))
+    );
+    assert!(
+        request(server.address, metadata.as_bytes())
+            .await?
+            .starts_with(b"HTTP/1.1 200")
+    );
+    let mut fallback = listener(&server).await?;
+    let mut direct = access_listener(&server, "/other.mp3", "").await?;
+    backup.write_all(&AUDIO[..4096]).await?;
+    for reader in [&mut fallback, &mut direct] {
+        let mut audio = vec![0; 4096];
+        timeout(Duration::from_secs(2), reader.read_exact(&mut audio)).await??;
+        assert_eq!(audio, AUDIO[..4096]);
+    }
+    assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 1);
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    assert_eq!(metric(&server.metrics, "active_listeners"), 2);
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        1
+    );
+    server.stop().await
+}
+#[tokio::test]
+async fn source_access_drain_wins_before_acl_auth_and_continue() -> TestResult {
+    let mut settings = drain_settings();
+    settings.mounts[0].source_access = Some(source_policy("ip_deny=['127.0.0.1']")?);
+    let server = TestServer::start(settings).await?;
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    for (method, version, extra) in [
+        ("PUT", "HTTP/1.1", ""),
+        ("SOURCE", "ICE/1.0", ""),
+        ("PUT", "HTTP/1.1", "Transfer-Encoding: chunked\r\n"),
+    ] {
+        let response = request(
+            server.address,
+            source_head(method, version, &format!("Expect: 100-continue\r\n{extra}")).as_bytes(),
+        )
+        .await?;
+        assert!(String::from_utf8_lossy(&response).contains("503 Service Unavailable"));
+        assert!(!String::from_utf8_lossy(&response).contains("100 Continue"));
+        assert_eq!(response_body(&response)?, b"Server draining\n");
+    }
+    assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 0);
+    assert_eq!(metric(&server.metrics, "drain_rejections_total"), 3);
+    assert_eq!(metric(&server.metrics, "active_sources"), 0);
     server.stop().await
 }

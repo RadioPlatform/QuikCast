@@ -46,6 +46,8 @@ pub(crate) struct SourceInfo {
 pub(crate) struct MountInfo {
     pub path: String,
     pub fallback: Option<String>,
+    pub access: crate::access::PolicyInfo,
+    pub source_access: crate::source_access::SourcePolicyInfo,
     pub source: Option<SourceInfo>,
     pub active_listeners: usize,
     pub listener_limit: Option<usize>,
@@ -81,6 +83,9 @@ struct ServerInfo {
     state: &'static str,
     drain_started_at: Option<u64>,
     drain_age_ms: Option<u64>,
+    access: crate::access::PolicyInfo,
+    geoip_loaded: bool,
+    mount_access_enabled: bool,
     capabilities: Vec<&'static str>,
     limits: AdmissionLimits,
 }
@@ -396,6 +401,8 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         "icy",
         "management",
         "fallback-mounts",
+        "listener-access-control",
+        "source-ip-access-control",
     ];
     if !runtime.relays.is_empty() {
         capabilities.push("continuous-relays");
@@ -419,6 +426,9 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
             },
             drain_started_at: drain.map(|d| d.started_at),
             drain_age_ms: drain.map(|d| d.age_ms),
+            access: runtime.access.global.info(),
+            geoip_loaded: runtime.access.geoip_loaded(),
+            mount_access_enabled: runtime.mounts.values().any(|m| m.access.enabled()),
             capabilities,
             limits: AdmissionLimits {
                 max_connections: runtime.limits.max_connections,
@@ -724,6 +734,8 @@ mod tests {
                 secret: Some("source-test-secret-0123456789".into()),
                 secret_file: None,
                 listener_limit: Some(3),
+                access: None,
+                source_access: None,
             }],
             ..Config::default()
         })?

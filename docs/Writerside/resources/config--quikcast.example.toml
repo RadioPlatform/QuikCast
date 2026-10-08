@@ -10,6 +10,13 @@ log_filter = "quikcast=info"
 # [management]
 # token_file = "secrets/management-token"
 
+# Optional global listener restrictions; see the listener-access operator guide.
+# [access]
+# ip_deny = ["203.0.113.0/24"]
+# user_agent_deny = ["exact:blocked-client"]
+# geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
+# countries_allow = ["GH", "NG"]
+
 [limits]
 ring_bytes = 4194304
 ring_entries = 4096
@@ -29,6 +36,8 @@ shutdown_timeout_ms = 10000
 
 [[mounts]]
 path = "/radio.mp3"
+# fallback = "/backup" # Optional: target must also have a configured [[mounts]] entry.
+# At most eight mounts per chain; existing listeners stay on their serving generation.
 username = "source"
 secret_file = "secrets/radio-source"
 listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.
@@ -49,6 +58,11 @@ listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited l
 
 # Optional continuous relay, dedicated to a configured mount above.
 # Encoder claims on that mount reject even while the relay is stopped.
+# Optional IP-only encoder restriction for the preceding mount; credentials still apply.
+# [mounts.source_access]
+# ip_allow = ["127.0.0.1", "::1"]
+# ip_deny = ["203.0.113.0/24"]
+
 [[relays]]
 mount = "/f5"
 url = "http://152.53.111.31:8000/lofi"

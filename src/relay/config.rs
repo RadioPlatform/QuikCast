@@ -254,6 +254,8 @@ mod tests {
             secret: Some("0123456789abcdef".into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         });
         validate(&config)?;
         config.relays.push(config.relays[0].clone());

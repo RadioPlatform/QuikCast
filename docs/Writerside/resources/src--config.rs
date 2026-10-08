@@ -7,7 +7,9 @@ pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
+pub use crate::access::{AccessConfig, AccessPolicyConfig};
 pub use crate::relay::config::RelayConfig;
+pub use crate::source_access::SourceAccessConfig;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -21,6 +23,7 @@ pub struct Config {
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
     pub trusted_proxies: Vec<String>,
+    pub access: Option<AccessConfig>,
 }
 
 impl Default for Config {
@@ -35,6 +38,7 @@ impl Default for Config {
             hls: None,
             management: None,
             trusted_proxies: Vec::new(),
+            access: None,
         }
     }
 }
@@ -85,12 +89,18 @@ impl Default for Limits {
 #[serde(deny_unknown_fields)]
 pub struct MountConfig {
     pub path: String,
+    /// Canonical configured continuous mount used when this mount is unavailable.
+    pub fallback: Option<String>,
     #[serde(default = "source_username")]
     pub username: String,
     pub secret: Option<String>,
     pub secret_file: Option<std::path::PathBuf>,
     /// None inherits the global per-mount default; zero means unlimited locally.
     pub listener_limit: Option<usize>,
+    #[serde(default)]
+    pub access: Option<AccessPolicyConfig>,
+    #[serde(default)]
+    pub source_access: Option<SourceAccessConfig>,
 }
 
 fn source_username() -> String {
@@ -132,6 +142,11 @@ impl Config {
                     *file = parent.join(&*file);
                 }
             }
+        }
+        if let (Some(parent), Some(access)) = (path.parent(), &mut config.access)
+            && let Some(file) = &mut access.geoip_database
+        {
+            *file = parent.join(&*file);
         }
         Ok(config)
     }
@@ -215,7 +230,9 @@ impl Config {
                         2 * CHUNK_BYTES
                             + crate::icy::MAX_BLOCK
                             + crate::media::MAX_HEADERS.max(l.flac_initialization_bytes)
-                            + 4096,
+                            + 4096
+                            // Requested identity is retained alongside the serving path.
+                            + 2048,
                     )
                     .and_then(|listeners| v.checked_add(listeners))
             });
@@ -253,6 +270,7 @@ impl Config {
                 ));
             }
         }
+        crate::fallback::chains(&self.mounts)?;
         Ok(())
     }
 }
@@ -285,10 +303,13 @@ mod tests {
         Config {
             mounts: vec![MountConfig {
                 path: "/radio.mp3".into(),
+                fallback: None,
                 username: "source".into(),
                 secret: Some("0123456789abcdef".into()),
                 secret_file: None,
                 listener_limit: None,
+                access: None,
+                source_access: None,
             }],
             ..Config::default()
         }
@@ -298,10 +319,13 @@ mod tests {
         let mut config = Config::default();
         config.mounts.push(MountConfig {
             path: "/flac".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some("0123456789abcdef".into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         });
         config.validate()?;
         for limit in [0, 41, 256 * 1024 + 1, usize::MAX] {
@@ -331,10 +355,13 @@ mod tests {
         config.mounts[0].path = "/radio.mp3".into();
         config.mounts.push(MountConfig {
             path: "/radio.mp3".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some("different-secret-0123456789".into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         });
         assert!(config.validate().is_err());
         config.mounts.pop();

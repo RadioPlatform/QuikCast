@@ -24,6 +24,14 @@ pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error
     }
     runtime.lifecycle.admit()?;
     let mount = runtime.mounts.get(&head.path).ok_or(Error::NotFound)?;
+    if let Err(reason) = mount.source_access.evaluate(head.connection.client_ip) {
+        runtime
+            .metrics
+            .source_access_denied_ip
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tracing::debug!(mount = %head.path, ?reason, "source access rejected");
+        return Err(Error::SourceAccessDenied);
+    }
     let start = Instant::now();
     let authenticated = mount.credential.accepts(head.headers.get(AUTHORIZATION));
     runtime.metrics.auth_duration(start.elapsed());
@@ -143,5 +151,68 @@ pub(crate) async fn framed(
             lease.reason = failure_reason(&error);
             return Err(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod source_access_tests {
+    use super::*;
+    use crate::{config::Config, protocol::parse, server::Server};
+    use std::sync::atomic::Ordering;
+    #[test]
+    fn denied_ingest_has_no_authentication_generation_or_media_resources()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config: Config = toml::from_str(
+            "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.source_access]\nip_allow=['192.0.2.0/24']\nip_deny=['192.0.2.10']",
+        )?;
+        let server = Server::new(config)?;
+        let runtime = &server.runtime;
+        let mount = runtime.mounts.get("/radio").ok_or(Error::NotFound)?;
+        for media in ["audio/mpeg", "audio/aac", "audio/ogg", "audio/flac"] {
+            let mut head = parse(
+                format!("PUT /radio HTTP/1.1\r\nHost: x\r\nContent-Type: {media}\r\n\r\n")
+                    .as_bytes(),
+            )?;
+            head.connection.client_ip = Some("192.0.2.10".parse()?);
+            for _ in 0..3 {
+                assert!(matches!(
+                    admit(&head, runtime),
+                    Err(Error::SourceAccessDenied)
+                ));
+                assert!(mount.snapshot()?.source.is_none());
+                assert_eq!(mount.snapshot()?.active_listeners, 0);
+                assert_eq!(runtime.metrics.active_sources.load(Ordering::Relaxed), 0);
+                assert_eq!(
+                    runtime.metrics.source_connections.load(Ordering::Relaxed),
+                    0
+                );
+                assert_eq!(runtime.metrics.audio_allocated.load(Ordering::Relaxed), 0);
+            }
+        }
+        let snapshot = runtime.metrics.render(true);
+        assert_eq!(
+            runtime
+                .metrics
+                .authentication_failures
+                .load(Ordering::Relaxed),
+            0
+        );
+        assert!(snapshot.contains("source_auth_duration_seconds_count 0\n"));
+        assert_eq!(
+            runtime
+                .metrics
+                .source_access_denied_ip
+                .load(Ordering::Relaxed),
+            12
+        );
+        let mut head = parse(b"PUT /radio HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic c291cmNlOjAxMjM0NTY3ODlhYmNkZWY=\r\n\r\n")?;
+        head.connection.client_ip = Some("192.0.2.11".parse()?);
+        let lease = admit(&head, runtime)?;
+        // No failed ACL attempt advanced the source generation or exhausted either slot.
+        assert_eq!(lease.generation.id, 1);
+        drop(lease);
+        assert!(mount.snapshot()?.source.is_none());
+        assert_eq!(runtime.metrics.audio_allocated.load(Ordering::Relaxed), 0);
+        Ok(())
     }
 }

@@ -1,0 +1,866 @@
+//! Immutable, bounded listener policy. No request-time file or network I/O.
+use crate::{
+    client::{Network, canonical_ip, parse_access_networks},
+    config::Config,
+    error::Error,
+};
+use serde::{Deserialize, Serialize};
+use std::{net::IpAddr, path::PathBuf};
+
+pub(crate) const MAX_RULES: usize = 256;
+pub(crate) const MAX_UA_RULE_BYTES: usize = 256;
+const COUNTRY_CODES: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AccessPolicyConfig {
+    pub ip_allow: Vec<String>,
+    pub ip_deny: Vec<String>,
+    pub user_agent_allow: Vec<String>,
+    pub user_agent_deny: Vec<String>,
+    pub countries_allow: Vec<String>,
+    pub countries_deny: Vec<String>,
+}
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AccessConfig {
+    pub geoip_database: Option<PathBuf>,
+    #[serde(flatten)]
+    pub policy: AccessPolicyConfig,
+}
+#[derive(Default)]
+pub(crate) struct Policy {
+    ip_allow: Vec<Network>,
+    ip_deny: Vec<Network>,
+    ua_allow: Vec<UaRule>,
+    ua_deny: Vec<UaRule>,
+    country_allow: Vec<[u8; 2]>,
+    country_deny: Vec<[u8; 2]>,
+}
+#[derive(PartialEq, Eq)]
+enum UaRule {
+    Exact(String),
+    Prefix(String),
+    Substring(String),
+}
+impl UaRule {
+    fn matches(&self, ua: &str) -> bool {
+        match self {
+            Self::Exact(v) => ua == v,
+            Self::Prefix(v) => ua.starts_with(v),
+            Self::Substring(v) => ua.contains(v),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Denial {
+    IpDenied,
+    IpNotAllowed,
+    CountryDenied,
+    CountryNotAllowed,
+    CountryUnknown,
+    CountryLookupError,
+    UserAgentDenied,
+    UserAgentNotAllowed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Country {
+    Found([u8; 2]),
+    Unknown,
+    Local,
+    LookupError,
+}
+#[derive(Serialize)]
+pub(crate) struct PolicyInfo {
+    ip_allow_rules: usize,
+    ip_deny_rules: usize,
+    user_agent_allow_rules: usize,
+    user_agent_deny_rules: usize,
+    countries_allow: Vec<String>,
+    countries_deny: Vec<String>,
+}
+fn invalid(field: &str, detail: &str) -> Error {
+    Error::AccessConfiguration(format!("{field}: {detail}"))
+}
+fn country_code(s: &str) -> Option<[u8; 2]> {
+    if s.len() == 2 && COUNTRY_CODES.split_ascii_whitespace().any(|code| code == s) {
+        Some([s.as_bytes()[0], s.as_bytes()[1]])
+    } else {
+        None
+    }
+}
+fn unique<T: PartialEq>(values: impl Iterator<Item = Result<T, Error>>) -> Result<Vec<T>, Error> {
+    let mut result = Vec::new();
+    for value in values {
+        let value = value?;
+        if !result.contains(&value) {
+            result.push(value);
+        }
+    }
+    Ok(result)
+}
+impl Policy {
+    pub(crate) fn build(config: Option<&AccessPolicyConfig>, scope: &str) -> Result<Self, Error> {
+        let Some(c) = config else {
+            return Ok(Self::default());
+        };
+        for (field, values, max) in [
+            ("ip_allow", &c.ip_allow, MAX_RULES),
+            ("ip_deny", &c.ip_deny, MAX_RULES),
+            ("user_agent_allow", &c.user_agent_allow, MAX_RULES),
+            ("user_agent_deny", &c.user_agent_deny, MAX_RULES),
+            ("countries_allow", &c.countries_allow, 249),
+            ("countries_deny", &c.countries_deny, 249),
+        ] {
+            if values.len() > max {
+                return Err(invalid(&format!("{scope}.{field}"), "list bound exceeded"));
+            }
+        }
+        let uas = |values: &[String], field: &str| {
+            unique(values.iter().map(|v| {
+                let error = || {
+                    invalid(
+                        &format!("{scope}.{field}"),
+                        "expected exact:, prefix:, or substring: with 1..=256 value bytes",
+                    )
+                };
+                let (mode, value) = v.split_once(':').ok_or_else(error)?;
+                if value.is_empty()
+                    || value.len() > MAX_UA_RULE_BYTES
+                    || value.chars().any(char::is_control)
+                {
+                    return Err(error());
+                }
+                match mode {
+                    "exact" => Ok(UaRule::Exact(value.into())),
+                    "prefix" => Ok(UaRule::Prefix(value.into())),
+                    "substring" => Ok(UaRule::Substring(value.into())),
+                    _ => Err(error()),
+                }
+            }))
+        };
+        let countries = |values: &[String], field: &str| {
+            unique(values.iter().map(|v| {
+                country_code(&v.to_ascii_uppercase()).ok_or_else(|| {
+                    invalid(
+                        &format!("{scope}.{field}"),
+                        &format!("invalid ISO alpha-2 country {v:?}"),
+                    )
+                })
+            }))
+        };
+        Ok(Self {
+            ip_allow: parse_access_networks(&c.ip_allow, &format!("{scope}.ip_allow"))?,
+            ip_deny: parse_access_networks(&c.ip_deny, &format!("{scope}.ip_deny"))?,
+            ua_allow: uas(&c.user_agent_allow, "user_agent_allow")?,
+            ua_deny: uas(&c.user_agent_deny, "user_agent_deny")?,
+            country_allow: countries(&c.countries_allow, "countries_allow")?,
+            country_deny: countries(&c.countries_deny, "countries_deny")?,
+        })
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        !self.ip_allow.is_empty()
+            || !self.ip_deny.is_empty()
+            || !self.ua_allow.is_empty()
+            || !self.ua_deny.is_empty()
+            || self.needs_country()
+    }
+    fn needs_country(&self) -> bool {
+        !self.country_allow.is_empty() || !self.country_deny.is_empty()
+    }
+    pub(crate) fn info(&self) -> PolicyInfo {
+        let codes = |values: &[[u8; 2]]| {
+            values
+                .iter()
+                .map(|c| String::from_utf8_lossy(c).into_owned())
+                .collect()
+        };
+        PolicyInfo {
+            ip_allow_rules: self.ip_allow.len(),
+            ip_deny_rules: self.ip_deny.len(),
+            user_agent_allow_rules: self.ua_allow.len(),
+            user_agent_deny_rules: self.ua_deny.len(),
+            countries_allow: codes(&self.country_allow),
+            countries_deny: codes(&self.country_deny),
+        }
+    }
+    fn evaluate(
+        &self,
+        ip: IpAddr,
+        ua: Option<&str>,
+        lookup: &mut impl FnMut() -> Country,
+    ) -> Result<(), Denial> {
+        if self.ip_deny.iter().any(|n| n.contains(ip)) {
+            return Err(Denial::IpDenied);
+        }
+        if !self.ip_allow.is_empty() && !self.ip_allow.iter().any(|n| n.contains(ip)) {
+            return Err(Denial::IpNotAllowed);
+        }
+        if self.needs_country() {
+            let country = lookup();
+            if let Country::Found(code) = country {
+                if self.country_deny.contains(&code) {
+                    return Err(Denial::CountryDenied);
+                }
+                if !self.country_allow.is_empty() && !self.country_allow.contains(&code) {
+                    return Err(Denial::CountryNotAllowed);
+                }
+            } else {
+                // Genuine runtime corruption fails closed even for deny-only policy.
+                if country == Country::LookupError {
+                    return Err(Denial::CountryLookupError);
+                }
+                if !self.country_allow.is_empty() {
+                    return Err(Denial::CountryUnknown);
+                }
+            }
+        }
+        if ua.is_some_and(|ua| self.ua_deny.iter().any(|r| r.matches(ua))) {
+            return Err(Denial::UserAgentDenied);
+        }
+        if !self.ua_allow.is_empty()
+            && !ua.is_some_and(|ua| self.ua_allow.iter().any(|r| r.matches(ua)))
+        {
+            return Err(Denial::UserAgentNotAllowed);
+        }
+        Ok(())
+    }
+}
+pub(crate) struct Access {
+    pub(crate) global: Policy,
+    reader: Option<maxminddb::Reader<Vec<u8>>>,
+}
+impl Access {
+    pub(crate) fn build(config: &Config) -> Result<Self, Error> {
+        let global = Policy::build(config.access.as_ref().map(|a| &a.policy), "access")?;
+        let needs_country = global.needs_country()
+            || config.mounts.iter().any(|m| {
+                m.access
+                    .as_ref()
+                    .is_some_and(|p| !p.countries_allow.is_empty() || !p.countries_deny.is_empty())
+            });
+        let reader = config
+            .access
+            .as_ref()
+            .and_then(|a| a.geoip_database.as_ref())
+            .map(|path| {
+                // Bound the startup allocation; runtime reads only immutable owned bytes.
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)
+                    .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+                    .map_err(|e| {
+                        invalid(
+                            "access.geoip_database",
+                            &format!("cannot read database: {e}"),
+                        )
+                    })?;
+                if bytes.len() > 128 * 1024 * 1024 {
+                    return Err(invalid("access.geoip_database", "database exceeds 128 MiB"));
+                }
+                let reader = maxminddb::Reader::from_source(bytes)
+                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
+                reader
+                    .verify()
+                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
+                // Validate actual country schema, not only the advertised database type.
+                let mut found = false;
+                for (index, record) in reader
+                    .networks(Default::default())
+                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?
+                    .enumerate()
+                {
+                    if index >= 2_000_000 {
+                        return Err(invalid(
+                            "access.geoip_database",
+                            "country validation exceeds 2 million networks",
+                        ));
+                    }
+                    let record =
+                        record.map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
+                    let code: Option<&str> = record
+                        .decode_path(&maxminddb::path!["country", "iso_code"])
+                        .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
+                    if let Some(code) = code {
+                        if country_code(code).is_none() {
+                            return Err(invalid(
+                                "access.geoip_database",
+                                "invalid country.iso_code",
+                            ));
+                        }
+                        found = true;
+                    }
+                }
+                if !found {
+                    return Err(invalid(
+                        "access.geoip_database",
+                        "database has no country.iso_code records",
+                    ));
+                }
+                Ok(reader)
+            })
+            .transpose()?;
+        if needs_country && reader.is_none() {
+            return Err(invalid(
+                "access.geoip_database",
+                "country rules require a usable shared database",
+            ));
+        }
+        Ok(Self { global, reader })
+    }
+    pub(crate) fn geoip_loaded(&self) -> bool {
+        self.reader.is_some()
+    }
+    fn lookup(&self, ip: IpAddr) -> Country {
+        if local(ip) {
+            return Country::Local;
+        }
+        let Some(reader) = &self.reader else {
+            return Country::Unknown;
+        };
+        match reader
+            .lookup(ip)
+            .and_then(|r| r.decode_path::<&str>(&maxminddb::path!["country", "iso_code"]))
+        {
+            Ok(Some(code)) => country_code(code)
+                .map(Country::Found)
+                .unwrap_or(Country::LookupError),
+            Ok(None) => Country::Unknown,
+            Err(_) => Country::LookupError,
+        }
+    }
+    pub(crate) fn evaluate(
+        &self,
+        ip: IpAddr,
+        ua: Option<&str>,
+        mount: Option<&Policy>,
+    ) -> Result<(), Denial> {
+        self.evaluate_with_lookup(ip, ua, mount, || self.lookup(ip))
+    }
+    fn evaluate_with_lookup(
+        &self,
+        ip: IpAddr,
+        ua: Option<&str>,
+        mount: Option<&Policy>,
+        mut resolve: impl FnMut() -> Country,
+    ) -> Result<(), Denial> {
+        let mut cached = None;
+        let mut lookup = || *cached.get_or_insert_with(&mut resolve);
+        self.global.evaluate(ip, ua, &mut lookup)?;
+        if let Some(mount) = mount {
+            mount.evaluate(ip, ua, &mut lookup)?;
+        }
+        Ok(())
+    }
+}
+fn local(ip: IpAddr) -> bool {
+    match canonical_ip(ip) {
+        IpAddr::V4(ip) => {
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || ip.octets()[0] == 0
+                || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]))
+        }
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    fn policy(text: &str) -> Result<Policy, Error> {
+        Policy::build(
+            Some(&toml::from_str::<AccessPolicyConfig>(text)?),
+            "test.access",
+        )
+    }
+    fn decision(
+        text: &str,
+        ip: &str,
+        ua: Option<&str>,
+    ) -> Result<Result<(), Denial>, Box<dyn std::error::Error>> {
+        Ok(policy(text)?.evaluate(canonical_ip(ip.parse()?), ua, &mut || Country::Unknown))
+    }
+    fn geo_config(text: &str) -> Result<Config, Error> {
+        let access = AccessConfig {
+            geoip_database: Some(PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/fixtures/geoip/GeoIP2-Country-Test.mmdb"
+            ))),
+            policy: toml::from_str(text)?,
+        };
+        Ok(Config {
+            access: Some(access),
+            ..Default::default()
+        })
+    }
+    #[test]
+    fn ip_exact_and_cidr_v4_v6_allow_deny() -> TestResult {
+        for (rule, hit, miss) in [
+            ("203.0.113.8", "203.0.113.8", "203.0.113.9"),
+            ("203.0.113.0/24", "203.0.113.8", "203.0.114.8"),
+            ("2001:db8::1", "2001:db8::1", "2001:db8::2"),
+            ("2001:db8::/32", "2001:db8:12::1", "2001:db9::1"),
+            ("0.0.0.0/0", "1.2.3.4", "2001:db8::1"),
+            ("::/0", "2001:db8::1", "1.2.3.4"),
+        ] {
+            assert_eq!(
+                decision(&format!("ip_deny = [\"{rule}\"]"), hit, None)?,
+                Err(Denial::IpDenied)
+            );
+            assert_eq!(
+                decision(&format!("ip_deny = [\"{rule}\"]"), miss, None)?,
+                Ok(())
+            );
+            assert_eq!(
+                decision(&format!("ip_allow = [\"{rule}\"]"), hit, None)?,
+                Ok(())
+            );
+            assert_eq!(
+                decision(&format!("ip_allow = [\"{rule}\"]"), miss, None)?,
+                Err(Denial::IpNotAllowed)
+            );
+        }
+        assert_eq!(
+            decision(
+                "ip_allow=['203.0.113.8']\nip_deny=['203.0.113.0/24']",
+                "203.0.113.8",
+                None
+            )?,
+            Err(Denial::IpDenied)
+        );
+        assert_eq!(decision("", "203.0.113.8", None)?, Ok(()));
+        Ok(())
+    }
+    #[test]
+    fn mapped_addresses_and_normalized_duplicates() -> TestResult {
+        assert_eq!(
+            decision("ip_deny=['192.0.2.0/24']", "::ffff:192.0.2.1", None)?,
+            Err(Denial::IpDenied)
+        );
+        assert_eq!(
+            decision("ip_deny=['::ffff:192.0.2.0/120']", "192.0.2.1", None)?,
+            Err(Denial::IpDenied)
+        );
+        let p = policy("ip_allow=['192.0.2.1/24','192.0.2.0/24','::ffff:192.0.2.0/120']")?;
+        assert_eq!(p.ip_allow.len(), 1);
+        assert!(policy("ip_allow=['::ffff:192.0.2.0/95']").is_err());
+        Ok(())
+    }
+    #[test]
+    fn invalid_ip_and_prefix_config() {
+        for ip in [
+            "999.1.1.1",
+            "10.0.0.0/99",
+            "hello",
+            "2001::db8::1",
+            "::/129",
+            "1.2.3.4/",
+            "1.2.3.4/24/2",
+            "1.2.3.4/-1",
+        ] {
+            assert!(policy(&format!("ip_allow=['{ip}']")).is_err(), "{ip}");
+        }
+    }
+    #[test]
+    fn user_agent_modes_case_and_missing() -> TestResult {
+        for (rule, hit, miss) in [
+            ("exact:bad-monitor", "bad-monitor", "bad-monitor/1"),
+            ("prefix:curl/", "curl/8.0", "Curl/8.0"),
+            (
+                "substring:python-requests",
+                "test python-requests/1",
+                "Python-Requests/1",
+            ),
+        ] {
+            assert_eq!(
+                decision(&format!("user_agent_deny=['{rule}']"), "1.2.3.4", Some(hit))?,
+                Err(Denial::UserAgentDenied)
+            );
+            assert_eq!(
+                decision(
+                    &format!("user_agent_deny=['{rule}']"),
+                    "1.2.3.4",
+                    Some(miss)
+                )?,
+                Ok(())
+            );
+            assert_eq!(
+                decision(
+                    &format!("user_agent_allow=['{rule}']"),
+                    "1.2.3.4",
+                    Some(hit)
+                )?,
+                Ok(())
+            );
+            assert_eq!(
+                decision(
+                    &format!("user_agent_allow=['{rule}']"),
+                    "1.2.3.4",
+                    Some(miss)
+                )?,
+                Err(Denial::UserAgentNotAllowed)
+            );
+            assert_eq!(
+                decision(&format!("user_agent_allow=['{rule}']"), "1.2.3.4", None)?,
+                Err(Denial::UserAgentNotAllowed)
+            );
+            assert_eq!(
+                decision(&format!("user_agent_deny=['{rule}']"), "1.2.3.4", None)?,
+                Ok(())
+            );
+        }
+        assert_eq!(
+            decision(
+                "user_agent_allow=['prefix:curl/']\nuser_agent_deny=['substring:curl']",
+                "1.2.3.4",
+                Some("curl/8")
+            )?,
+            Err(Denial::UserAgentDenied)
+        );
+        // Use the entire parsed header, not the 256-character inspection copy.
+        assert_eq!(
+            decision(
+                "user_agent_deny=['substring:blocked']",
+                "1.2.3.4",
+                Some(&format!("{}blocked", "x".repeat(300)))
+            )?,
+            Err(Denial::UserAgentDenied)
+        );
+        Ok(())
+    }
+    #[test]
+    fn malformed_ua_and_all_list_bounds() -> TestResult {
+        for rule in ["curl", "regex:.*", "EXACT:curl", "exact:"] {
+            assert!(policy(&format!("user_agent_allow=['{rule}']")).is_err());
+        }
+        assert!(policy(&format!("user_agent_deny=['exact:{}']", "x".repeat(257))).is_err());
+        for field in [
+            "ip_allow",
+            "ip_deny",
+            "user_agent_allow",
+            "user_agent_deny",
+            "countries_allow",
+            "countries_deny",
+        ] {
+            let value = if field.starts_with("ip_") {
+                "1.2.3.4"
+            } else if field.starts_with("countries") {
+                "GH"
+            } else {
+                "exact:curl"
+            };
+            let max = if field.starts_with("countries") {
+                249
+            } else {
+                MAX_RULES
+            };
+            assert!(
+                policy(&format!(
+                    "{field}=[{}]",
+                    vec![format!("'{value}'"); max + 1].join(",")
+                ))
+                .is_err()
+            );
+        }
+        assert_eq!(
+            policy("user_agent_allow=['exact:curl','exact:curl']")?
+                .ua_allow
+                .len(),
+            1
+        );
+        Ok(())
+    }
+    #[test]
+    fn country_validation_and_normalization() -> TestResult {
+        let p = policy("countries_allow=['gh','GH','ng']")?;
+        assert_eq!(p.country_allow, vec![*b"GH", *b"NG"]);
+        for code in ["USA", "G", "1A", "ZZ", "Å", ""] {
+            assert!(policy(&format!("countries_deny=['{code}']")).is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn real_mmdb_country_semantics_ipv4_ipv6() -> TestResult {
+        let access = Access::build(&geo_config("countries_allow=['gb']")?)?;
+        assert_eq!(
+            access.lookup("81.2.69.160".parse()?),
+            Country::Found(*b"GB")
+        );
+        assert_eq!(
+            access.lookup("2001:218::1".parse()?),
+            Country::Found(*b"JP")
+        );
+        for (rules, ip, expected) in [
+            ("countries_allow=['GB']", "81.2.69.160", Ok(())),
+            (
+                "countries_deny=['GB']",
+                "81.2.69.160",
+                Err(Denial::CountryDenied),
+            ),
+            (
+                "countries_allow=['GH']",
+                "81.2.69.160",
+                Err(Denial::CountryNotAllowed),
+            ),
+            ("countries_deny=['GH']", "81.2.69.160", Ok(())),
+            ("countries_allow=['JP']", "2001:218::1", Ok(())),
+            (
+                "countries_deny=['JP']",
+                "2001:218::1",
+                Err(Denial::CountryDenied),
+            ),
+            (
+                "countries_allow=['GB']\ncountries_deny=['GB']",
+                "81.2.69.160",
+                Err(Denial::CountryDenied),
+            ),
+        ] {
+            assert_eq!(
+                Access::build(&geo_config(rules)?)?.evaluate(ip.parse()?, None, None),
+                expected
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn unknown_local_and_runtime_failure_semantics() -> TestResult {
+        for ip in [
+            "192.0.2.1",
+            "10.1.2.3",
+            "127.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "100.64.0.1",
+        ] {
+            let allow = Access::build(&geo_config("countries_allow=['GB']")?)?;
+            let deny = Access::build(&geo_config("countries_deny=['GB']")?)?;
+            assert_eq!(
+                allow.evaluate(ip.parse()?, None, None),
+                Err(Denial::CountryUnknown)
+            );
+            assert_eq!(deny.evaluate(ip.parse()?, None, None), Ok(()));
+            assert_eq!(
+                allow.lookup(ip.parse()?),
+                if ip == "192.0.2.1" {
+                    Country::Unknown
+                } else {
+                    Country::Local
+                }
+            );
+        }
+        let p = policy("ip_allow=['10.0.0.0/8']\ncountries_allow=['GB']")?;
+        assert_eq!(
+            p.evaluate("10.1.2.3".parse()?, None, &mut || Country::Local),
+            Err(Denial::CountryUnknown)
+        );
+        for rules in ["countries_allow=['GB']", "countries_deny=['GB']"] {
+            assert_eq!(
+                policy(rules)?.evaluate("1.2.3.4".parse()?, None, &mut || Country::LookupError),
+                Err(Denial::CountryLookupError)
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn missing_corrupt_and_wrong_schema_database() -> TestResult {
+        let mut c = geo_config("countries_allow=['GB']")?;
+        let a = c.access.as_mut().ok_or("missing config")?;
+        a.geoip_database = None;
+        assert!(Access::build(&c).is_err());
+        c.access.as_mut().ok_or("missing config")?.geoip_database =
+            Some("/nonexistent/quikcast.mmdb".into());
+        assert!(Access::build(&c).is_err());
+        let temp =
+            std::env::temp_dir().join(format!("quikcast-corrupt-{}.mmdb", std::process::id()));
+        std::fs::write(&temp, b"not an mmdb")?;
+        c.access.as_mut().ok_or("missing config")?.geoip_database = Some(temp.clone());
+        assert!(Access::build(&c).is_err());
+        let mut bytes = include_bytes!("../fixtures/geoip/GeoIP2-Country-Test.mmdb").to_vec();
+        for index in 0..bytes.len() - 7 {
+            if &bytes[index..index + 7] == b"country" {
+                bytes[index] = b'x';
+            }
+        }
+        std::fs::write(&temp, &bytes)?;
+        let reader = maxminddb::Reader::from_source(bytes)?;
+        reader.verify()?;
+        assert!(Access::build(&c).is_err());
+        let mut corrupt = include_bytes!("../fixtures/geoip/GeoIP2-Country-Test.mmdb").to_vec();
+        corrupt[0..6].fill(255);
+        std::fs::write(&temp, corrupt)?;
+        assert!(Access::build(&c).is_err());
+        std::fs::remove_file(temp)?;
+        Ok(())
+    }
+    #[test]
+    fn reader_survives_file_removal_and_is_shared_read_safe() -> TestResult {
+        let mut c = geo_config("countries_allow=['GB']")?;
+        let path =
+            std::env::temp_dir().join(format!("quikcast-open-once-{}.mmdb", std::process::id()));
+        std::fs::write(
+            &path,
+            include_bytes!("../fixtures/geoip/GeoIP2-Country-Test.mmdb"),
+        )?;
+        c.access.as_mut().ok_or("missing config")?.geoip_database = Some(path.clone());
+        let access = Access::build(&c)?;
+        std::fs::remove_file(path)?;
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let access = &access;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        assert_eq!(
+                            access.evaluate(IpAddr::from([81, 2, 69, 160]), None, None),
+                            Ok(())
+                        );
+                    }
+                });
+            }
+        });
+        Ok(())
+    }
+    #[test]
+    fn global_mount_composition_and_lookup_reuse() -> TestResult {
+        for (global, mount, ua, expected) in [
+            (
+                "ip_allow=['81.2.69.0/24']",
+                "user_agent_allow=['exact:radio']",
+                Some("radio"),
+                Ok(()),
+            ),
+            (
+                "ip_deny=['81.2.69.0/24']",
+                "ip_allow=['81.2.69.0/24']",
+                None,
+                Err(Denial::IpDenied),
+            ),
+            (
+                "ip_allow=['81.2.69.0/24']",
+                "user_agent_allow=['exact:radio']",
+                None,
+                Err(Denial::UserAgentNotAllowed),
+            ),
+            (
+                "user_agent_allow=['exact:radio']",
+                "countries_allow=['GB']",
+                Some("radio"),
+                Ok(()),
+            ),
+            (
+                "countries_allow=['GB']",
+                "countries_deny=['GB']",
+                None,
+                Err(Denial::CountryDenied),
+            ),
+        ] {
+            let access = Access::build(&geo_config(global)?)?;
+            let mount = policy(mount)?;
+            assert_eq!(
+                access.evaluate("81.2.69.160".parse()?, ua, Some(&mount)),
+                expected
+            );
+        }
+        let access = Access::build(&geo_config("countries_allow=['GB']")?)?;
+        assert_eq!(access.evaluate("81.2.69.160".parse()?, None, None), Ok(()));
+        let p = policy("ip_deny=['1.2.3.4']\ncountries_allow=['GB']")?;
+        assert_eq!(
+            p.evaluate("1.2.3.4".parse()?, None, &mut || panic!(
+                "lookup must not run after IP denial"
+            )),
+            Err(Denial::IpDenied)
+        );
+        // Exercise the actual request evaluator with a counted lookup.
+        let p = policy("countries_allow=['GB']")?;
+        let mut calls = 0;
+        assert_eq!(
+            access.evaluate_with_lookup("81.2.69.160".parse()?, None, Some(&p), || {
+                calls += 1;
+                Country::Found(*b"GB")
+            }),
+            Ok(())
+        );
+        assert_eq!(calls, 1);
+        Ok(())
+    }
+    #[test]
+    fn mount_policy_validation_and_country_database_required_before_bind() -> TestResult {
+        for fields in [
+            "ip_deny=['999.1.1.1']",
+            "user_agent_deny=['regex:.*']",
+            "countries_allow=['ZZ']",
+            "countries_allow=['GB']",
+        ] {
+            let c: Config = toml::from_str(&format!(
+                "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\n{fields}"
+            ))?;
+            assert!(crate::server::Server::new(c).is_err());
+        }
+        let c: Config = toml::from_str(
+            "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\nip_allow=['127.0.0.1']",
+        )?;
+        assert!(crate::server::Server::new(c).is_ok());
+        Ok(())
+    }
+    #[test]
+    fn database_path_resolves_beside_configuration() -> TestResult {
+        let dir = std::env::temp_dir().join(format!("quikcast-relative-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("country.mmdb"),
+            include_bytes!("../fixtures/geoip/GeoIP2-Country-Test.mmdb"),
+        )?;
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[access]\ngeoip_database='country.mmdb'\n[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\ncountries_allow=['GB']",
+        )?;
+        let c = Config::load(&path)?;
+        assert_eq!(
+            c.access.as_ref().and_then(|a| a.geoip_database.as_ref()),
+            Some(&dir.join("country.mmdb"))
+        );
+        let server = crate::server::Server::new(c)?;
+        assert!(server.runtime.access.geoip_loaded());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn toml_model_accepts_fields_rejects_unknown_and_mount_database() -> TestResult {
+        let c: Config = toml::from_str(
+            "[access]\nip_deny=['1.2.3.4']\nuser_agent_deny=['prefix:curl/']\n[[mounts]]\npath='/radio'\n[mounts.access]\nip_allow=['10.0.0.0/8']",
+        )?;
+        assert_eq!(c.access.ok_or("access missing")?.policy.ip_deny.len(), 1);
+        assert_eq!(
+            c.mounts[0]
+                .access
+                .as_ref()
+                .ok_or("mount access missing")?
+                .ip_allow
+                .len(),
+            1
+        );
+        assert!(toml::from_str::<Config>("[access]\nunknown=true").is_err());
+        assert!(
+            toml::from_str::<Config>(
+                "[[mounts]]\npath='/radio'\n[mounts.access]\ngeoip_database='x'"
+            )
+            .is_err()
+        );
+        assert!(Access::build(&Config::default())?.reader.is_none());
+        Ok(())
+    }
+}

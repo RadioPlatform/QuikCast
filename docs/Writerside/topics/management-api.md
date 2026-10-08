@@ -923,3 +923,11 @@ See [the continuous relay contract](continuous-relays.md) for every snapshot fie
 ## Fallback visibility
 
 Configured continuous mount snapshots include `fallback` (canonical target or null). Listener records add `requested_mount` and `serving_mount`. The existing `mount` field continues to mean the serving mount; listener pagination filters that mount's registry. Active counts and body bytes belong to the serving mount only. `/api/stats` and Prometheus expose the fixed unlabeled `fallback_listener_admissions_total`; `/api/server` includes capability `fallback-mounts`. See [Fallback mounts](fallback-mounts.md) for routing, metadata and restoration semantics.
+
+## Listener access inspection
+
+`/api/server` advertises `listener-access-control` and includes sanitized global `access` rule counts/country lists, `geoip_loaded`, and `mount_access_enabled`. Continuous mount inspection includes the same sanitized `access` model for that mount's own restrictions. IP and UA rule contents and MMDB paths are omitted. Global policy remains a prerequisite for every mount and public HLS playback. See [Listener access control](listener-access.md) for configuration, limits, deny counters and fallback behavior. These are read-only inspection fields; management authentication is unchanged.
+
+## Source IP access inspection
+
+Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See [Source ingest IP access control](configuration.md#source-ingest-ip-access-control) for policy, proxy resolution and protocol ordering.

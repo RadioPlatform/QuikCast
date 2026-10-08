@@ -134,6 +134,8 @@ fn config(url: String) -> Config {
             secret: Some(SECRET.into()),
             secret_file: None,
             listener_limit: None,
+            access: None,
+            source_access: None,
         })
         .collect();
     c.relays = vec![RelayConfig {
@@ -259,7 +261,9 @@ impl Drop for Upstream {
 #[tokio::test]
 async fn relay_chunked_audio_is_exact_and_mount_is_exclusive() -> Result {
     let mut upstream=Upstream::start("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\nicy-name: Remote station\r\n\r\n",true).await?;
-    let server = Harness::start(config(upstream.url())).await?;
+    let mut settings = config(upstream.url());
+    settings.mounts[0].source_access = Some(toml::from_str("ip_allow=['127.0.0.1']")?);
+    let server = Harness::start(settings).await?;
     let get = upstream.accepted().await?;
     assert!(
         String::from_utf8(get)?
@@ -671,6 +675,8 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
         secret: Some(SECRET.into()),
         secret_file: None,
         listener_limit: None,
+        access: None,
+        source_access: None,
     });
     let server = Harness::start(settings).await?;
     upstream.accepted().await?;
@@ -720,4 +726,26 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
     drop(reconnected);
     server.stop().await?;
     upstream.stop().await
+}
+
+#[tokio::test]
+async fn source_access_does_not_authorize_internal_relay_claim_or_upstream() -> Result {
+    let mut upstream =
+        Upstream::start("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n", false).await?;
+    let mut settings = config(upstream.url());
+    settings.mounts[0].source_access = Some(toml::from_str("ip_deny=['0.0.0.0/0','::/0']")?);
+    let server = Harness::start(settings).await?;
+    upstream.accepted().await?;
+    server.state("connected").await?;
+    let mut listener = server.listener(false).await?;
+    upstream.data(MP3[..4096].to_vec()).await?;
+    let mut received = vec![0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, MP3[..4096]);
+    let info = server.api("GET", "/api/mounts/relay").await?.1;
+    assert_eq!(info["source_access"]["ip_deny_rules"], 2);
+    assert!(!info["source"].is_null());
+    server.stop().await?;
+    upstream.stop().await?;
+    Ok(())
 }

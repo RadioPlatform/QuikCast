@@ -6,6 +6,7 @@
         <toc-element topic="configuration.md" />
         <toc-element topic="continuous-relays.md" />
         <toc-element topic="fallback-mounts.md" />
+        <toc-element topic="listener-access.md" />
         <toc-element topic="management-api.md" />
         <toc-element topic="manual-validation.md" />
     </toc-element>

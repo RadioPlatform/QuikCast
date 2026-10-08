@@ -46,6 +46,8 @@ impl HlsConfig {
             secret: self.secret.clone(),
             secret_file: self.secret_file.clone(),
             listener_limit: None,
+            access: None,
+            source_access: None,
         }
         .credential()
     }
