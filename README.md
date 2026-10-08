@@ -1,6 +1,6 @@
 # Quikcast
 
-Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg, Opus/Ogg, FLAC/Ogg and native FLAC (`audio/flac`) delivery, bounded HTTP/HTTPS continuous relays with ordered sticky upstream failover, and independent typed MPEG-TS HLS ingest/serving are implemented.
+Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg, Opus/Ogg, FLAC/Ogg and native FLAC (`audio/flac`) delivery, bounded HTTP/HTTPS continuous relays with ordered sticky upstream failover, and independent typed MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS ingest/serving are implemented.
 
 Read the [complete configuration guide](docs/Writerside/topics/configuration.md) for every field, defaults and validation limits, credentials, multiple mounts, relays, HLS, proxy/TLS requirements and atomic SIGHUP reload/restart behavior.
 
@@ -60,3 +60,7 @@ Authenticated operators can start one-way drain with `POST /api/server/drain`: n
 [Feature freeze declared 2026-10-08](docs/Writerside/topics/feature-freeze.md): the existing standalone engine, complete continuous relays and operator documentation are the frozen scope. Follow the [manual validation checklist](docs/Writerside/topics/manual-validation.md); profiling/optimization remains blocked until that gate is satisfactory.
 
 [Continuous fallback mounts](docs/Writerside/topics/fallback-mounts.md) route new listener requests through configured chains of up to eight mounts. Existing listeners stay on their selected generation when the primary returns. See the [completion review](docs/Writerside/topics/fallback-mounts-review.md) for ownership, limits and race tests.
+
+[HLS audio containers and immutable objects](docs/Writerside/topics/hls-audio-containers.md) documents typed formats, initialization uploads, playlist maps, retention, exact-byte serving and FFmpeg validation.
+
+[HLS HTTP semantics](docs/Writerside/topics/hls-http-semantics.md) covers single byte ranges, conditional GET/HEAD, immutable caching, and retention behavior.

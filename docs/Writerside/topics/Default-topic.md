@@ -1,6 +1,6 @@
 # Quikcast documentation
 
-Quikcast serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS HLS assets. Start with the configuration guide, then use the operator and engineering references for your workflow.
+Quikcast serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS assets. Start with the configuration guide, then use the operator and engineering references for your workflow.
 
 ## Operator guides
 
@@ -18,3 +18,5 @@ The [feature freeze](feature-freeze.md) records the accepted standalone scope. T
 Read the [architecture](architecture.md), [engineering contracts](engineering.md), and [protocol decisions](protocol.md) for implementation details. Milestone and review topics retain their original review dates and conclusions; use the current configuration guide and feature freeze for the current operator contract.
 
 Evidence downloads are snapshots of the repository files referenced by each topic. Paths written as inline code in historical reports describe their original repository layout.
+
+- [HLS audio containers](hls-audio-containers.md): typed object ingest, initialization dependencies, container validation and retention.

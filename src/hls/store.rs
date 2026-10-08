@@ -1,6 +1,8 @@
 use super::{
     HlsConfig, PLAYLIST_CAP,
     budget::{Budget, Charge, count},
+    format::{Format, Kind},
+    mp4,
     types::{self, Master, Publication, Reference, RenditionInput},
 };
 use crate::{error::Error, metrics::Metrics};
@@ -19,20 +21,33 @@ pub(super) struct Snapshot {
     pub bytes: Bytes,
     pub tag: String,
 }
-#[derive(Clone, Copy)]
-pub(super) enum Format {
-    MpegTs,
+pub(super) struct Initialization {
+    pub bytes: Bytes,
+    pub format: Format,
+    pub kind: Kind,
+    pub id: u64,
+    pub info: mp4::Init,
+    pub expires: Instant,
 }
-impl Format {
-    pub fn mime(self) -> &'static str {
-        match self {
-            Self::MpegTs => "video/mp2t",
-        }
+#[derive(Default)]
+pub(super) struct MediaContext {
+    pub initialization: Option<Arc<Initialization>>,
+    pub properties: Option<mp4::Properties>,
+}
+struct MediaBacking {
+    bytes: Bytes,
+    _initialization: Arc<Initialization>,
+}
+impl AsRef<[u8]> for MediaBacking {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
     }
 }
 pub(super) struct Segment {
     pub bytes: Bytes,
     pub format: Format,
+    pub kind: Kind,
+    pub initialization: Option<Arc<Initialization>>,
     pub duration_ms: u32,
     discontinuity: bool,
     pub(super) advertised: bool,
@@ -41,6 +56,8 @@ pub(super) struct Segment {
 }
 pub(super) struct Rendition {
     pub generation: u64,
+    pub format: Format,
+    pub codec: &'static str,
     pub target: u32,
     pub window: usize,
     pub bandwidth: u32,
@@ -52,6 +69,11 @@ pub(super) struct Rendition {
 }
 pub(super) struct RenditionState {
     pub segments: HashMap<u64, Segment>,
+    pub initializations: HashMap<u64, Arc<Initialization>>,
+    pub initialization_floor: Option<u64>,
+    pub configuration: Option<mp4::Init>,
+    pub packed_properties: Option<mp4::Properties>,
+    pub current_initialization: Option<Arc<Initialization>>,
     pub snapshot: Option<Snapshot>,
     pub references: Vec<Reference>,
     pub revision: u64,
@@ -247,14 +269,35 @@ impl Hls {
         {
             return Err(Error::MalformedRequest);
         }
-        if 2 * input.window_segments + 1 + self.config.max_uploads > self.config.max_segments {
+        if 2 * input.window_segments
+            + 1
+            + self.config.max_uploads
+            + usize::from(input.format == Format::Fmp4)
+            > self.config.max_segments
+        {
             return Err(Error::CapacityExhausted);
         }
-        let base = 2 * self.config.max_segments * (std::mem::size_of::<Segment>() + 40) + 32 * 1024;
+        let codec = input.format.codec(&input.codecs)?;
+        let base = 2
+            * self.config.max_segments
+            * (std::mem::size_of::<Segment>()
+                + 40
+                + if input.format == Format::Fmp4 { 64 } else { 0 })
+            + 32 * 1024;
         let minimum = (2 * input.window_segments + 1 + self.config.max_uploads)
-            * (self.config.max_segment_bytes + 128)
+            * (self.config.max_segment_bytes
+                + if input.format == Format::Fmp4 {
+                    256
+                } else {
+                    128
+                })
             + 4 * PLAYLIST_CAP
-            + base;
+            + base
+            + if input.format == Format::Fmp4 {
+                self.config.max_segment_bytes.min(mp4::INIT_CAP) + 512
+            } else {
+                0
+            };
         if minimum > self.config.rendition_budget {
             return Err(Error::CapacityExhausted);
         }
@@ -305,15 +348,26 @@ impl Hls {
             name.to_owned(),
             Arc::new(Rendition {
                 generation,
+                format: input.format,
+                codec,
                 target: input.target_duration,
                 window: input.window_segments,
                 bandwidth: input.bandwidth,
-                codecs: input.codecs.to_owned(),
+                codecs: match (input.format, codec) {
+                    (Format::Fmp4, "flac") => "fLaC".into(),
+                    (Format::PackedMp3, _) => "mp4a.40.34".into(),
+                    _ => input.codecs.to_owned(),
+                },
                 budget,
                 base,
                 _charge: charge,
                 state: Mutex::new(RenditionState {
                     segments,
+                    initializations: HashMap::new(),
+                    initialization_floor: None,
+                    configuration: None,
+                    packed_properties: None,
+                    current_initialization: None,
                     snapshot: None,
                     references: Vec::new(),
                     revision: 0,
@@ -337,6 +391,7 @@ impl Hls {
         sequence: u64,
         duration_ms: u32,
         discontinuity: bool,
+        context: MediaContext,
         bytes: Bytes,
     ) -> Result<(), Error> {
         let mut state = rendition
@@ -356,15 +411,49 @@ impl Hls {
         {
             return Err(Error::MalformedRequest);
         }
-        if state.segments.len() + state.retired.len() >= self.config.max_segments {
+        if state.segments.len() + state.retired.len() + state.initializations.len()
+            >= self.config.max_segments
+        {
             return Err(Error::CapacityExhausted);
         }
+        let MediaContext {
+            initialization,
+            properties,
+        } = context;
+        if state
+            .packed_properties
+            .is_some_and(|old| Some(old) != properties)
+        {
+            return Err(Error::HlsConflict);
+        }
+        if (rendition.format == Format::Fmp4) != initialization.is_some() {
+            return Err(Error::HlsConflict);
+        }
+        if let Some(init) = &initialization
+            && !state
+                .initializations
+                .get(&init.id)
+                .is_some_and(|current| Arc::ptr_eq(current, init))
+        {
+            return Err(Error::HlsConflict);
+        }
+        let bytes = if let Some(init) = &initialization {
+            Bytes::from_owner(MediaBacking {
+                bytes,
+                _initialization: init.clone(),
+            })
+        } else {
+            bytes
+        };
+        state.packed_properties = properties;
         state.retained_bytes += bytes.len() as u64;
         state.segments.insert(
             sequence,
             Segment {
                 bytes,
-                format: Format::MpegTs,
+                format: rendition.format,
+                kind: Kind::MediaSegment,
+                initialization,
                 duration_ms,
                 discontinuity,
                 advertised: false,
@@ -376,6 +465,59 @@ impl Hls {
         count(&self.metrics.hls_segments);
         Ok(())
     }
+    pub(super) fn accept_initialization(
+        &self,
+        rendition: &Rendition,
+        id: u64,
+        info: mp4::Init,
+        bytes: Bytes,
+    ) -> Result<(), Error> {
+        let mut state = rendition
+            .state
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?;
+        if rendition.format != Format::Fmp4 {
+            return Err(Error::UnsupportedMedia);
+        }
+        if state.deleted
+            || state.ended
+            || state.initializations.contains_key(&id)
+            || state.initialization_floor.is_some_and(|floor| id <= floor)
+        {
+            return Err(Error::HlsConflict);
+        }
+        if state.configuration.as_ref().is_some_and(|old| old != &info) {
+            return Err(Error::HlsConflict);
+        }
+        if state.segments.len() + state.retired.len() + state.initializations.len()
+            >= self.config.max_segments
+        {
+            return Err(Error::CapacityExhausted);
+        }
+        if state.initializations.is_empty() {
+            state
+                .initializations
+                .try_reserve(self.config.max_segments)
+                .map_err(|_| Error::CapacityExhausted)?;
+            if state.initializations.capacity() > 2 * self.config.max_segments {
+                return Err(Error::CapacityExhausted);
+            }
+        }
+        state.configuration = Some(info.clone());
+        state.retained_bytes += bytes.len() as u64;
+        state.initializations.insert(
+            id,
+            Arc::new(Initialization {
+                bytes,
+                format: Format::Fmp4,
+                kind: Kind::Initialization,
+                id,
+                info,
+                expires: Instant::now() + Duration::from_secs(30),
+            }),
+        );
+        Ok(())
+    }
     fn media_snapshot(
         &self,
         rendition: &Rendition,
@@ -383,6 +525,7 @@ impl Hls {
         refs: &[Reference],
         end: bool,
         discontinuity_sequence: u64,
+        initialization: Option<&Initialization>,
     ) -> Result<Snapshot, Error> {
         let charge = Charge::new(
             &self.global,
@@ -393,8 +536,14 @@ impl Hls {
         let mut out = Writer(charge.buffer(PLAYLIST_CAP)?);
         write!(
             out,
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:{}\n",
-            rendition.target, refs[0].sequence
+            "#EXTM3U\n#EXT-X-VERSION:{}\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:{}\n",
+            if rendition.format == Format::Fmp4 {
+                7
+            } else {
+                3
+            },
+            rendition.target,
+            refs[0].sequence
         )
         .map_err(|_| Error::CapacityExhausted)?;
         writeln!(
@@ -402,6 +551,14 @@ impl Hls {
             "#EXT-X-DISCONTINUITY-SEQUENCE:{discontinuity_sequence}"
         )
         .map_err(|_| Error::CapacityExhausted)?;
+        if let Some(init) = initialization {
+            writeln!(
+                out,
+                "#EXT-X-MAP:URI=\"{}-init-{}.mp4\"",
+                rendition.generation, init.id
+            )
+            .map_err(|_| Error::CapacityExhausted)?;
+        }
         for reference in refs {
             if reference.discontinuity {
                 out.write_str("#EXT-X-DISCONTINUITY\n")
@@ -409,11 +566,12 @@ impl Hls {
             }
             writeln!(
                 out,
-                "#EXTINF:{}.{:03},\n{}-{}.ts",
+                "#EXTINF:{}.{:03},\n{}-{}.{}",
                 reference.duration_ms / 1000,
                 reference.duration_ms % 1000,
                 rendition.generation,
-                reference.sequence
+                reference.sequence,
+                rendition.format.extension()
             )
             .map_err(|_| Error::CapacityExhausted)?;
         }
@@ -437,6 +595,24 @@ impl Hls {
         if input.segments.is_empty() || input.segments.len() > rendition.window {
             return Err(Error::MalformedRequest);
         }
+        let initialization = match (rendition.format, input.initialization) {
+            (Format::Fmp4, Some(id)) => Some(
+                state
+                    .initializations
+                    .get(&id)
+                    .cloned()
+                    .ok_or(Error::HlsConflict)?,
+            ),
+            (Format::Fmp4, None) => return Err(Error::HlsConflict),
+            (_, None) => None,
+            (_, Some(_)) => return Err(Error::MalformedRequest),
+        };
+        if let (Some(old), Some(new)) = (&state.current_initialization, &initialization)
+            && old.id != new.id
+            && !input.segments[0].discontinuity
+        {
+            return Err(Error::HlsConflict);
+        }
         let first = input.segments[0].sequence;
         let last = input.segments[input.segments.len() - 1].sequence;
         let mut duration = 0_u64;
@@ -448,6 +624,9 @@ impl Hls {
                 .segments
                 .get(&reference.sequence)
                 .ok_or(Error::HlsConflict)?;
+            if segment.initialization.as_ref().map(|init| init.id) != input.initialization {
+                return Err(Error::HlsConflict);
+            }
             if segment.duration_ms != reference.duration_ms
                 || segment.discontinuity != reference.discontinuity
                 || (!segment.advertised && segment.expires <= Instant::now())
@@ -491,6 +670,7 @@ impl Hls {
             &input.segments,
             input.end,
             discontinuity_sequence,
+            initialization.as_deref(),
         )?;
         let now = Instant::now();
         for (sequence, segment) in &mut state.segments {
@@ -507,6 +687,7 @@ impl Hls {
             state.expired_floor = Some(first - 1);
             state.retired.retain(|sequence| *sequence >= first);
         }
+        state.current_initialization = initialization;
         state.references = input.segments;
         state.snapshot = Some(snapshot);
         state.revision = revision;
@@ -517,7 +698,7 @@ impl Hls {
         Ok(revision)
     }
     pub(super) fn end_rendition(&self, rendition: &Rendition, revision: u64) -> Result<u64, Error> {
-        let references = {
+        let (references, initialization) = {
             let state = rendition
                 .state
                 .lock()
@@ -525,11 +706,15 @@ impl Hls {
             if state.revision != revision {
                 return Err(Error::HlsConflict);
             }
-            state.references.clone()
+            (
+                state.references.clone(),
+                state.current_initialization.as_ref().map(|v| v.id),
+            )
         };
         self.publish(
             rendition,
             Publication {
+                initialization,
                 expected_revision: revision,
                 segments: references,
                 end: true,
@@ -552,8 +737,17 @@ impl Hls {
             &self.metrics,
         )?;
         let mut out = Writer(charge.buffer(PLAYLIST_CAP)?);
-        out.write_str("#EXTM3U\n#EXT-X-VERSION:3\n")
-            .map_err(|_| Error::CapacityExhausted)?;
+        let version = if input.renditions.iter().any(|id| {
+            state
+                .renditions
+                .get(&id.0)
+                .is_some_and(|r| r.format == Format::Fmp4)
+        }) {
+            7
+        } else {
+            3
+        };
+        write!(out, "#EXTM3U\n#EXT-X-VERSION:{version}\n").map_err(|_| Error::CapacityExhausted)?;
         for identity in input.renditions {
             let name = identity.0;
             if !types::identifier(&name) || names.iter().any(|existing| existing == &name) {
@@ -619,6 +813,7 @@ impl Hls {
         state.deleted = true;
         state.snapshot = None;
         state.references.clear();
+        state.current_initialization = None;
         let now = Instant::now();
         for segment in state.segments.values_mut() {
             if segment.advertised {
@@ -686,6 +881,21 @@ impl Hls {
                     keep
                 });
                 retired.sort_unstable();
+                let RenditionState {
+                    initializations,
+                    initialization_floor,
+                    retained_bytes,
+                    ..
+                } = &mut *media;
+                initializations.retain(|id, init| {
+                    let keep = Arc::strong_count(init) > 1 || init.expires > now;
+                    if !keep {
+                        *retained_bytes -= init.bytes.len() as u64;
+                        *initialization_floor =
+                            Some(initialization_floor.map_or(*id, |floor| floor.max(*id)));
+                    }
+                    keep
+                });
             }
             state.renditions.retain(|_, rendition| {
                 let Ok(media) = rendition.state.lock() else {
@@ -693,6 +903,7 @@ impl Hls {
                 };
                 !(media.deleted
                     && media.segments.is_empty()
+                    && media.initializations.is_empty()
                     && rendition.budget.used.load(Ordering::Acquire) == rendition.base
                     && Arc::strong_count(rendition) == 1)
             });
@@ -758,6 +969,7 @@ mod tests {
             &stream,
             "aac",
             RenditionInput {
+                format: Format::MpegTs,
                 target_duration: 2,
                 window_segments: 6,
                 bandwidth: 96000,
@@ -828,10 +1040,18 @@ mod tests {
         )?;
         let mut bytes = charge.buffer(hls.config.max_segment_bytes)?;
         bytes.extend_from_slice(b"immutable-test-object");
-        hls.accept(rendition, sequence, 2000, false, charge.freeze(bytes))
+        hls.accept(
+            rendition,
+            sequence,
+            2000,
+            false,
+            MediaContext::default(),
+            charge.freeze(bytes),
+        )
     }
     fn publication(revision: u64, start: u64, end: u64, ended: bool) -> Publication {
         Publication {
+            initialization: None,
             expected_revision: revision,
             segments: (start..=end)
                 .map(|sequence| Reference {
@@ -843,8 +1063,8 @@ mod tests {
             end: ended,
         }
     }
-    #[test]
-    fn atomic_publication_revision_grace_and_held_backing() -> Result<(), Error> {
+    #[tokio::test]
+    async fn atomic_publication_revision_grace_and_held_backing() -> Result<(), Error> {
         let (hls, stream, rendition) = setup()?;
         for sequence in 0..6 {
             upload(&hls, &rendition, sequence)?;
@@ -900,6 +1120,20 @@ mod tests {
                 .bytes
                 .clone()
         };
+        let make_head = |range: &str| {
+            crate::protocol::parse(
+                format!(
+                    "GET /hls/station/aac/{}-0.ts HTTP/1.0\r\n{range}\r\n",
+                    rendition.generation
+                )
+                .as_bytes(),
+            )
+        };
+        let full_head = make_head("")?;
+        let range_head = make_head("Range: bytes=1-4\r\n")?;
+        let full_response = hls.serve(&full_head, None)?;
+        let partial_response = hls.serve(&range_head, None)?;
+        assert_eq!(partial_response.status(), http::StatusCode::PARTIAL_CONTENT);
         hls.sweep_at(Instant::now() + Duration::from_secs(7))?;
         assert!(
             rendition
@@ -922,6 +1156,26 @@ mod tests {
             upload(&hls, &rendition, 0),
             Err(Error::HlsConflict)
         ));
+        assert!(matches!(hls.serve(&range_head, None), Err(Error::NotFound)));
+        use http_body_util::BodyExt;
+        assert_eq!(
+            full_response
+                .into_body()
+                .collect()
+                .await
+                .map_err(|_| Error::StateUnavailable)?
+                .to_bytes(),
+            held
+        );
+        assert_eq!(
+            partial_response
+                .into_body()
+                .collect()
+                .await
+                .map_err(|_| Error::StateUnavailable)?
+                .to_bytes(),
+            held.slice(1..5)
+        );
         let before = hls.global.used.load(Ordering::Acquire);
         drop(held);
         assert_eq!(
@@ -1005,6 +1259,7 @@ mod tests {
                 sequence,
                 2000,
                 sequence == 0,
+                MediaContext::default(),
                 charge.freeze(bytes),
             )?;
         }
@@ -1099,6 +1354,14 @@ pub(crate) struct RenditionInfo {
     pub state: &'static str,
     pub bandwidth: u32,
     pub codecs: String,
+    pub format: Format,
+    pub container: &'static str,
+    pub codec: &'static str,
+    pub content_type: &'static str,
+    pub initialization_object: Option<String>,
+    pub initialization_object_count: usize,
+    pub media_object_count: usize,
+    pub audio_properties: Option<mp4::Properties>,
     pub target_duration: u32,
     pub playlist_revision: u64,
     pub media_sequence: Option<u64>,
@@ -1125,6 +1388,21 @@ impl Rendition {
             },
             bandwidth: self.bandwidth,
             codecs: self.codecs.clone(),
+            format: self.format,
+            container: self.format.container(),
+            codec: self.codec,
+            content_type: self.format.mime(),
+            initialization_object: state
+                .current_initialization
+                .as_ref()
+                .map(|init| format!("{}-init-{}.mp4", self.generation, init.id)),
+            initialization_object_count: state.initializations.len(),
+            media_object_count: state.segments.len(),
+            audio_properties: state
+                .configuration
+                .as_ref()
+                .map(|config| config.properties)
+                .or(state.packed_properties),
             target_duration: self.target,
             playlist_revision: state.revision,
             media_sequence: state.references.first().map(|r| r.sequence),
@@ -1206,5 +1484,196 @@ impl Hls {
             allocation_budget: self.config.allocation_budget,
             max_uploads: self.config.max_uploads,
         })
+    }
+}
+
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+    const INIT: &[u8] = include_bytes!("../../fixtures/hls-audio/aac-init.mp4");
+    const MEDIA: &[u8] = include_bytes!("../../fixtures/hls-audio/aac-0.m4s");
+    fn initialize(hls: &Hls, r: &Rendition, id: u64) -> Result<(), Error> {
+        let info = mp4::initialization(INIT, "aac")?;
+        let cap = hls.config.max_segment_bytes.min(mp4::INIT_CAP);
+        let charge = Charge::new(&hls.global, Some(&r.budget), cap + 512, &hls.metrics)?;
+        let mut bytes = charge.buffer(cap)?;
+        bytes.extend_from_slice(INIT);
+        hls.accept_initialization(r, id, info, charge.freeze(bytes))
+    }
+    fn media(
+        hls: &Hls,
+        r: &Rendition,
+        sequence: u64,
+        id: u64,
+        discontinuity: bool,
+    ) -> Result<(), Error> {
+        let init = r
+            .state
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .initializations
+            .get(&id)
+            .cloned()
+            .ok_or(Error::StateUnavailable)?;
+        mp4::fragment(MEDIA, &init.info)?;
+        let charge = Charge::new(
+            &hls.global,
+            Some(&r.budget),
+            hls.config.max_segment_bytes + 256,
+            &hls.metrics,
+        )?;
+        let mut bytes = charge.buffer(hls.config.max_segment_bytes)?;
+        bytes.extend_from_slice(MEDIA);
+        hls.accept(
+            r,
+            sequence,
+            2000,
+            discontinuity,
+            MediaContext {
+                initialization: Some(init),
+                properties: None,
+            },
+            charge.freeze(bytes),
+        )
+    }
+    #[test]
+    fn initialization_retention_follows_snapshot_media_and_held_responses() -> Result<(), Error> {
+        let config = HlsConfig {
+            secret: Some("hls-object-retention-secret-0123456789".into()),
+            max_segment_bytes: 65536,
+            max_segments: 32,
+            rendition_budget: 8 * 1024 * 1024,
+            allocation_budget: 32 * 1024 * 1024,
+            ..HlsConfig::default()
+        };
+        let hls = Hls::new(
+            config,
+            Arc::new(Metrics::default()),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        )?;
+        let g = hls.register("station")?;
+        let stream = hls.stream("station", Some(g))?;
+        let g = hls.register_rendition(
+            &stream,
+            "audio",
+            RenditionInput {
+                format: Format::Fmp4,
+                target_duration: 2,
+                window_segments: 3,
+                bandwidth: 96000,
+                codecs: "mp4a.40.2".into(),
+            },
+        )?;
+        let r = hls.rendition(&stream, "audio", Some(g))?;
+        initialize(&hls, &r, 1)?;
+        assert!(matches!(initialize(&hls, &r, 1), Err(Error::HlsConflict)));
+        initialize(&hls, &r, 2)?;
+        media(&hls, &r, 0, 1, false)?;
+        hls.publish(
+            &r,
+            Publication {
+                initialization: Some(1),
+                expected_revision: 0,
+                segments: vec![Reference {
+                    sequence: 0,
+                    duration_ms: 2000,
+                    discontinuity: false,
+                }],
+                end: false,
+            },
+        )?;
+        let held = r
+            .state
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .segments
+            .get(&0)
+            .ok_or(Error::StateUnavailable)?
+            .bytes
+            .clone();
+        media(&hls, &r, 1, 2, true)?;
+        hls.publish(
+            &r,
+            Publication {
+                initialization: Some(2),
+                expected_revision: 1,
+                segments: vec![Reference {
+                    sequence: 1,
+                    duration_ms: 2000,
+                    discontinuity: true,
+                }],
+                end: true,
+            },
+        )?;
+        hls.sweep_at(Instant::now() + Duration::from_secs(31))?;
+        assert_eq!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .segments
+                .len(),
+            1
+        );
+        assert_eq!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .initializations
+                .len(),
+            2
+        );
+        assert_eq!(&held[..], MEDIA);
+        drop(held);
+        hls.sweep_at(Instant::now() + Duration::from_secs(32))?;
+        assert_eq!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .initializations
+                .len(),
+            1
+        );
+        assert!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .initializations
+                .contains_key(&2)
+        );
+        hls.delete_rendition(&stream, "audio", &r)?;
+        hls.sweep_at(Instant::now() + Duration::from_secs(33))?;
+        assert!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .initializations
+                .is_empty()
+        );
+        assert!(
+            r.state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .segments
+                .is_empty()
+        );
+        drop(r);
+        hls.sweep_at(Instant::now() + Duration::from_secs(34))?;
+        let next = hls.register_rendition(
+            &stream,
+            "audio",
+            RenditionInput {
+                format: Format::Fmp4,
+                target_duration: 2,
+                window_segments: 3,
+                bandwidth: 96000,
+                codecs: "fLaC".into(),
+            },
+        )?;
+        assert!(next > g);
+        assert!(matches!(
+            hls.rendition(&stream, "audio", Some(g)),
+            Err(Error::HlsConflict)
+        ));
+        Ok(())
     }
 }

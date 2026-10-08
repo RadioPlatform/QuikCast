@@ -422,7 +422,14 @@ fn server_endpoint(
         capabilities.push("continuous-relays");
     }
     if runtime.hls.is_some() {
-        capabilities.push("hls-mpeg-ts");
+        capabilities.extend([
+            "hls-mpeg-ts",
+            "hls-mpeg-ts-aac",
+            "hls-packed-aac",
+            "hls-packed-mp3",
+            "hls-fmp4-aac",
+            "hls-fmp4-flac",
+        ]);
     }
     Ok(json(
         StatusCode::OK,

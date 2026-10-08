@@ -107,7 +107,7 @@ impl Boundaries {
     }
 }
 
-fn mp3(h: &[u8; 7]) -> Option<(usize, u16)> {
+pub(crate) fn mp3(h: &[u8; 7]) -> Option<(usize, u16)> {
     if h[0] != 0xff || h[1] & 0xe0 != 0xe0 || (h[1] >> 1) & 3 != 1 {
         return None;
     }
@@ -134,7 +134,7 @@ fn mp3(h: &[u8; 7]) -> Option<(usize, u16)> {
         if version == 3 { 144000 } else { 72000 } * bitrate / sample + usize::from((h[2] >> 1) & 1);
     Some((length, u16::from(version) * 4 + u16::from(rate)))
 }
-fn adts(h: &[u8; 7]) -> Option<(usize, u16)> {
+pub(crate) fn adts(h: &[u8; 7]) -> Option<(usize, u16)> {
     if h[0] != 0xff || h[1] & 0xf6 != 0xf0 {
         return None;
     }

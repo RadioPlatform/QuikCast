@@ -29,8 +29,8 @@ A logical station may associate both delivery systems, but source failure, recon
 2. Every queue, ring, request body, upload, retained buffer, registry, and task population is bounded.
 3. No lock is held during network I/O or across `.await`.
 4. Cleanup for an old source generation cannot mutate, clear, or release newer-generation state.
-5. Published HLS segments are immutable.
-6. A visible HLS playlist references only completely uploaded, validated, accepted segments.
+5. Published HLS media and initialization objects are immutable.
+6. A visible HLS playlist references only completely uploaded, validated, accepted media and its initialization dependencies.
 7. Malformed traffic for one mount is isolated; it cannot close or mutate another mount.
 8. Normal client disconnects never panic or destabilize the process.
 9. No unbounded task spawning, per-chunk tasks, or unbounded per-listener channels.
@@ -129,6 +129,8 @@ Retention honors RFC 8216: after removing a segment from a playlist, keep it for
 
 Atomic snapshot swaps alone are insufficient: referenced segments are accepted first, store lookup and retention preserve availability through the grace window, and response-held references continue charging allocation budgets until the last owner drops. Generation/publication tokens also prevent late HLS cleanup mutating a re-registered identity.
 
-Live playlists use revalidation and ETags; immutable segment cache lifetimes never exceed promised availability. Playlist MIME is application/vnd.apple.mpegurl. Unknown/expired objects return 404. GET/HEAD are supported; Range returns 416 in this milestone. CORS policy is explicit configuration, default disabled, rather than inferred from source headers.
+Live playlists use revalidation and ETags; generation-qualified immutable objects use one-year immutable caching, which can outlive origin retention. Playlist MIME is application/vnd.apple.mpegurl. Unknown/expired objects return 404. GET/HEAD are supported; the subsequent [HTTP semantics milestone](hls-http-semantics.md) adds single GET ranges with 206, rejects invalid/unsupported multiple ranges with 416, and ignores Range on HEAD/playlists. CORS policy is explicit configuration, default disabled, rather than inferred from source headers.
 
 Implementation details, the typed API, allocation charges and evidence are documented in [milestone 6](milestone-6.md).
+
+Generalized HLS container/framing and reference-aware initialization retention are detailed in [the audio object guide](hls-audio-containers.md); playlist snapshots remain producer-described and server-serialized.

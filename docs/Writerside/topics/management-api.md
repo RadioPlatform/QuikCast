@@ -91,7 +91,12 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
     "icy",
     "management",
     "continuous-relays",
-    "hls-mpeg-ts"
+    "hls-mpeg-ts",
+    "hls-mpeg-ts-aac",
+    "hls-packed-aac",
+    "hls-packed-mp3",
+    "hls-fmp4-aac",
+    "hls-fmp4-flac"
   ],
   "limits": {
     "max_connections": 256,
@@ -147,7 +152,12 @@ curl -i -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
     "icy",
     "management",
     "continuous-relays",
-    "hls-mpeg-ts"
+    "hls-mpeg-ts",
+    "hls-mpeg-ts-aac",
+    "hls-packed-aac",
+    "hls-packed-mp3",
+    "hls-fmp4-aac",
+    "hls-fmp4-flac"
   ],
   "limits": {
     "max_connections": 256,
@@ -166,7 +176,7 @@ No parameters. 200 returns `Stats`: `uptime_ms`, `configured_mounts`, `active_mo
 
 The HLS summary includes `stream_count`, `rendition_count`, `retained_bytes`, `allocation_reserved_bytes`, `allocation_budget`, and `max_uploads`. Disabled HLS reports zero values. Registry counts include active, ended, and deleted objects still retained for grace/ownership cleanup. Retained bytes count stored segment payloads; reservation bytes additionally include backing capacity, playlists, bookkeeping, uploads, and response-held allocations. The two quantities deliberately differ.
 
-Counters are process-local. Active mounts count streaming source leases, rather than configured mounts or HLS streams. Active connections include the administration request itself. Active handshakes count connections reading their bounded request preface. Rejected connections count admission/source-conflict/authentication/drain rejections, not every malformed request. Global ingested bytes count accepted audio ring publication. Served bytes include actual audio/ICY/HLS transport body writes, excluding response headers. HLS segments served counts successful GET responses scheduled for segment delivery, excluding HEAD, 304, and rejected range requests; it does not certify that a remote client consumed the complete segment.
+Counters are process-local. Active mounts count streaming source leases, rather than configured mounts or HLS streams. Active connections include the administration request itself. Active handshakes count connections reading their bounded request preface. Rejected connections count admission/source-conflict/authentication/drain rejections, not every malformed request. Global ingested bytes count accepted audio ring publication. Served bytes include actual audio/ICY/HLS transport body writes, excluding response headers. HLS segments served counts successful full (200) and partial (206) GET responses scheduled for segment delivery, excluding HEAD, 304, and rejected range requests; it does not certify that a remote client consumed the complete segment.
 
 Statistics are an observational sample, not an atomic transaction across every connection. Continuous counters use atomics. HLS summaries traverse the bounded stream/rendition registries and use maintained retained-byte counters; they do not clone segments or scan each segment payload/index. Metrics remain separate at `/metrics`.
 
@@ -612,6 +622,22 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
     "media_sequence": 10,
     "advertised_segment_count": 3,
     "retained_segment_count": 3,
+  "format": "mpeg-ts",
+  "container": "mpeg-ts",
+  "codec": "aac",
+  "content_type": "video/mp2t",
+  "initialization_object": null,
+  "initialization_object_count": 0,
+  "media_object_count": 3,
+  "audio_properties": null,
+    "format": "mpeg-ts",
+    "container": "mpeg-ts",
+    "codec": "aac",
+    "content_type": "video/mp2t",
+    "initialization_object": null,
+    "initialization_object_count": 0,
+    "media_object_count": 3,
+    "audio_properties": null,
     "retained_bytes": 192000,
     "allocation_reserved_bytes": 262144,
     "allocation_budget": 134217728,
@@ -627,6 +653,9 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 No parameters. 200 returns `RenditionInfo`; 404 `hls_not_found` for unknown stream/rendition or disabled HLS.
 
 `RenditionInfo`: `name`, `generation`, `state` (`active`, `ended`, `deleted`), producer-declared `bandwidth` and `codecs`, `target_duration` (seconds), `playlist_revision`, `media_sequence` (first currently advertised sequence or null), `advertised_segment_count`, `retained_segment_count`, `retained_bytes`, `allocation_reserved_bytes`, `allocation_budget`, `last_segment_ingest_at`, and `last_playlist_publication_at`.
+
+Generalized audio inspection also includes `format` (`mpeg-ts`, `packed-aac`, `packed-mp3`, `fmp4`), `container` (`mpeg-ts`, `packed`, `fmp4`), `codec`, canonical `content_type`, nullable current `initialization_object` name, `initialization_object_count`, `media_object_count` and nullable `audio_properties` (`sample_rate_hz`, `channels`, nullable `bits_per_sample`). Retained bytes include initialization objects. Current initialization is null until a playlist publishes it; held/grace objects remain charged independently. See [the audio object contract](hls-audio-containers.md) for typed ingest, lifecycle and supported codecs. No object bytes or producer credentials are exposed.
+
 
 Retained segment bytes include staging and grace-period objects. Deleted tombstones remain inspectable until existing maintenance and final references permit reclamation; after that lookup returns 404. Read snapshots lock registry/state synchronously and never await or clone media payloads. Different resources need not represent one atomic cross-stream instant. The producer API remains responsible for HLS end/delete; `/api` does not duplicate it. Continuous streaming and HLS remain independent.
 
@@ -651,6 +680,14 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
   "media_sequence": 10,
   "advertised_segment_count": 3,
   "retained_segment_count": 3,
+  "format": "mpeg-ts",
+  "container": "mpeg-ts",
+  "codec": "aac",
+  "content_type": "video/mp2t",
+  "initialization_object": null,
+  "initialization_object_count": 0,
+  "media_object_count": 3,
+  "audio_properties": null,
   "retained_bytes": 192000,
   "allocation_reserved_bytes": 262144,
   "allocation_budget": 134217728,

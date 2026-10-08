@@ -1,0 +1,195 @@
+//! Container/framing awareness only. Encoded payloads are never decoded.
+#[path = "media/flac.rs"]
+pub(crate) mod flac;
+#[path = "media/ogg.rs"]
+pub(crate) mod ogg;
+pub(crate) use ogg::{MAX_HEADERS, MAX_PAGE, Ogg};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum Media {
+    #[default]
+    Mp3,
+    Aac,
+    AacPlus,
+    Ogg,
+    ApplicationOgg,
+    Flac,
+}
+impl Media {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value
+            .split(';')
+            .next()?
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "audio/flac" => Some(Self::Flac),
+            "audio/mpeg" => Some(Self::Mp3),
+            "audio/aac" => Some(Self::Aac),
+            "audio/aacp" => Some(Self::AacPlus),
+            "audio/ogg" => Some(Self::Ogg),
+            "application/ogg" => Some(Self::ApplicationOgg),
+            _ => None,
+        }
+    }
+    pub(crate) fn content_type(self) -> &'static str {
+        match self {
+            Self::Flac => "audio/flac",
+            Self::Mp3 => "audio/mpeg",
+            Self::Aac => "audio/aac",
+            Self::AacPlus => "audio/aacp",
+            Self::Ogg => "audio/ogg",
+            Self::ApplicationOgg => "application/ogg",
+        }
+    }
+    pub(crate) fn is_ogg(self) -> bool {
+        matches!(self, Self::Ogg | Self::ApplicationOgg)
+    }
+    pub(crate) fn supports_icy(self) -> bool {
+        matches!(self, Self::Mp3 | Self::Aac | Self::AacPlus)
+    }
+    pub(crate) fn codec(self) -> &'static str {
+        match self {
+            Self::Flac => "flac",
+            Self::Mp3 => "mp3",
+            Self::Aac | Self::AacPlus => "aac-adts",
+            Self::Ogg | Self::ApplicationOgg => "ogg-audio",
+        }
+    }
+}
+
+pub(crate) struct Boundaries {
+    media: Media,
+    window: [u8; 7],
+    filled: usize,
+    candidate: Option<(u64, usize, u16)>,
+}
+impl Boundaries {
+    pub(crate) fn new(media: Media) -> Self {
+        Self {
+            media,
+            window: [0; 7],
+            filled: 0,
+            candidate: None,
+        }
+    }
+    pub(crate) fn byte(&mut self, byte: u8, position: u64) -> Option<(u64, u64)> {
+        let width = if self.media == Media::Mp3 { 4 } else { 7 };
+        self.window.copy_within(1..width, 0);
+        self.window[width - 1] = byte;
+        self.filled = (self.filled + 1).min(width);
+        if self.filled < width {
+            return None;
+        }
+        let start = position + 1 - width as u64;
+        if self
+            .candidate
+            .is_some_and(|(previous, length, _)| start < previous.saturating_add(length as u64))
+        {
+            return None;
+        }
+        let parsed = if self.media == Media::Mp3 {
+            mp3(&self.window)
+        } else {
+            adts(&self.window)
+        };
+        let marker = match (self.candidate, parsed) {
+            (Some((previous, length, key)), Some((_, next_key)))
+                if Some(start) == previous.checked_add(length as u64) && key == next_key =>
+            {
+                Some((previous, start))
+            }
+            _ => None,
+        };
+        self.candidate = parsed.map(|(length, key)| (start, length, key));
+        marker
+    }
+}
+
+pub(crate) fn mp3(h: &[u8; 7]) -> Option<(usize, u16)> {
+    if h[0] != 0xff || h[1] & 0xe0 != 0xe0 || (h[1] >> 1) & 3 != 1 {
+        return None;
+    }
+    let version = (h[1] >> 3) & 3;
+    let rate = (h[2] >> 2) & 3;
+    let bitrate = h[2] >> 4;
+    if version == 1 || rate == 3 || !(1..=14).contains(&bitrate) || h[3] & 3 == 2 {
+        return None;
+    }
+    let sample = [44100, 48000, 32000][usize::from(rate)]
+        / match version {
+            3 => 1,
+            2 => 2,
+            _ => 4,
+        };
+    let bitrate = if version == 3 {
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ][usize::from(bitrate)]
+    } else {
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160][usize::from(bitrate)]
+    };
+    let length =
+        if version == 3 { 144000 } else { 72000 } * bitrate / sample + usize::from((h[2] >> 1) & 1);
+    Some((length, u16::from(version) * 4 + u16::from(rate)))
+}
+pub(crate) fn adts(h: &[u8; 7]) -> Option<(usize, u16)> {
+    if h[0] != 0xff || h[1] & 0xf6 != 0xf0 {
+        return None;
+    }
+    let rate = (h[2] >> 2) & 15;
+    let channels = ((h[2] & 1) << 2) | (h[3] >> 6);
+    let length = (usize::from(h[3] & 3) << 11) | (usize::from(h[4]) << 3) | usize::from(h[5] >> 5);
+    let header = if h[1] & 1 == 1 { 7 } else { 9 };
+    if rate > 12 || channels == 0 || length <= header {
+        return None;
+    }
+    Some((
+        length,
+        (u16::from(h[2] >> 6) << 8) | (u16::from(rate) << 4) | u16::from(channels),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frame_headers_and_split_boundaries() {
+        assert_eq!(mp3(&[0xff, 0xfb, 0x90, 0, 0, 0, 0]), Some((417, 12)));
+        assert!(mp3(&[0xff, 0xfb, 0, 0, 0, 0, 0]).is_none());
+        assert!(mp3(&[0xff, 0xfb, 0x9c, 0, 0, 0, 0]).is_none());
+        assert_eq!(
+            adts(&[0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc]),
+            Some((10, 306))
+        );
+        assert!(adts(&[0xff, 0xf1, 0x7c, 0x80, 1, 0x5f, 0xfc]).is_none());
+        let mut data = vec![0; 13 + 417 * 3];
+        for start in [13, 430, 847] {
+            data[start..start + 4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        }
+        let mut detector = Boundaries::new(Media::Mp3);
+        let markers: Vec<_> = data
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| detector.byte(*b, i as u64))
+            .collect();
+        assert_eq!(markers, [(13, 430), (430, 847)]);
+    }
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_bytes_have_bounded_markers(data in proptest::collection::vec(proptest::prelude::any::<u8>(),0..20000)) {
+            for media in [Media::Mp3,Media::Aac] {
+                let mut detector=Boundaries::new(media);
+                for (position,byte) in data.iter().enumerate() {
+                    if let Some((a,b))=detector.byte(*byte,position as u64) {
+                        proptest::prop_assert!(a<b && b<=position as u64);
+                    }
+                }
+            }
+            let mut ogg=Ogg::new().map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
+            let _=ogg.feed(&data, |_| Ok(()));
+            let _=ogg.finish();
+        }
+    }
+}

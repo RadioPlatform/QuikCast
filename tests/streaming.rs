@@ -1056,7 +1056,7 @@ async fn typed_hls_upload_publication_and_independent_lifecycles() -> TestResult
                 .as_bytes()
         )
         .await?
-        .starts_with(b"HTTP/1.1 416")
+        .starts_with(b"HTTP/1.1 206")
     );
     assert!(request(server.address,format!("GET {object} HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: \"{rendition}-0\"\r\n\r\n").as_bytes()).await?.starts_with(b"HTTP/1.1 304"));
     assert!(

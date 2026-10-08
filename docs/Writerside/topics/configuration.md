@@ -1,8 +1,8 @@
 # Quikcast configuration guide
 
-Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload and ordered sticky relay failover added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
+Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload, ordered sticky relay failover and generalized HLS audio objects added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
 
-Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
+Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
 
 ## Contents
 
@@ -1094,7 +1094,7 @@ Native source deletion on a relay-owned source also suppresses automatic retry. 
 
 ## HLS configuration and producer responsibilities {id="hls-configuration-and-producer-responsibilities"}
 
-`[hls]` enables a separate typed, in-memory MPEG-TS subsystem. It needs no continuous mounts and cannot derive HLS from `/beef` or `/radio.mp3`. It does not watch FFmpeg output directories or accept arbitrary `.m3u8` uploads.
+`[hls]` enables a separate typed, in-memory audio-object subsystem. It needs no continuous mounts and cannot derive HLS from `/beef` or `/radio.mp3`. It does not watch FFmpeg output directories or accept arbitrary `.m3u8` uploads.
 
 ### `username`
 
@@ -1118,11 +1118,11 @@ Default: **64**. Range **1–128**. Global rendition bound. Per-stream count, gl
 
 ### `max_segment_bytes`
 
-Default: **2,097,152 bytes (2 MiB)**. Range **188–16,777,216 bytes**. Maximum individual finite MPEG-TS upload. This is a safety ceiling, not an expected segment size or target bitrate. Actual media must consist of valid whole 188-byte packets under the supported transport/PSI contract, so an arbitrary byte count inside the config range does not make every file size valid.
+Default: **2,097,152 bytes (2 MiB)**. Range **188–16,777,216 bytes**. Maximum individual finite media upload in every supported HLS format. Initialization objects also use this setting, with an additional fixed 256 KiB ceiling. This is a safety ceiling, not an expected segment size or target bitrate. MPEG-TS media must consist of valid whole 188-byte packets under the supported transport/PSI contract; packed and fMP4 objects use their own structural validators, so an arbitrary byte count inside the config range does not make every file size valid.
 
 ### `max_segments`
 
-Default: **1,024**. Range **16–4,096**. Per-rendition segment/retired-identity slot ceiling, shared by current objects and retired sequence bookkeeping. Advertised/staging/grace objects and retired sequence rules can consume slots. It is not the advertised playlist length. The external producer's `window_segments` is a separate rendition-registration input.
+Default: **1,024**. Range **16–4,096**. Per-rendition media/initialization/retired-sequence slot ceiling, shared by current objects and retired sequence bookkeeping. Advertised/staging/grace objects and retired sequence rules can consume slots. It is not the advertised playlist length. The external producer's `window_segments` is a separate rendition-registration input.
 
 ### `max_uploads`
 
@@ -1138,7 +1138,7 @@ Default: **134,217,728 bytes (128 MiB)**. Per-rendition allocation reservation c
 
 Actual rendition registration performs stricter window/registry reservation checks, so satisfying startup's minimum does not promise acceptance of any arbitrary window size.
 
-For a registered window `W`, `2 × W + 1 + max_uploads` must fit `max_segments`; `W` must also be at most `max_segments / 2`. Its minimum reservation additionally covers those maximum-sized objects, four playlist buffers and rendition segment/retired-index bookkeeping. Object promises are not broken to admit extra work; admission can return 503 instead.
+For a registered window `W`, `2 × W + 1 + max_uploads` (plus one baseline initialization slot for fMP4) must fit `max_segments`; `W` must also be at most `max_segments / 2`. Its minimum reservation additionally covers those maximum-sized objects, four playlist buffers and rendition segment/retired-index bookkeeping. Object promises are not broken to admit extra work; admission can return 503 instead.
 
 ### `allocation_budget`
 
@@ -1148,7 +1148,7 @@ Default: **536,870,912 bytes (512 MiB)**. Global HLS allocation ceiling, at most
 
 Default: **omitted**, disabling HLS CORS headers/preflight support. Optional string of at most **256 bytes**, either `"*"` or one exact HTTP/HTTPS origin such as `"https://player.example.com"` or `"http://localhost:5173"`.
 
-No path, trailing slash, query, fragment, userinfo, whitespace, comma-separated origin list, or wildcard subdomain expression. `"https://player.example.com/"` rejects; use `"https://player.example.com"`. This applies to public HLS responses, not to continuous audio, source credentials or management authorization. With CORS disabled, HLS OPTIONS returns 405; ordinary GET/HEAD delivery still works.
+No path, trailing slash, query, fragment, userinfo, whitespace, comma-separated origin list, or wildcard subdomain expression. `"https://player.example.com/"` rejects; use `"https://player.example.com"`. This applies to public HLS responses, not to continuous audio, source credentials or management authorization. With CORS disabled, HLS OPTIONS returns 405; ordinary GET/HEAD delivery still works. Enabled preflight permits Range and If-None-Match; responses expose ETag, Accept-Ranges and Content-Range.
 
 ### External producer inputs are not TOML settings
 
@@ -1158,13 +1158,13 @@ The producer registers stream/rendition identities on the private binding under 
 {"target_duration":4,"window_segments":6,"bandwidth":256000,"codecs":"mp4a.40.2"}
 ```
 
-`target_duration` is fixed for a rendition generation, **1–60 seconds**. `window_segments` is **3–256**, subject to the extra configured slot/budget checks. `bandwidth` is a positive `u32` declaration, and `codecs` is bounded to **128** ASCII letters/digits plus `. , -`. Quikcast does not infer peak bitrate or decode codec properties; the producer owns truthful declarations, durations and continuity.
+`target_duration` is fixed for a rendition generation, **1–60 seconds**. `window_segments` is **3–256**, subject to the extra configured slot/budget checks. `bandwidth` is a positive `u32` declaration, and `codecs` is bounded to **128** ASCII letters/digits plus `. , -`. Quikcast does not infer peak bitrate or decode samples; supported packed/fMP4 codec properties are validated from framing/initialization, and the producer owns truthful declarations, durations and continuity.
 
-Segment upload uses both `X-HLS-Generation` and `X-HLS-Rendition-Generation`, `Content-Type: video/mp2t`, `X-HLS-Duration-Ms`, and optional `X-HLS-Discontinuity: 0|1`. Publication JSON references consecutive uploaded sequences and includes the expected playlist revision. Master publication references ready renditions and has its own revision. There is no TOML `stream_name`, `hls_time`, `playlist_path`, `target_duration`, segment directory or FFmpeg command field.
+Segment upload uses both `X-HLS-Generation` and `X-HLS-Rendition-Generation`, the declared format's MIME (`video/mp2t` for legacy TS), `X-HLS-Duration-Ms`, and optional `X-HLS-Discontinuity: 0|1`. Publication JSON references consecutive uploaded sequences and includes the expected playlist revision. Master publication references ready renditions and has its own revision. There is no TOML `stream_name`, `hls_time`, `playlist_path`, `target_duration`, segment directory or FFmpeg command field.
 
-MPEG-TS uploads are validated for packet/initial PAT/PMT structure, not decoded audio/video semantics. Arbitrary raw AAC files, fMP4/CMAF/init objects and encrypted assets are not accepted as this asset format. External FFmpeg can produce AAC-in-MPEG-TS HLS, but a separate producer adapter must upload segments and publish descriptions.
+MPEG-TS uploads retain packet/initial PAT/PMT structure validation. Rendition JSON additionally accepts `format`: `mpeg-ts` (default), `packed-aac`, `packed-mp3`, or `fmp4`. Packed media requires producer-supplied ID3 HLS timestamps. fMP4 AAC/FLAC requires a compatible immutable initialization uploaded through `.../initializations/ID`, `X-HLS-Initialization: ID` on each fragment, and numeric `initialization` in publication JSON. No encoding/remuxing occurs. See [the detailed audio object guide](hls-audio-containers.md) for registration examples, parser limits, MIME/extensions, compatible initialization replacement, retention and actual client validation.
 
-Public URL shapes are `/hls/STREAM/master.m3u8`, `/hls/STREAM/RENDITION/index.m3u8`, and generation-qualified `.ts` object URLs generated in the playlist. GET/HEAD and ETags are supported. Byte Range requests return **416**; known FFmpeg whole-object playback uses `-seekable 0 -http_seekable 0 -http_persistent 0`. Required player compatibility must be checked on its actual request behavior.
+Public URL shapes are `/hls/STREAM/master.m3u8`, `/hls/STREAM/RENDITION/index.m3u8`, and generation-qualified `.ts`, `.aac`, `.mp3`, `.m4s` media and `.mp4` initialization URLs generated in the playlist. GET/HEAD and ETags are supported. Single GET byte ranges return **206**, invalid/unsatisfiable or multipart ranges **416**; HEAD and playlists ignore Range. Matching If-None-Match returns **304** before range evaluation. Playlists use `no-cache`, generation-qualified media/init uses `public, max-age=31536000, immutable`. See [HTTP serving semantics](hls-http-semantics.md) for syntax, CORS, retention and client evidence. Required player compatibility must be checked on its actual request behavior.
 
 Uploaded unpublished staging expires after **30 seconds**. Advertised objects cannot expire while advertised. Removed objects stay readable for their own duration plus the longest playlist duration that advertised them. A pruned live window must cover at least three target durations. ENDLIST does not itself delete the final advertised objects; deletion hides playlists and retains promised grace objects. All HLS state is process-local and volatile across restart.
 

@@ -31,6 +31,8 @@ where
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RenditionInput {
+    #[serde(default)]
+    pub format: super::format::Format,
     pub target_duration: u32,
     pub window_segments: usize,
     pub bandwidth: u32,
@@ -48,6 +50,8 @@ pub(super) struct Reference {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Publication {
+    #[serde(default)]
+    pub initialization: Option<u64>,
     pub expected_revision: u64,
     #[serde(deserialize_with = "bounded")]
     pub segments: Vec<Reference>,

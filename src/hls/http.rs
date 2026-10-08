@@ -1,7 +1,9 @@
 use super::{
     PLAYLIST_CAP,
     budget::{Charge, UploadCount, count},
-    store::{Hls, Stream},
+    format::{Format, Kind},
+    mp4, packed,
+    store::{Hls, MediaContext, Stream},
     ts,
     types::{Master, Publication, RenditionInput, Revision},
 };
@@ -14,7 +16,10 @@ use crate::{
 use bytes::Bytes;
 use http::{
     Method, Response, StatusCode,
-    header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, WWW_AUTHENTICATE},
+    header::{
+        ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+        IF_NONE_MATCH, RANGE, WWW_AUTHENTICATE,
+    },
 };
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -112,6 +117,12 @@ fn json(status: StatusCode, text: String) -> Response<HttpBody> {
     );
     response
 }
+struct PublicObject {
+    bytes: Bytes,
+    tag: String,
+    mime: &'static str,
+    kind: Kind,
+}
 enum Api {
     Master,
     Rendition,
@@ -208,6 +219,15 @@ impl Hls {
         {
             return self.upload(body, head, &stream, parts[6], parts[8]).await;
         }
+        if parts.len() == 9
+            && parts[5] == "renditions"
+            && parts[7] == "initializations"
+            && head.method == Method::PUT
+        {
+            return self
+                .upload_initialization(body, head, &stream, parts[6], parts[8])
+                .await;
+        }
         if parts.len() == 7 && parts[5] == "renditions" && head.method == Method::DELETE {
             empty(head)?;
             let rendition = self.rendition(
@@ -237,7 +257,6 @@ impl Hls {
         rendition_name: &str,
         sequence_name: &str,
     ) -> Result<Response<HttpBody>, Error> {
-        content_type(head, "video/mp2t")?;
         if matches!(head.framing, Framing::Raw | Framing::Length(0)) {
             return Err(Error::MalformedRequest);
         }
@@ -246,6 +265,28 @@ impl Hls {
             rendition_name,
             Some(token(head, "x-hls-rendition-generation")?),
         )?;
+        content_type(head, rendition.format.mime())?;
+        let initialization = if rendition.format == Format::Fmp4 {
+            let id = token(head, "x-hls-initialization")?;
+            let state = rendition
+                .state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?;
+            let init = state
+                .initializations
+                .get(&id)
+                .cloned()
+                .ok_or(Error::HlsConflict)?;
+            if std::sync::Arc::strong_count(&init) == 2 && init.expires <= Instant::now() {
+                return Err(Error::HlsConflict);
+            }
+            Some(init)
+        } else {
+            if head.headers.contains_key("x-hls-initialization") {
+                return Err(Error::MalformedRequest);
+            }
+            None
+        };
         let sequence = number(sequence_name)?;
         let duration_ms = u32::try_from(token(head, "x-hls-duration-ms")?)
             .map_err(|_| Error::MalformedRequest)?;
@@ -262,7 +303,9 @@ impl Hls {
             {
                 return Err(Error::HlsConflict);
             }
-            if state.segments.len() + state.retired.len() >= self.config.max_segments {
+            if state.segments.len() + state.retired.len() + state.initializations.len()
+                >= self.config.max_segments
+            {
                 return Err(Error::CapacityExhausted);
             }
             if duration_ms == 0
@@ -290,21 +333,126 @@ impl Hls {
         let charge = Charge::new(
             &self.global,
             Some(&rendition.budget),
-            self.config.max_segment_bytes + 128,
+            self.config.max_segment_bytes
+                + if rendition.format == Format::Fmp4 {
+                    256
+                } else {
+                    128
+                },
             &self.metrics,
         )?;
         let bytes = read(body, head, &charge, self.config.max_segment_bytes, deadline).await?;
-        ts::validate(&bytes)?;
+        let properties = match rendition.format {
+            Format::MpegTs => {
+                ts::validate(&bytes)?;
+                None
+            }
+            Format::PackedAac | Format::PackedMp3 => {
+                Some(packed::validate(&bytes, rendition.format)?)
+            }
+            Format::Fmp4 => mp4::fragment(
+                &bytes,
+                &initialization.as_ref().ok_or(Error::HlsConflict)?.info,
+            )
+            .map(|()| None)?,
+        };
         if tokio::time::Instant::now() >= deadline {
             return Err(Error::SourceTimeout);
         }
+        let length = bytes.len();
         self.accept(
             &rendition,
             sequence,
             duration_ms,
             discontinuity,
+            MediaContext {
+                initialization,
+                properties,
+            },
             charge.freeze(bytes),
         )?;
+        tracing::debug!(
+            rendition = rendition_name,
+            container = rendition.format.container(),
+            codec = rendition.codec,
+            object_kind = "media",
+            bytes = length,
+            "HLS object accepted"
+        );
+        Ok(finite(StatusCode::CREATED, Bytes::new()))
+    }
+    async fn upload_initialization(
+        &self,
+        body: Incoming,
+        head: &Head,
+        stream: &Stream,
+        name: &str,
+        id: &str,
+    ) -> Result<Response<HttpBody>, Error> {
+        let rendition = self.rendition(
+            stream,
+            name,
+            Some(token(head, "x-hls-rendition-generation")?),
+        )?;
+        if rendition.format != Format::Fmp4 {
+            return Err(Error::UnsupportedMedia);
+        }
+        content_type(head, Format::Fmp4.mime())?;
+        if matches!(head.framing, Framing::Raw | Framing::Length(0))
+            || head.headers.contains_key("x-hls-duration-ms")
+            || head.headers.contains_key("x-hls-initialization")
+            || head.headers.contains_key("x-hls-discontinuity")
+        {
+            return Err(Error::MalformedRequest);
+        }
+        let id = number(id)?;
+        {
+            let state = rendition
+                .state
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?;
+            if state.deleted
+                || state.ended
+                || state.initializations.contains_key(&id)
+                || state.initialization_floor.is_some_and(|floor| id <= floor)
+            {
+                return Err(Error::HlsConflict);
+            }
+            if state.segments.len() + state.retired.len() + state.initializations.len()
+                >= self.config.max_segments
+            {
+                return Err(Error::CapacityExhausted);
+            }
+        }
+        let _permit = self
+            .uploads
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::CapacityExhausted)?;
+        let _count = UploadCount::new(&self.metrics);
+        let cap = self.config.max_segment_bytes.min(mp4::INIT_CAP);
+        let charge = Charge::new(
+            &self.global,
+            Some(&rendition.budget),
+            cap + 512,
+            &self.metrics,
+        )?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let bytes = read(body, head, &charge, cap, deadline).await?;
+        let info = mp4::initialization(&bytes, rendition.codec)?;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::SourceTimeout);
+        }
+        let length = bytes.len();
+        self.accept_initialization(&rendition, id, info, charge.freeze(bytes))?;
+        tracing::debug!(
+            rendition = name,
+            container = "fmp4",
+            codec = rendition.codec,
+            object_kind = "initialization",
+            bytes = length,
+            "HLS object accepted"
+        );
         Ok(finite(StatusCode::CREATED, Bytes::new()))
     }
     async fn mutate_json(
@@ -383,14 +531,14 @@ impl Hls {
                 .state
                 .lock()
                 .map_err(|_| Error::StateUnavailable)?;
-            format!(
-                "{{\"generation\":\"{}\",\"revision\":{},\"ended\":{},\"deleted\":{},\"segments\":{}}}\n",
-                rendition.generation,
-                state.revision,
-                state.ended,
-                state.deleted,
-                state.segments.len()
-            )
+            serde_json::to_string(&serde_json::json!({
+                "generation":rendition.generation.to_string(),"revision":state.revision,
+                "ended":state.ended,"deleted":state.deleted,"segments":state.segments.len(),
+                "format":rendition.format,"container":rendition.format.container(),"codec":rendition.codec,
+                "content_type":rendition.format.mime(),"initialization_object_count":state.initializations.len(),
+                "initialization_object":state.current_initialization.as_ref().map(|init|format!("{}-init-{}.mp4",rendition.generation,init.id)),
+                "audio_properties":state.configuration.as_ref().map(|config|config.properties).or(state.packed_properties)
+            })).map_err(|_|Error::StateUnavailable)?
         } else {
             let state = stream.state.lock().map_err(|_| Error::StateUnavailable)?;
             format!(
@@ -414,23 +562,19 @@ impl Hls {
             .insert(CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
         Ok(response)
     }
-    fn public_object(
-        &self,
-        parts: &[&str],
-        stream: &Stream,
-    ) -> Result<(Bytes, String, &'static str, bool), Error> {
+    fn public_object(&self, parts: &[&str], stream: &Stream) -> Result<PublicObject, Error> {
         if parts.len() == 3 && parts[2] == "master.m3u8" {
             let state = stream.state.lock().map_err(|_| Error::StateUnavailable)?;
             if state.deleted {
                 return Err(Error::NotFound);
             }
             let snapshot = state.master.as_ref().ok_or(Error::NotFound)?;
-            return Ok((
-                snapshot.bytes.clone(),
-                snapshot.tag.clone(),
-                "application/vnd.apple.mpegurl",
-                true,
-            ));
+            return Ok(PublicObject {
+                bytes: snapshot.bytes.clone(),
+                tag: snapshot.tag.clone(),
+                mime: "application/vnd.apple.mpegurl",
+                kind: Kind::Playlist,
+            });
         }
         if parts.len() != 4 {
             return Err(Error::NotFound);
@@ -445,14 +589,36 @@ impl Hls {
                 return Err(Error::NotFound);
             }
             let snapshot = state.snapshot.as_ref().ok_or(Error::NotFound)?;
-            return Ok((
-                snapshot.bytes.clone(),
-                snapshot.tag.clone(),
-                "application/vnd.apple.mpegurl",
-                true,
-            ));
+            return Ok(PublicObject {
+                bytes: snapshot.bytes.clone(),
+                tag: snapshot.tag.clone(),
+                mime: "application/vnd.apple.mpegurl",
+                kind: Kind::Playlist,
+            });
         }
-        let file = parts[3].strip_suffix(".ts").ok_or(Error::NotFound)?;
+        if let Some(file) = parts[3].strip_suffix(".mp4") {
+            let (generation, id) = file.split_once("-init-").ok_or(Error::NotFound)?;
+            if number(generation)? != rendition.generation {
+                return Err(Error::NotFound);
+            }
+            let init = state
+                .initializations
+                .get(&number(id)?)
+                .ok_or(Error::NotFound)?;
+            if std::sync::Arc::strong_count(init) == 1 && init.expires <= Instant::now() {
+                return Err(Error::NotFound);
+            }
+            return Ok(PublicObject {
+                bytes: init.bytes.clone(),
+                tag: format!("\"{}-init-{}\"", rendition.generation, init.id),
+                mime: init.format.mime(),
+                kind: init.kind,
+            });
+        }
+        let (file, extension) = parts[3].rsplit_once('.').ok_or(Error::NotFound)?;
+        if extension != rendition.format.extension() {
+            return Err(Error::NotFound);
+        }
         let (generation, sequence) = file.split_once('-').ok_or(Error::NotFound)?;
         if number(generation)? != rendition.generation {
             return Err(Error::NotFound);
@@ -463,14 +629,14 @@ impl Hls {
         if !segment.advertised && segment.expires <= Instant::now() {
             return Err(Error::NotFound);
         }
-        Ok((
-            segment.bytes.clone(),
-            format!("\"{}-{sequence}\"", rendition.generation),
-            segment.format.mime(),
-            false,
-        ))
+        Ok(PublicObject {
+            bytes: segment.bytes.clone(),
+            tag: format!("\"{}-{sequence}\"", rendition.generation),
+            mime: segment.format.mime(),
+            kind: segment.kind,
+        })
     }
-    fn serve(
+    pub(super) fn serve(
         &self,
         head: &Head,
         cors: Option<&http::HeaderValue>,
@@ -486,6 +652,10 @@ impl Hls {
                 "access-control-allow-methods",
                 http::HeaderValue::from_static("GET, HEAD, OPTIONS"),
             );
+            response.headers_mut().insert(
+                "access-control-allow-headers",
+                http::HeaderValue::from_static("Range, If-None-Match"),
+            );
             return Ok(response);
         }
         if head.method != Method::GET && head.method != Method::HEAD {
@@ -496,39 +666,66 @@ impl Hls {
             return Err(Error::NotFound);
         }
         let stream = self.stream(parts[1], None)?;
-        let (bytes, tag, mime, playlist) = self.public_object(&parts, &stream)?;
-        if head.headers.contains_key("range") {
-            let mut response = finite(StatusCode::RANGE_NOT_SATISFIABLE, Bytes::new());
-            response.headers_mut().insert(
-                "content-range",
-                http::HeaderValue::from_str(&format!("bytes */{}", bytes.len()))
-                    .map_err(|_| Error::StateUnavailable)?,
-            );
-            self.cors(&mut response, cors)?;
-            return Ok(response);
-        }
-        let unchanged = head
-            .headers
-            .get("if-none-match")
-            .is_some_and(|value| value.as_bytes() == tag.as_bytes());
-        if !playlist && !unchanged && head.method == Method::GET {
+        let PublicObject {
+            bytes,
+            tag,
+            mime,
+            kind,
+        } = self.public_object(&parts, &stream)?;
+        let playlist = kind == Kind::Playlist;
+        let unchanged = if_none_match(&head.headers, &tag);
+        let length = bytes.len();
+        // RFC 9110 section 14.2 defines Range only for GET. If-Range is not
+        // implemented: conservatively decline range delivery when it is present.
+        let range = if !unchanged
+            && !playlist
+            && head.method == Method::GET
+            && !head.headers.contains_key("if-range")
+        {
+            byte_range(&head.headers, length)
+        } else {
+            Ok(None)
+        };
+        let (status, selected, content_range) = if unchanged {
+            (StatusCode::NOT_MODIFIED, None, None)
+        } else {
+            match range {
+                Ok(Some(slice)) => (
+                    StatusCode::PARTIAL_CONTENT,
+                    Some(slice.clone()),
+                    Some(format!("bytes {}-{}/{length}", slice.start, slice.end - 1)),
+                ),
+                Ok(None) => (StatusCode::OK, Some(0..length), None),
+                Err(()) => (
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    None,
+                    Some(format!("bytes */{length}")),
+                ),
+            }
+        };
+        if kind == Kind::MediaSegment && selected.is_some() && head.method == Method::GET {
             self.metrics
                 .hls_segments_served
                 .fetch_add(1, Ordering::Relaxed);
         }
-        let length = bytes.len();
-        let mut response = finite(
-            if unchanged {
-                StatusCode::NOT_MODIFIED
-            } else {
-                StatusCode::OK
-            },
-            if unchanged || head.method == Method::HEAD {
-                Bytes::new()
-            } else {
-                bytes
-            },
-        );
+        let selected_length = selected.as_ref().map_or(0, |slice| slice.len());
+        let body = if head.method == Method::HEAD {
+            Bytes::new()
+        } else {
+            selected.map_or_else(Bytes::new, |slice| bytes.slice(slice))
+        };
+        let mut response = finite(status, body);
+        if !playlist {
+            response
+                .headers_mut()
+                .insert(ACCEPT_RANGES, http::HeaderValue::from_static("bytes"));
+        }
+        if let Some(value) = content_range {
+            response.headers_mut().insert(
+                CONTENT_RANGE,
+                http::HeaderValue::from_str(&value).map_err(|_| Error::StateUnavailable)?,
+            );
+        }
         response
             .headers_mut()
             .insert(CONTENT_TYPE, http::HeaderValue::from_static(mime));
@@ -541,13 +738,13 @@ impl Hls {
             http::HeaderValue::from_static(if playlist {
                 "no-cache"
             } else {
-                "public, max-age=0, must-revalidate"
+                "public, max-age=31536000, immutable"
             }),
         );
         if !unchanged {
             response.headers_mut().insert(
                 CONTENT_LENGTH,
-                http::HeaderValue::from_str(&length.to_string())
+                http::HeaderValue::from_str(&selected_length.to_string())
                     .map_err(|_| Error::StateUnavailable)?,
             );
         }
@@ -565,12 +762,128 @@ impl Hls {
                 .insert("access-control-allow-origin", origin.clone());
             response.headers_mut().insert(
                 "access-control-expose-headers",
-                http::HeaderValue::from_static("ETag"),
+                http::HeaderValue::from_static("ETag, Accept-Ranges, Content-Range"),
             );
         }
         Ok(())
     }
 }
+// No structured conditional/range headers are provided by `http`. Scan bounded
+// header bytes without building a validator/range list. Invalid conditions are
+// ignored as a whole; weak comparison is required for If-None-Match on GET/HEAD.
+fn if_none_match(headers: &http::HeaderMap, tag: &str) -> bool {
+    let mut matched = false;
+    let mut values = headers.get_all(IF_NONE_MATCH).iter();
+    if let Some(value) = values.next()
+        && trim_ows(value.as_bytes()) == b"*"
+    {
+        return values.next().is_none();
+    }
+    let mut validators = 0;
+    for value in headers.get_all(IF_NONE_MATCH) {
+        let mut rest = value.as_bytes();
+        loop {
+            rest = trim_ows(rest);
+            if rest.is_empty() {
+                break;
+            }
+            if rest.first() == Some(&b',') {
+                rest = &rest[1..];
+                continue;
+            }
+            if rest.starts_with(b"W/") {
+                rest = &rest[2..];
+            }
+            if rest.first() != Some(&b'"') {
+                return false;
+            }
+            let Some(end) = rest[1..].iter().position(|b| *b == b'"').map(|i| i + 1) else {
+                return false;
+            };
+            if !rest[1..end]
+                .iter()
+                .all(|b| *b == 0x21 || (0x23..=0x7e).contains(b) || *b >= 0x80)
+            {
+                return false;
+            }
+            matched |= &rest[..=end] == tag.as_bytes();
+            validators += 1;
+            rest = trim_ows(&rest[end + 1..]);
+            if rest.is_empty() {
+                break;
+            }
+            if rest.first() != Some(&b',') {
+                return false;
+            }
+            rest = &rest[1..];
+        }
+    }
+    matched && validators > 0
+}
+fn trim_ows(value: &[u8]) -> &[u8] {
+    let start = value
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t'))
+        .map_or(start, |i| i + 1);
+    &value[start..end]
+}
+
+// Half-open offsets use the object's native length type; clamping precedes
+// incrementing an inclusive end. No allocations depend on client offsets.
+fn byte_range(
+    headers: &http::HeaderMap,
+    length: usize,
+) -> Result<Option<std::ops::Range<usize>>, ()> {
+    let mut values = headers.get_all(RANGE).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    let value = value.to_str().map_err(|_| ())?.trim_matches([' ', '\t']);
+    let (unit, set) = value.split_once('=').ok_or(())?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return Ok(None);
+    }
+    if length == 0 || set.contains(',') {
+        return Err(());
+    }
+    let (start, end) = set.trim_matches([' ', '\t']).split_once('-').ok_or(())?;
+    let decimal = |text: &str| -> Result<usize, ()> {
+        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(());
+        }
+        text.parse().map_err(|_| ())
+    };
+    let slice = if start.is_empty() {
+        let suffix = decimal(end)?;
+        if suffix == 0 {
+            return Err(());
+        }
+        length.saturating_sub(suffix)..length
+    } else {
+        let start = decimal(start)?;
+        if start >= length {
+            return Err(());
+        }
+        let end = if end.is_empty() {
+            length - 1
+        } else {
+            decimal(end)?
+        };
+        if end < start {
+            return Err(());
+        }
+        start..end.min(length - 1).checked_add(1).ok_or(())?
+    };
+    Ok(Some(slice))
+}
+
 fn super_method_not_allowed() -> Response<HttpBody> {
     let mut response = finite(StatusCode::METHOD_NOT_ALLOWED, Bytes::new());
     response.headers_mut().insert(
@@ -578,4 +891,38 @@ fn super_method_not_allowed() -> Response<HttpBody> {
         http::HeaderValue::from_static("GET, HEAD, OPTIONS"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn range_empty_and_integer_boundaries() -> Result<(), http::header::InvalidHeaderValue> {
+        let mut headers = http::HeaderMap::new();
+        for value in ["bytes=0-0", "bytes=-1", "bytes=0-"] {
+            headers.insert(RANGE, value.parse()?);
+            assert_eq!(byte_range(&headers, 0), Err(()));
+        }
+        headers.insert(RANGE, format!("bytes=0-{}", usize::MAX).parse()?);
+        assert_eq!(byte_range(&headers, 10), Ok(Some(0..10)));
+        headers.insert(RANGE, format!("bytes=-{}", usize::MAX).parse()?);
+        assert_eq!(byte_range(&headers, 10), Ok(Some(0..10)));
+        headers.insert(RANGE, "bytes=9-9".parse()?);
+        assert_eq!(byte_range(&headers, 10), Ok(Some(9..10)));
+        Ok(())
+    }
+    proptest::proptest! {
+        #[test]
+        fn arbitrary_headers_cannot_escape_slice_bounds(value in "[ -~]{0,512}", length in 0usize..65536) {
+            let mut headers = http::HeaderMap::new();
+            if let Ok(value) = http::HeaderValue::from_str(&value) {
+                headers.insert(RANGE, value.clone());
+                headers.insert(IF_NONE_MATCH, value);
+                let _ = if_none_match(&headers, "\"object\"");
+                if let Ok(Some(slice)) = byte_range(&headers, length) {
+                    proptest::prop_assert!(slice.start < slice.end && slice.end <= length);
+                }
+            }
+        }
+    }
 }

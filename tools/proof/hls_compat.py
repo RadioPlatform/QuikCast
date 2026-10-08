@@ -88,7 +88,7 @@ def run(out, functional_only=False):
         capture('master',request(public,'GET',master),200);capture('public-query',request(public,'GET',master+'?client=proof'),200);playlist=capture('playlist',request(public,'GET',index),200);assert b'#EXT-X-ENDLIST' in playlist
         data=capture('segment-get',request(public,'GET',segment_path),200);assert data==segments[0][1]
         capture('segment-head',request(public,'HEAD',segment_path),200)
-        capture('segment-range',request(public,'GET',segment_path,headers={'Range':'bytes=0-1'}),416)
+        capture('segment-range',request(public,'GET',segment_path,headers={'Range':'bytes=0-1'}),206)
         capture('playlist-etag',request(public,'GET',index,headers={'If-None-Match':f'"{rendition}-1"'}),304)
         capture('cors',request(public,'OPTIONS',index,headers={'Origin':'http://player.example'}),204)
         source=socket.create_connection(('127.0.0.1',public),3);source_auth=base64.b64encode(('source:'+SOURCE_SECRET).encode()).decode()
