@@ -834,7 +834,7 @@ mod tests {
             Some(&dir.join("country.mmdb"))
         );
         let server = crate::server::Server::new(c)?;
-        assert!(server.runtime.access.geoip_loaded());
+        assert!(server.runtime.config.load().access.geoip_loaded());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

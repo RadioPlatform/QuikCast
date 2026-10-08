@@ -3,7 +3,7 @@ use super::{
     budget::{Budget, Charge, count},
     types::{self, Master, Publication, Reference, RenditionInput},
 };
-use crate::{auth::Credential, error::Error, metrics::Metrics};
+use crate::{error::Error, metrics::Metrics};
 use arc_swap::ArcSwap;
 use bytes::Bytes;
 use std::{
@@ -95,7 +95,6 @@ struct Registry {
 pub(crate) struct Hls {
     pub(super) config: HlsConfig,
     pub(super) lifecycle: Arc<crate::lifecycle::Lifecycle>,
-    pub(super) credential: Credential,
     pub(super) global: Arc<Budget>,
     pub(super) metrics: Arc<Metrics>,
     streams: ArcSwap<Index>,
@@ -121,10 +120,10 @@ impl Hls {
         metrics: Arc<Metrics>,
         lifecycle: Arc<crate::lifecycle::Lifecycle>,
     ) -> Result<Self, Error> {
-        let credential = config.credential()?;
         config.secret = None;
         config.secret_file = None;
         config.username = String::new();
+        config.cors_origin = None;
         let global = Budget::new(config.allocation_budget);
         let charge = Charge::new(&global, None, 3 * config.max_streams * 512 + 4096, &metrics)?;
         let empty_index = Arc::new(Index {
@@ -136,7 +135,6 @@ impl Hls {
             mutations: Arc::new(tokio::sync::Semaphore::new(8)),
             config,
             lifecycle,
-            credential,
             global,
             metrics,
             streams: ArcSwap::from(empty_index.clone()),
@@ -148,10 +146,6 @@ impl Hls {
             _charge: charge,
         })
     }
-    pub(crate) fn shares_secret(&self, credential: &Credential) -> bool {
-        self.credential.same_secret(credential)
-    }
-
     pub(super) fn stream(&self, name: &str, generation: Option<u64>) -> Result<Arc<Stream>, Error> {
         if !types::identifier(name) {
             return Err(Error::MalformedRequest);

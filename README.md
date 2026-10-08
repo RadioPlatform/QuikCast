@@ -1,8 +1,8 @@
 # Quikcast
 
-Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg, Opus/Ogg, FLAC/Ogg and native FLAC (`audio/flac`) delivery, bounded HTTP/HTTPS continuous relays, and independent typed MPEG-TS HLS ingest/serving are implemented.
+Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg, Opus/Ogg, FLAC/Ogg and native FLAC (`audio/flac`) delivery, bounded HTTP/HTTPS continuous relays with ordered sticky upstream failover, and independent typed MPEG-TS HLS ingest/serving are implemented.
 
-Read the [complete configuration guide](docs/Writerside/topics/configuration.md) for every field, defaults and validation limits, credentials, multiple mounts, relays, HLS, proxy/TLS requirements and restart behavior.
+Read the [complete configuration guide](docs/Writerside/topics/configuration.md) for every field, defaults and validation limits, credentials, multiple mounts, relays, HLS, proxy/TLS requirements and atomic SIGHUP reload/restart behavior.
 
 Use `cargo run --locked -- --config PATH` with [the example configuration](config/quikcast.example.toml) and its referenced machine-secret file. Read [the implementation and review notes](docs/Writerside/topics/milestone-2.md) for protocol behavior, bounds, ownership, metrics, and validation.
 
@@ -55,7 +55,7 @@ Native operations are documented in [the management API guide](docs/Writerside/t
 
 Authenticated operators can start one-way drain with `POST /api/server/drain`: new continuous admissions and HLS producer mutations receive 503, existing streams and HLS playback continue, and readiness becomes 503. See the [drain lifecycle review](docs/Writerside/topics/drain-lifecycle-review.md) for the admission boundary and shutdown behavior.
 
-[Continuous relays and operator runbook](docs/Writerside/topics/continuous-relays.md) cover dedicated relay mounts, upstream authentication, ICY normalization, retry/backoff, stop/reconnect, drain and native `/api/relays` inspection. The [feature roadmap](docs/Writerside/topics/feature-roadmap.md) keeps feature freeze and satisfactory manual validation ahead of profiling/optimization. The earlier audit’s profiling recommendation is superseded.
+[Continuous relays and operator runbook](docs/Writerside/topics/continuous-relays.md) cover dedicated relay mounts, upstream authentication, ICY normalization, up to eight ordered upstreams, sticky failover, retry/backoff, stop/reconnect, drain and native `/api/relays` inspection. The [feature roadmap](docs/Writerside/topics/feature-roadmap.md) keeps feature freeze and satisfactory manual validation ahead of profiling/optimization. The earlier audit’s profiling recommendation is superseded.
 
 [Feature freeze declared 2026-10-08](docs/Writerside/topics/feature-freeze.md): the existing standalone engine, complete continuous relays and operator documentation are the frozen scope. Follow the [manual validation checklist](docs/Writerside/topics/manual-validation.md); profiling/optimization remains blocked until that gate is satisfactory.
 

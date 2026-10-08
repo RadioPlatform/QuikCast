@@ -9,11 +9,17 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) config_reload_attempts: AtomicU64,
+    pub(crate) config_reload_successes: AtomicU64,
+    pub(crate) config_reload_failures: AtomicU64,
+    pub(crate) config_generation: AtomicU64,
     pub(crate) source_access_denied_ip: AtomicU64,
     pub(crate) listener_access_denied_ip: AtomicU64,
     pub(crate) listener_access_denied_geo: AtomicU64,
     pub(crate) listener_access_denied_user_agent: AtomicU64,
     pub(crate) fallback_listener_admissions: AtomicU64,
+    pub(crate) relay_failovers: AtomicU64,
+    pub(crate) relay_upstream_failures: AtomicU64,
     pub(crate) relay_attempts: AtomicU64,
     pub(crate) relay_connections: AtomicU64,
     pub(crate) relay_reconnects: AtomicU64,
@@ -111,6 +117,22 @@ impl Metrics {
         let mut out = String::with_capacity(4096);
         for (name, value, kind) in [
             (
+                "config_reload_attempts_total",
+                get(&self.config_reload_attempts),
+                "counter",
+            ),
+            (
+                "config_reload_successes_total",
+                get(&self.config_reload_successes),
+                "counter",
+            ),
+            (
+                "config_reload_failures_total",
+                get(&self.config_reload_failures),
+                "counter",
+            ),
+            ("config_generation", get(&self.config_generation), "gauge"),
+            (
                 "source_access_denied_ip_total",
                 get(&self.source_access_denied_ip),
                 "counter",
@@ -136,6 +158,16 @@ impl Metrics {
                 "counter",
             ),
             ("relay_attempts_total", get(&self.relay_attempts), "counter"),
+            (
+                "relay_failovers_total",
+                get(&self.relay_failovers),
+                "counter",
+            ),
+            (
+                "relay_upstream_failures_total",
+                get(&self.relay_upstream_failures),
+                "counter",
+            ),
             (
                 "relay_connections_total",
                 get(&self.relay_connections),

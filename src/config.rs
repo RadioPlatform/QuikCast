@@ -8,7 +8,7 @@ pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
-pub use crate::relay::config::RelayConfig;
+pub use crate::relay::config::{RelayConfig, UpstreamConfig};
 pub use crate::source_access::SourceAccessConfig;
 
 #[derive(Deserialize)]
@@ -43,7 +43,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub ring_bytes: usize,
@@ -138,6 +138,13 @@ impl Config {
         }
         if let Some(parent) = path.parent() {
             for relay in &mut config.relays {
+                if let Some(upstreams) = &mut relay.upstreams {
+                    for upstream in upstreams {
+                        if let Some(file) = &mut upstream.secret_file {
+                            *file = parent.join(&*file);
+                        }
+                    }
+                }
                 if let Some(file) = &mut relay.secret_file {
                     *file = parent.join(&*file);
                 }

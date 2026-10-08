@@ -1,3 +1,7 @@
+# Supported policy, proxy, fallback, credential, relay and HLS CORS changes apply
+# atomically after SIGHUP. A failed reload preserves the active configuration.
+# Bindings, mount membership and all capacity/budget settings require restart.
+# See docs/Writerside/topics/configuration.md#atomic-configuration-reload.
 # Copy beside a secrets/ directory and supply a high-entropy machine credential.
 # Secret paths resolve relative to this configuration file.
 listen = "127.0.0.1:8000"
@@ -66,6 +70,17 @@ listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited l
 [[relays]]
 mount = "/f5"
 url = "http://152.53.111.31:8000/lofi"
+# Choose EXACTLY ONE: legacy url, ordered urls, or structured upstreams (1–8).
+# Remove url above before enabling either alternative. Backups are sticky.
+# urls = ["https://primary.example/live", "https://backup.example/live"]
+# urls shares username/secret_file below. Structured upstreams forbids both below:
+# upstreams = [
+#   { url = "https://primary.example/live", username = "primary-user", secret_file = "secrets/primary-password" },
+#   { url = "https://backup.example/live", username = "backup-user", secret_file = "secrets/backup-password" },
+# ]
+# Remote failure tries the next; exhaustion backs off then retries primary.
+# POST reconnect resets primary. SIGHUP preserves unchanged effective lists;
+# any list/auth edit (even append) restarts that relay from primary.
 # username = "remote-user" # Omit both auth fields for a public upstream.
 # secret_file = "secrets/upstream-password"
 enabled = true

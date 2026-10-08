@@ -1,4 +1,4 @@
-use quikcast::{config::Config, server::Server};
+use quikcast::server::Server;
 use std::{path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -25,12 +25,8 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("unexpected command-line argument".into());
     }
-    let mut config = Config::load(&path)?;
-    if let Ok(filter) = std::env::var("QUIKCAST_LOG") {
-        config.log_filter = filter;
-    }
-    let filter = tracing_subscriber::EnvFilter::try_new(&config.log_filter)?;
-    let server = Server::new(config)?;
+    let server = Server::from_path(&path)?;
+    let filter = tracing_subscriber::EnvFilter::try_new(server.log_filter())?;
     let logging = quikcast::logging::NonBlockingLog::stdout(server.metrics())?;
     tracing_subscriber::fmt()
         .with_writer(logging)
@@ -41,13 +37,28 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     runtime.block_on(async move {
+        #[cfg(unix)]
+        let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         let server=server.bind().await?;
         tracing::info!(listen=%server.address()?,admin_listen=%server.admin_address()?,"quikcast accepting connections");
         let shutdown=server.shutdown_token();
+        let reload = server.reload_handle();
+        // Register before serving, so HUP never retains its default exit action.
+        #[cfg(unix)]
+        let reloading = async move {
+            while hup.recv().await.is_some() {
+                let _ = reload.reload().await;
+            }
+        };
+        #[cfg(not(unix))]
+        let reloading = async move { let _ = reload; std::future::pending::<()>().await };
+        tokio::pin!(reloading);
         let run=server.run();tokio::pin!(run);
+        let stop = signal(); tokio::pin!(stop);
         tokio::select! {
             result=&mut run=>result,
-            result=signal()=>{result?;shutdown.cancel();run.await},
+            result=&mut stop=>{result?;shutdown.cancel();run.await},
+            _=&mut reloading=>Err(quikcast::error::Error::StateUnavailable),
         }
     })?;
     Ok(())

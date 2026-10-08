@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 pub(crate) const PLAYLIST_CAP: usize = 256 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HlsConfig {
     pub username: String,

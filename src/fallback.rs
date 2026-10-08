@@ -205,7 +205,6 @@ secret = "0123456789abcdef"
             .map(|config| {
                 Ok(Arc::new(Mount::new(
                     config.path.clone(),
-                    config.credential()?,
                     Limits {
                         join_bytes: 0,
                         listeners_per_mount: local,

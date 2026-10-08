@@ -140,7 +140,7 @@ fn config(url: String) -> Config {
         .collect();
     c.relays = vec![RelayConfig {
         mount: "/relay".into(),
-        url,
+        url: Some(url),
         connect_timeout_ms: 400,
         header_timeout_ms: 400,
         audio_timeout_ms: 2000,
@@ -649,7 +649,7 @@ async fn upstream_basic_auth_is_loaded_from_file_and_hidden_in_snapshots() -> Re
     for hidden in [
         "remote-password",
         basic.as_str(),
-        "http://",
+        upstream.url().as_str(),
         file.0.to_str().ok_or("path")?,
     ] {
         assert!(!info.contains(hidden));
@@ -748,4 +748,478 @@ async fn source_access_does_not_authorize_internal_relay_claim_or_upstream() -> 
     server.stop().await?;
     upstream.stop().await?;
     Ok(())
+}
+
+fn failover_config(urls: Vec<String>) -> Config {
+    let mut config = config(String::new());
+    config.relays[0].url = None;
+    config.relays[0].urls = Some(urls);
+    config
+}
+async fn relay_metric(server: &Harness, name: &str) -> Result<u64> {
+    let bytes = request(server.admin, b"GET /metrics HTTP/1.0\r\n\r\n").await?;
+    String::from_utf8(bytes)?
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(&format!("{name} "))
+                .and_then(|s| s.parse().ok())
+        })
+        .ok_or_else(|| "missing metric".into())
+}
+async fn selected(server: &Harness, index: usize) -> Result<serde_json::Value> {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let (code, info) = server.api("GET", "/api/relays/relay").await?;
+            assert_eq!(code, 200);
+            if info["state"] == "connected" && info["current_upstream_index"] == index {
+                return Ok(info);
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?
+}
+const STREAM_HEADERS: &str = "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n";
+
+#[tokio::test]
+async fn failover_runtime_generation_sticky_backup_later_candidate_and_reconnect() -> Result {
+    let mut a = Upstream::start(STREAM_HEADERS, false).await?;
+    let mut b = Upstream::start(STREAM_HEADERS, false).await?;
+    let mut c = Upstream::start(STREAM_HEADERS, false).await?;
+    let server = Harness::start(failover_config(vec![a.url(), b.url(), c.url()])).await?;
+    a.accepted().await?;
+    let first = selected(&server, 0).await?;
+    let mut old = server.listener(false).await?;
+    a.data(MP3[..4096].to_vec()).await?;
+    let mut audio = [0; 4096];
+    timeout(Duration::from_secs(2), old.read_exact(&mut audio)).await??;
+    assert_eq!(audio, MP3[..4096]);
+    a.close().await?;
+    b.accepted().await?;
+    let second = selected(&server, 1).await?;
+    assert_ne!(first["generation"], second["generation"]);
+    let mut tail = Vec::new();
+    timeout(Duration::from_secs(2), old.read_to_end(&mut tail)).await??;
+    assert!(tail.is_empty());
+    // A is already accepting connections again, but healthy B gets no probes/failback.
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(a.count.load(Ordering::Relaxed), 1);
+    assert_eq!(c.count.load(Ordering::Relaxed), 0);
+    let mut fresh = server.listener(false).await?;
+    b.data(MP3[..4096].to_vec()).await?;
+    timeout(Duration::from_secs(2), fresh.read_exact(&mut audio)).await??;
+    assert_eq!(audio, MP3[..4096]);
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 1);
+    b.close().await?;
+    c.accepted().await?;
+    let third = selected(&server, 2).await?;
+    assert_ne!(second["generation"], third["generation"]);
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 2);
+    assert_eq!(
+        relay_metric(&server, "relay_upstream_failures_total").await?,
+        2
+    );
+    // Manual reconnect resets to A, but does not count as another failover.
+    assert_eq!(server.api("POST", "/api/relays/relay").await?.0, 202);
+    a.accepted().await?;
+    selected(&server, 0).await?;
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 2);
+    server.api("DELETE", "/api/relays/relay").await?;
+    server.state("stopped").await?;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(b.count.load(Ordering::Relaxed), 1);
+    assert_eq!(c.count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        relay_metric(&server, "relay_upstream_failures_total").await?,
+        2
+    );
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await?;
+    c.stop().await
+}
+
+#[tokio::test]
+async fn failover_http_auth_status_headers_and_media_failures_try_backup_promptly() -> Result {
+    for response in [
+        "HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.0 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+        "INVALID RESPONSE\r\n\r\n",
+        "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n",
+    ] {
+        let mut a = Upstream::start(response, false).await?;
+        let mut b = Upstream::start(STREAM_HEADERS, false).await?;
+        let mut settings = failover_config(vec![a.url(), b.url()]);
+        settings.relays[0].initial_backoff_ms = 2000;
+        settings.relays[0].max_backoff_ms = 2000;
+        let server = Harness::start(settings).await?;
+        a.accepted().await?;
+        timeout(Duration::from_secs(1), b.accepted()).await??;
+        let info = selected(&server, 1).await?;
+        assert_eq!(info["upstream_count"], 2);
+        assert_eq!(info["consecutive_failures"], 1);
+        assert!(!info["last_failure"].is_null());
+        assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 1);
+        assert_eq!(
+            relay_metric(&server, "relay_upstream_failures_total").await?,
+            1
+        );
+        server.stop().await?;
+        a.stop().await?;
+        b.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn failover_exhausted_cycle_backs_off_then_restarts_primary() -> Result {
+    let failure = "HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+    let mut a = Upstream::start(failure, false).await?;
+    let mut b = Upstream::start(failure, false).await?;
+    let mut c = Upstream::start(failure, false).await?;
+    let mut settings = failover_config(vec![a.url(), b.url(), c.url()]);
+    settings.relays[0].initial_backoff_ms = 500;
+    settings.relays[0].max_backoff_ms = 1000;
+    let server = Harness::start(settings).await?;
+    a.accepted().await?;
+    b.accepted().await?;
+    c.accepted().await?;
+    let first = server.state("backoff").await?;
+    assert_eq!(first["attempt_cycle"], 1);
+    assert_eq!(first["attempts_total"], 3);
+    assert_eq!(first["consecutive_failures"], 3);
+    assert_eq!(first["retry_delay_ms"], 500);
+    assert!(first["current_upstream_index"].is_null());
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 2);
+    // The next primary request must wait for the cycle backoff, not a tight C -> A loop.
+    assert!(
+        timeout(Duration::from_millis(150), a.accepted())
+            .await
+            .is_err()
+    );
+    a.accepted().await?;
+    b.accepted().await?;
+    c.accepted().await?;
+    let second = server.state("backoff").await?;
+    assert_eq!(second["attempt_cycle"], 2);
+    assert_eq!(second["attempts_total"], 6);
+    assert_eq!(second["retry_delay_ms"], 1000);
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 4);
+    assert_eq!(
+        relay_metric(&server, "relay_upstream_failures_total").await?,
+        6
+    );
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await?;
+    c.stop().await
+}
+
+#[tokio::test]
+async fn failover_three_candidates_preserve_order_and_sanitized_origin() -> Result {
+    let mut a = Upstream::start(
+        "HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut b = Upstream::start(
+        "HTTP/1.0 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut c = Upstream::start(STREAM_HEADERS, false).await?;
+    let server = Harness::start(failover_config(vec![
+        a.url(),
+        b.url(),
+        format!("{}?token=do-not-expose", c.url()),
+    ]))
+    .await?;
+    a.accepted().await?;
+    b.accepted().await?;
+    let request = String::from_utf8(c.accepted().await?)?;
+    assert!(request.contains("token=do-not-expose"));
+    let info = selected(&server, 2).await?;
+    assert_eq!(info["attempts_total"], 3);
+    assert_eq!(info["consecutive_failures"], 2);
+    assert_eq!(info["current_upstream"], format!("http://{}", c.address));
+    assert!(!info.to_string().contains("do-not-expose"));
+    assert!(!info.to_string().contains("/stream"));
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await?;
+    c.stop().await
+}
+
+#[tokio::test]
+async fn failover_parser_initialization_and_header_audio_timeouts_are_bounded() -> Result {
+    for mode in ["headers", "audio", "parser"] {
+        let headers = if mode == "headers" {
+            ""
+        } else {
+            "HTTP/1.0 200 OK\r\nContent-Type: audio/ogg\r\n\r\n"
+        };
+        let mut a = Upstream::start(headers, false).await?;
+        let mut b = Upstream::start(STREAM_HEADERS, false).await?;
+        let mut settings = failover_config(vec![a.url(), b.url()]);
+        settings.relays[0].header_timeout_ms = 100;
+        settings.relays[0].audio_timeout_ms = 150;
+        let server = Harness::start(settings).await?;
+        a.accepted().await?;
+        if mode == "parser" {
+            let info = selected(&server, 0).await?;
+            assert_eq!(info["upstream_usable"], false);
+            a.data(vec![b'x'; 256]).await?;
+        }
+        b.accepted().await?;
+        let info = selected(&server, 1).await?;
+        assert_eq!(
+            info["last_failure"],
+            match mode {
+                "headers" => "header_timeout",
+                "audio" => "audio_timeout",
+                _ => "unsupported_or_invalid_media",
+            }
+        );
+        assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 1);
+        server.stop().await?;
+        a.stop().await?;
+        b.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn failover_cross_codec_reconnect_has_new_mime_initialization_and_metadata() -> Result {
+    let mut a = Upstream::start(
+        "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: Primary\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut b = Upstream::start(
+        "HTTP/1.0 200 OK\r\nContent-Type: audio/ogg\r\nicy-name: Backup\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut settings = failover_config(vec![a.url(), b.url()]);
+    settings.limits.join_bytes = 65536;
+    let server = Harness::start(settings).await?;
+    a.accepted().await?;
+    let first = selected(&server, 0).await?;
+    let mut old = server.listener(false).await?;
+    a.close().await?;
+    b.accepted().await?;
+    let next = selected(&server, 1).await?;
+    assert_ne!(first["generation"], next["generation"]);
+    assert_eq!(next["upstream_usable"], false);
+    let fixture = include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    let mut position = 0;
+    let mut last = 0;
+    while position < fixture.len() {
+        last = position;
+        let segments = usize::from(fixture[position + 26]);
+        position += 27
+            + segments
+            + fixture[position + 27..position + 27 + segments]
+                .iter()
+                .map(|n| usize::from(*n))
+                .sum::<usize>();
+    }
+    b.data(fixture[..last].to_vec()).await?;
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if selected(&server, 1).await?["upstream_usable"] == true {
+                break;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await??;
+    let mut bytes = Vec::new();
+    timeout(Duration::from_secs(2), old.read_to_end(&mut bytes)).await??;
+    assert!(bytes.is_empty());
+    let mut fresh = TcpStream::connect(server.public).await?;
+    fresh.write_all(b"GET /relay HTTP/1.0\r\n\r\n").await?;
+    let head = String::from_utf8(read_head(&mut fresh).await?)?;
+    assert!(head.contains("audio/ogg"));
+    assert!(head.contains("Backup"));
+    assert!(!head.contains("Primary"));
+    let mut init = [0; 4];
+    timeout(Duration::from_secs(2), fresh.read_exact(&mut init)).await??;
+    assert_eq!(&init, b"OggS");
+    let source = server.api("GET", "/api/sources/relay").await?.1;
+    assert_eq!(source["codec"], "opus");
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await
+}
+
+#[tokio::test]
+async fn failover_source_delete_and_drain_do_not_try_backups() -> Result {
+    for drain in [false, true] {
+        let mut a = Upstream::start(STREAM_HEADERS, false).await?;
+        let b = Upstream::start(STREAM_HEADERS, false).await?;
+        let server = Harness::start(failover_config(vec![a.url(), b.url()])).await?;
+        a.accepted().await?;
+        let info = selected(&server, 0).await?;
+        if drain {
+            server.api("POST", "/api/server/drain").await?;
+            a.close().await?;
+            server.state("stopped").await?;
+        } else {
+            server
+                .api(
+                    "DELETE",
+                    &format!("/api/sources/relay?generation={}", info["generation"]),
+                )
+                .await?;
+            server.state("stopped").await?;
+        }
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(b.count.load(Ordering::Relaxed), 0);
+        assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 0);
+        assert_eq!(
+            relay_metric(&server, "relay_upstream_failures_total").await?,
+            0
+        );
+        server.stop().await?;
+        a.stop().await?;
+        b.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn failover_structured_credentials_are_candidate_scoped_and_hidden() -> Result {
+    struct Secrets(std::path::PathBuf);
+    impl Drop for Secrets {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let mut id = [0; 8];
+    getrandom::fill(&mut id)?;
+    let files = Secrets(
+        std::env::temp_dir().join(format!("quikcast-upstream-auth-{}", u64::from_le_bytes(id))),
+    );
+    std::fs::create_dir(&files.0)?;
+    std::fs::write(files.0.join("a"), "primary-password")?;
+    std::fs::write(files.0.join("b"), "backup-password\r\n")?;
+    let mut a = Upstream::start(
+        "HTTP/1.0 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut b = Upstream::start(STREAM_HEADERS, false).await?;
+    let mut settings = config(String::new());
+    settings.relays[0].url = None;
+    settings.relays[0].upstreams = Some(vec![
+        quikcast::config::UpstreamConfig {
+            url: a.url(),
+            username: Some("primary-user".into()),
+            secret_file: Some(files.0.join("a")),
+        },
+        quikcast::config::UpstreamConfig {
+            url: b.url(),
+            username: Some("backup-user".into()),
+            secret_file: Some(files.0.join("b")),
+        },
+    ]);
+    let server = Harness::start(settings).await?;
+    let primary = String::from_utf8(a.accepted().await?)?;
+    let backup = String::from_utf8(b.accepted().await?)?;
+    let encode =
+        |value: &str| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, value);
+    let auth_a = encode("primary-user:primary-password");
+    let auth_b = encode("backup-user:backup-password");
+    assert!(primary.contains(&auth_a));
+    assert!(!primary.contains(&auth_b));
+    assert!(backup.contains(&auth_b));
+    assert!(!backup.contains(&auth_a));
+    let info = selected(&server, 1).await?.to_string();
+    for hidden in [
+        &auth_a,
+        &auth_b,
+        "primary-password",
+        "backup-password",
+        files.0.to_str().ok_or("path")?,
+    ] {
+        assert!(!info.contains(hidden));
+    }
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await
+}
+
+#[tokio::test]
+async fn failover_eight_upstreams_only_current_owns_stream_resources() -> Result {
+    let mut upstreams = Vec::new();
+    for _ in 0..8 {
+        upstreams.push(Upstream::start(STREAM_HEADERS, false).await?);
+    }
+    let server =
+        Harness::start(failover_config(upstreams.iter().map(|u| u.url()).collect())).await?;
+    upstreams[0].accepted().await?;
+    let info = selected(&server, 0).await?;
+    assert_eq!(info["upstream_count"], 8);
+    assert_eq!(info["allocation_reservation_bytes"], 2 * 1024 * 1024);
+    sleep(Duration::from_millis(100)).await;
+    for backup in &upstreams[1..] {
+        assert_eq!(backup.count.load(Ordering::Relaxed), 0);
+    }
+    let stats = server.api("GET", "/api/stats").await?.1;
+    assert_eq!(stats["active_sources"], 1);
+    assert_eq!(stats["source_connections_total"], 1);
+    assert_eq!(relay_metric(&server, "relay_attempts_total").await?, 1);
+    server.stop().await?;
+    for upstream in upstreams {
+        upstream.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn failover_last_backup_eof_backs_off_then_returns_to_primary() -> Result {
+    let mut a = Upstream::start(STREAM_HEADERS, false).await?;
+    let mut b = Upstream::start(STREAM_HEADERS, false).await?;
+    let server = Harness::start(failover_config(vec![a.url(), b.url()])).await?;
+    a.accepted().await?;
+    let primary = selected(&server, 0).await?;
+    a.close().await?;
+    b.accepted().await?;
+    let backup = selected(&server, 1).await?;
+    assert_ne!(primary["generation"], backup["generation"]);
+    b.close().await?;
+    let waiting = server.state("backoff").await?;
+    assert_eq!(waiting["retry_delay_ms"], 80);
+    assert!(waiting["current_upstream_index"].is_null());
+    a.accepted().await?;
+    let restarted = selected(&server, 0).await?;
+    assert_eq!(restarted["attempt_cycle"], 2);
+    assert_ne!(restarted["generation"], backup["generation"]);
+    assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 1);
+    assert_eq!(
+        relay_metric(&server, "relay_upstream_failures_total").await?,
+        2
+    );
+    server.stop().await?;
+    a.stop().await?;
+    b.stop().await
+}
+
+#[tokio::test]
+async fn failover_shutdown_cancels_primary_without_starting_backup() -> Result {
+    let mut a = Upstream::start(STREAM_HEADERS, false).await?;
+    let b = Upstream::start(STREAM_HEADERS, false).await?;
+    let server = Harness::start(failover_config(vec![a.url(), b.url()])).await?;
+    a.accepted().await?;
+    selected(&server, 0).await?;
+    server.shutdown.cancel();
+    a.close().await?;
+    server.stop().await?;
+    assert_eq!(b.count.load(Ordering::Relaxed), 0);
+    a.stop().await?;
+    b.stop().await
 }

@@ -18,13 +18,18 @@ use tokio::{
     time::timeout,
 };
 
-pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error> {
+pub(crate) fn admit(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<SourceLease, Error> {
     if runtime.shutdown.is_cancelled() {
         return Err(Error::ShuttingDown);
     }
     runtime.lifecycle.admit()?;
     let mount = runtime.mounts.get(&head.path).ok_or(Error::NotFound)?;
-    if let Err(reason) = mount.source_access.evaluate(head.connection.client_ip) {
+    let settings = config.mounts.get(&head.path).ok_or(Error::NotFound)?;
+    if let Err(reason) = settings.source_access.evaluate(head.connection.client_ip) {
         runtime
             .metrics
             .source_access_denied_ip
@@ -33,12 +38,12 @@ pub(crate) fn admit(head: &Head, runtime: &Runtime) -> Result<SourceLease, Error
         return Err(Error::SourceAccessDenied);
     }
     let start = Instant::now();
-    let authenticated = mount.credential.accepts(head.headers.get(AUTHORIZATION));
+    let authenticated = settings.credential.accepts(head.headers.get(AUTHORIZATION));
     runtime.metrics.auth_duration(start.elapsed());
     if !authenticated {
         return Err(Error::Unauthorized);
     }
-    if runtime.relays.contains_key(&head.path) {
+    if config.relays.contains_key(&head.path) {
         return Err(Error::DuplicateSource);
     }
     let content_type = head.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -71,8 +76,13 @@ fn failure_reason(error: &Error) -> DisconnectReason {
     }
 }
 
-pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> Result<(), Error> {
-    let mut lease = match admit(&head, &runtime) {
+pub(crate) async fn raw(
+    mut io: PrefixIo,
+    head: Head,
+    runtime: Arc<Runtime>,
+    config: Arc<crate::reload::Snapshot>,
+) -> Result<(), Error> {
+    let mut lease = match admit(&head, &runtime, &config) {
         Ok(lease) => lease,
         Err(error) => {
             runtime.metrics.rejected(&error);
@@ -80,6 +90,7 @@ pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> 
             return Ok(());
         }
     };
+    drop(config);
     let reply = if head.expect {
         b"HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\nHTTP/1.0 200 OK\r\n\r\n".as_slice()
     } else {
@@ -94,6 +105,7 @@ pub(crate) async fn raw(mut io: PrefixIo, head: Head, runtime: Arc<Runtime>) -> 
         }
     }
     lease.start()?;
+    drop(head);
     let mut buffer = [0_u8; CHUNK_BYTES];
     let capacity = runtime.limits.ring_bytes.min(CHUNK_BYTES);
     loop {
@@ -123,8 +135,10 @@ pub(crate) async fn framed(
     mut body: Incoming,
     head: &Head,
     runtime: &Runtime,
+    config: Arc<crate::reload::Snapshot>,
 ) -> Result<(), Error> {
-    let mut lease = admit(head, runtime)?;
+    let mut lease = admit(head, runtime, &config)?;
+    drop(config);
     lease.start()?;
     loop {
         let frame = tokio::select! {
@@ -176,7 +190,7 @@ mod source_access_tests {
             head.connection.client_ip = Some("192.0.2.10".parse()?);
             for _ in 0..3 {
                 assert!(matches!(
-                    admit(&head, runtime),
+                    admit(&head, runtime, &runtime.config.load()),
                     Err(Error::SourceAccessDenied)
                 ));
                 assert!(mount.snapshot()?.source.is_none());
@@ -207,7 +221,7 @@ mod source_access_tests {
         );
         let mut head = parse(b"PUT /radio HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic c291cmNlOjAxMjM0NTY3ODlhYmNkZWY=\r\n\r\n")?;
         head.connection.client_ip = Some("192.0.2.11".parse()?);
-        let lease = admit(&head, runtime)?;
+        let lease = admit(&head, runtime, &runtime.config.load())?;
         // No failed ACL attempt advanced the source generation or exhausted either slot.
         assert_eq!(lease.generation.id, 1);
         drop(lease);

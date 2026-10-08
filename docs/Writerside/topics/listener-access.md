@@ -66,7 +66,7 @@ User-Agent is client-controlled and spoofable. These rules provide compatibility
 
 ## Country database and lookup behavior
 
-Install an operator-provided MaxMind-compatible country MMDB and configure its path. Quikcast does not download, license, update, watch or refresh databases. The operator owns installation and replacement; a replacement takes effect after restart. IP and UA rules work without a database.
+Install an operator-provided MaxMind-compatible country MMDB and configure its path. Quikcast does not download, license, automatically update or watch databases. The operator owns installation and replacement; SIGHUP reopens and verifies the configured file, including an unchanged path. Failure preserves the old reader and policies. IP and UA rules work without a database.
 
 Any nonempty country list, including mount-only country policy, requires the shared database. Country configuration accepts actual ISO 3166-1 alpha-2 codes, normalizes them to uppercase and deduplicates them. Invalid codes reject startup.
 
@@ -102,7 +102,7 @@ Three fixed counters track denial categories: `listener_access_denied_ip_total`,
 
 Typed reasons appear in debug-level structured rejection logs with the bounded requested mount. No IP, UA or country value is logged by this feature, and successful decisions are not logged. Debug detail is opt-in and uses the existing bounded nonblocking logging sink.
 
-Changes require restart. There are no ACL mutation endpoints, hot reload, external lookup calls, regex rules or source takeover in this milestone.
+SIGHUP applies supported policies, credentials, proxies and MMDB changes atomically to new admissions. Existing listeners/sources remain connected. Bindings, mount membership and capacities require restart. See [configuration reload](configuration.md#atomic-configuration-reload). There are no ACL mutation endpoints, external lookup calls, regex rules or source takeover.
 
 ## Validation evidence
 

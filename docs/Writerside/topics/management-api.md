@@ -59,7 +59,7 @@ All GETs are observational and have no lifecycle side effects. All paths are cas
 
 ### GET /api/server
 
-No parameters. 200 returns `ServerInfo`: `name` (Quikcast), package `version`, `started_at`, `uptime_ms`, runtime `state` (`accepting`, `draining`, or `shutting_down`), `drain_started_at`, `drain_age_ms`, `capabilities`, and `limits` (`max_connections`, `max_listeners`, `max_handshakes`). Startup is runtime construction; binding normally immediately follows it. No build paths, implementation details, configuration secrets, or task identifiers are exposed.
+No parameters. 200 returns `ServerInfo`: `name` (Quikcast), package `version`, `started_at`, `uptime_ms`, runtime `state` (`accepting`, `draining`, or `shutting_down`), `drain_started_at`, `drain_age_ms`, `config_generation`, `config_committed_at`, `capabilities`, and `limits` (`max_connections`, `max_listeners`, `max_handshakes`). Startup is runtime construction; binding normally immediately follows it. No build paths, implementation details, configuration secrets, or task identifiers are exposed.
 
 **Example request**
 
@@ -76,6 +76,8 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
   "version": "0.1.0",
   "started_at": 1791460800000,
   "uptime_ms": 60000,
+  "config_generation": 1,
+  "config_committed_at": 1791460800000,
   "state": "accepting",
   "drain_started_at": null,
   "drain_age_ms": null,
@@ -99,6 +101,8 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 }
 ```
 
+
+Configuration generation starts at 1 and increments only after successful atomic reload. `config_committed_at` is Unix epoch milliseconds. These fields and policy inspection use the same admission snapshot as authentication for that API request. See [SIGHUP reload](configuration.md#atomic-configuration-reload) for field classification, failure behavior, secret rotation and relay handoff. There is no management reload endpoint. The `atomic-config-reload` capability describes snapshot support; the executable provides its Unix signal trigger.
 
 ### POST /api/server/drain
 
@@ -128,6 +132,8 @@ curl -i -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
   "version": "0.1.0",
   "started_at": 1791460800000,
   "uptime_ms": 60000,
+  "config_generation": 1,
+  "config_committed_at": 1791460800000,
   "state": "draining",
   "drain_started_at": 1791460860000,
   "drain_age_ms": 0,
@@ -659,7 +665,12 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 API errors have a stable native envelope:
 
 ```json
-{"error":{"code":"mount_not_found","message":"Mount not found"}}
+{
+  "error": {
+    "code": "mount_not_found",
+    "message": "Mount not found"
+  }
+}
 ```
 
 Shared endpoint errors: 401 `unauthorized`, 400 `invalid_request`, 405 `method_not_allowed`, 404 `endpoint_not_found`, and 500 `internal_error` for domain/serialization faults. HLS malformed identifiers receive 400 `invalid_request`; state conflicts receive 409 `conflict`. Error responses never contain secret values, credentials, filesystem paths, debug types, or stack traces. Internal faults retain diagnostic log context. Admission rejected because of drain uses 503 `server_draining` when surfaced through a native API operation. Endpoint-specific errors are listed above.
@@ -681,7 +692,12 @@ curl -i "$QUIKCAST_ADMIN_URL/api/server"
 **401 Unauthorized**, with `WWW-Authenticate: Bearer realm="Quikcast management"`:
 
 ```json
-{"error":{"code":"unauthorized","message":"Authentication required"}}
+{
+  "error": {
+    "code": "unauthorized",
+    "message": "Authentication required"
+  }
+}
 ```
 
 Unknown mount:
@@ -694,7 +710,12 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 **404 Not Found**:
 
 ```json
-{"error":{"code":"mount_not_found","message":"Mount not found"}}
+{
+  "error": {
+    "code": "mount_not_found",
+    "message": "Mount not found"
+  }
+}
 ```
 
 Invalid listener pagination:
@@ -708,37 +729,67 @@ curl -i -G -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 **400 Bad Request**:
 
 ```json
-{"error":{"code":"invalid_pagination","message":"Invalid listener pagination"}}
+{
+  "error": {
+    "code": "invalid_pagination",
+    "message": "Invalid listener pagination"
+  }
+}
 ```
 
 A source DELETE with a stale `generation` on a mount that currently has a different source returns **409 Conflict**:
 
 ```json
-{"error":{"code":"conflict","message":"Source generation changed"}}
+{
+  "error": {
+    "code": "conflict",
+    "message": "Source generation changed"
+  }
+}
 ```
 
 If the mount exists but has no source, source DELETE returns **409 Conflict**:
 
 ```json
-{"error":{"code":"source_not_connected","message":"Source not connected"}}
+{
+  "error": {
+    "code": "source_not_connected",
+    "message": "Source not connected"
+  }
+}
 ```
 
 Relay POST/DELETE with a stale `revision` returns **409 Conflict**:
 
 ```json
-{"error":{"code":"conflict","message":"Resource changed"}}
+{
+  "error": {
+    "code": "conflict",
+    "message": "Resource changed"
+  }
+}
 ```
 
 A relay POST during drain returns **503 Service Unavailable**:
 
 ```json
-{"error":{"code":"server_draining","message":"Server draining"}}
+{
+  "error": {
+    "code": "server_draining",
+    "message": "Server draining"
+  }
+}
 ```
 
 An unsupported method returns **405 Method Not Allowed**, with the allowed methods in the `Allow` header:
 
 ```json
-{"error":{"code":"method_not_allowed","message":"Method not allowed"}}
+{
+  "error": {
+    "code": "method_not_allowed",
+    "message": "Method not allowed"
+  }
+}
 ```
 
 ## Trusted proxy contract
@@ -755,6 +806,10 @@ Drain observability uses the existing `ready` gauge (0 during drain), `/api/serv
 ## Continuous relay operations
 
 Use these endpoints for configured continuous relays. The complete canonical mount path follows `/api/relays`; the upstream URL and credentials cannot be changed through this API. Relay commands have no body, accept an optional `revision` guard, and return 202 with a snapshot. Control revision and source generation are different identifiers.
+
+Relay snapshots include ordered failover inspection: `upstream_count` (1–8), `current_upstream_index` (zero-based or null), `current_upstream` (origin only, no path/query), `upstream_usable` (normal codec/media readiness), `attempt_cycle`, `consecutive_failures`, and `last_failure` (fixed last remote category, retained across connection). Connected state means source ownership; Ogg can still await initialization with usability false. Backoff/stopped state has null selection and false usability. Cycle increments at index-0 attempts. Consecutive remote failures reset on explicit control revision changes or when a stable attempt ends. Worker replacement resets these observations. Upstream credentials, secret paths, URL paths/queries and raw errors are never exposed.
+
+Failover is sticky: remote failure selects the next candidate after cleanup, exhaustion backs off then retries primary, and recovery of the primary does not displace a healthy backup. POST always resets selection to primary; DELETE and source DELETE suppress failover/retry. Drain blocks successors, while admitted connections continue. The fixed unlabeled `/metrics` counters `relay_failovers_total` and `relay_upstream_failures_total` distinguish forward candidate transitions from genuine remote failures; administrative actions and local mount conflicts do not count. URL/list editing remains file-based through atomic reload. An unchanged list preserves a healthy backup; any effective list/credential edit restarts that worker from primary.
 
 ### GET /api/relays
 
@@ -773,6 +828,13 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 [
   {
     "mount": "/remote.mp3",
+    "upstream_count": 1,
+    "current_upstream_index": 0,
+    "current_upstream": "https://origin.example",
+    "upstream_usable": true,
+    "attempt_cycle": 2,
+    "consecutive_failures": 0,
+    "last_failure": null,
     "state": "connected",
     "desired_running": true,
     "revision": 4,
@@ -813,6 +875,13 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 ```json
 {
   "mount": "/remote.mp3",
+  "upstream_count": 1,
+  "current_upstream_index": 0,
+  "current_upstream": "https://origin.example",
+  "upstream_usable": true,
+  "attempt_cycle": 2,
+  "consecutive_failures": 0,
+  "last_failure": null,
   "state": "connected",
   "desired_running": true,
   "revision": 4,
@@ -852,6 +921,13 @@ curl -i -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 ```json
 {
   "mount": "/remote.mp3",
+  "upstream_count": 1,
+  "current_upstream_index": 0,
+  "current_upstream": "https://origin.example",
+  "upstream_usable": true,
+  "attempt_cycle": 2,
+  "consecutive_failures": 0,
+  "last_failure": null,
   "state": "connected",
   "desired_running": true,
   "revision": 5,
@@ -893,6 +969,13 @@ curl -i -X DELETE -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 ```json
 {
   "mount": "/remote.mp3",
+  "upstream_count": 1,
+  "current_upstream_index": 0,
+  "current_upstream": "https://origin.example",
+  "upstream_usable": true,
+  "attempt_cycle": 2,
+  "consecutive_failures": 0,
+  "last_failure": null,
   "state": "connected",
   "desired_running": false,
   "revision": 5,

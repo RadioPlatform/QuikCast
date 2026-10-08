@@ -1,5 +1,4 @@
 use crate::{
-    auth::Credential,
     config::Limits,
     error::{DisconnectReason, Error},
     metrics::Metrics,
@@ -30,10 +29,6 @@ struct Admission {
 
 pub(crate) struct Mount {
     pub path: String,
-    pub(crate) source_access: crate::source_access::SourcePolicy,
-    pub(crate) access: crate::access::Policy,
-    pub(crate) fallback: Option<String>,
-    pub credential: Credential,
     lifecycle: Arc<crate::lifecycle::Lifecycle>,
     #[cfg(test)]
     admission_pause: Mutex<Option<AdmissionPause>>,
@@ -66,17 +61,12 @@ pub(crate) struct Generation {
 impl Mount {
     pub(crate) fn new(
         path: String,
-        credential: Credential,
         limits: Limits,
         metrics: Arc<Metrics>,
         lifecycle: Arc<crate::lifecycle::Lifecycle>,
     ) -> Self {
         Self {
             path,
-            fallback: None,
-            access: crate::access::Policy::default(),
-            source_access: crate::source_access::SourcePolicy::default(),
-            credential,
             lifecycle,
             #[cfg(test)]
             admission_pause: Mutex::new(None),
@@ -286,9 +276,9 @@ impl Mount {
         };
         Ok(crate::management::MountInfo {
             path: self.path.clone(),
-            fallback: self.fallback.clone(),
-            access: self.access.info(),
-            source_access: self.source_access.info(),
+            fallback: None,
+            access: crate::access::Policy::default().info(),
+            source_access: crate::source_access::SourcePolicy::default().info(),
             source,
             active_listeners: self
                 .records
@@ -788,7 +778,6 @@ mod tests {
         let metrics = Arc::new(Metrics::default());
         let mount = Arc::new(Mount::new(
             "/x".into(),
-            Credential::new("source", b"0123456789abcdef")?,
             Limits::default(),
             metrics.clone(),
             Arc::new(crate::lifecycle::Lifecycle::default()),
@@ -828,7 +817,6 @@ mod tests {
     fn simultaneous_source_claims_have_one_owner() -> Result<(), Error> {
         let mount = Arc::new(Mount::new(
             "/x".into(),
-            Credential::new("source", b"0123456789abcdef")?,
             Limits::default(),
             Arc::new(Metrics::default()),
             Arc::new(crate::lifecycle::Lifecycle::default()),
@@ -875,7 +863,6 @@ mod management_tests {
         };
         Ok(Arc::new(Mount::new(
             "/x".into(),
-            Credential::new("source", b"0123456789abcdef")?,
             limits,
             Arc::new(Metrics::default()),
             Arc::new(crate::lifecycle::Lifecycle::default()),
@@ -1049,7 +1036,6 @@ mod drain_tests {
     fn mount() -> Result<Arc<Mount>, Error> {
         Ok(Arc::new(Mount::new(
             "/drain.mp3".into(),
-            Credential::new("source", b"0123456789abcdef")?,
             Limits {
                 listeners_per_mount: 2,
                 join_bytes: 0,
@@ -1194,7 +1180,6 @@ mod flac_tests {
         let metrics = Arc::new(Metrics::default());
         let mount = Arc::new(Mount::new(
             "/flac".into(),
-            Credential::new("source", b"0123456789abcdef")?,
             Limits {
                 ring_bytes: 4096,
                 ring_entries: 16,
@@ -1297,7 +1282,6 @@ mod fallback_race_tests {
             .map(|config| {
                 Ok(Arc::new(Mount::new(
                     config.path.clone(),
-                    config.credential()?,
                     Limits {
                         join_bytes: 0,
                         listeners_per_mount: 2,

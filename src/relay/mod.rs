@@ -39,6 +39,7 @@ pub(crate) enum Failure {
     Administrative,
     Cancelled,
     Capacity,
+    Ownership,
     SelfTarget,
     Internal,
 }
@@ -60,6 +61,7 @@ impl Failure {
             Self::Administrative => "administrative_stop",
             Self::Cancelled => "cancelled",
             Self::Capacity => "capacity_exhausted",
+            Self::Ownership => "local_source_occupied",
             Self::SelfTarget => "self_target",
             Self::Internal => "internal_failure",
         }
@@ -68,6 +70,13 @@ impl Failure {
 #[derive(Clone, Serialize)]
 pub(crate) struct RelayInfo {
     pub mount: String,
+    pub upstream_count: usize,
+    pub current_upstream_index: Option<usize>,
+    pub current_upstream: Option<String>,
+    pub upstream_usable: bool,
+    pub attempt_cycle: u64,
+    pub consecutive_failures: u64,
+    pub last_failure: Option<&'static str>,
     pub state: &'static str,
     pub desired_running: bool,
     pub revision: u64,
@@ -97,18 +106,46 @@ struct State {
 }
 pub(crate) struct Relay {
     config: RelayConfig,
-    endpoint: Endpoint,
-    auth: Option<HeaderValue>,
+    upstreams: Vec<Upstream>,
     state: Mutex<State>,
     changed: watch::Sender<u64>,
+    retired: CancellationToken,
+}
+struct Upstream {
+    endpoint: Endpoint,
+    auth: Option<HeaderValue>,
+    identity: String,
 }
 impl Relay {
     pub(crate) fn new(config: RelayConfig) -> Result<Self, Error> {
-        let endpoint = config.endpoint()?;
-        let auth = config.authorization()?;
+        let upstreams = config
+            .upstream_configs()?
+            .into_iter()
+            .map(|upstream| {
+                let endpoint = upstream.endpoint()?;
+                // Origin only: path and query can both contain bearer-like tokens.
+                let identity = format!(
+                    "{}://{}",
+                    if endpoint.tls { "https" } else { "http" },
+                    endpoint.uri.authority().ok_or(Error::StateUnavailable)?
+                );
+                Ok(Upstream {
+                    endpoint,
+                    auth: upstream.authorization()?,
+                    identity,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         let (changed, _) = watch::channel(0);
         let info = RelayInfo {
             mount: config.mount.clone(),
+            upstream_count: upstreams.len(),
+            current_upstream_index: None,
+            current_upstream: None,
+            upstream_usable: false,
+            attempt_cycle: 0,
+            consecutive_failures: 0,
+            last_failure: None,
             state: "stopped",
             desired_running: config.enabled,
             revision: 0,
@@ -136,8 +173,7 @@ impl Relay {
         };
         Ok(Self {
             config,
-            endpoint,
-            auth,
+            upstreams,
             state: Mutex::new(State {
                 info,
                 cancel: CancellationToken::new(),
@@ -145,7 +181,48 @@ impl Relay {
                 retry: None,
             }),
             changed,
+            retired: CancellationToken::new(),
         })
+    }
+    pub(crate) fn same_configuration(&self, old: &Self) -> bool {
+        let timing = |config: &RelayConfig| {
+            let mut config = config.clone();
+            config.url = None;
+            config.urls = None;
+            config.upstreams = None;
+            config.username = None;
+            config.secret_file = None;
+            config
+        };
+        timing(&self.config) == timing(&old.config)
+            && self.upstreams.len() == old.upstreams.len()
+            && self
+                .upstreams
+                .iter()
+                .zip(&old.upstreams)
+                .all(|(a, b)| a.endpoint.uri == b.endpoint.uri && a.auth == b.auth)
+    }
+    pub(crate) fn inherit_control(&self, old: &Self) -> Result<(), Error> {
+        let previous = old.snapshot()?;
+        let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+        state.info.revision = previous
+            .revision
+            .checked_add(1)
+            .ok_or(Error::SequenceExhausted)?;
+        if self.config.enabled == old.config.enabled {
+            state.info.desired_running = previous.desired_running;
+            if !previous.desired_running {
+                state.info.stopped_reason = Some("administrative_stop");
+            }
+        }
+        Ok(())
+    }
+    /// A retired identity cannot be resurrected by an already admitted admin request.
+    pub(crate) fn retire(&self) {
+        self.retired.cancel();
+        if let Ok(state) = self.state.lock() {
+            state.cancel.cancel();
+        }
     }
     pub(crate) fn snapshot(&self) -> Result<RelayInfo, Error> {
         let state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
@@ -170,6 +247,9 @@ impl Relay {
         }
         {
             let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+            if self.retired.is_cancelled() {
+                return Err(Error::RelayConflict);
+            }
             if expected.is_some_and(|n| n != state.info.revision) {
                 return Err(Error::RelayConflict);
             }
@@ -232,6 +312,9 @@ impl Relay {
     }
     fn stopped(&self, revision: u64, reason: &'static str) -> Result<(), Failure> {
         self.update(revision, |s| {
+            s.info.current_upstream_index = None;
+            s.info.current_upstream = None;
+            s.info.upstream_usable = false;
             s.info.state = "stopped";
             s.info.desired_running = false;
             s.info.stopped_reason = Some(reason);
@@ -252,6 +335,8 @@ impl Relay {
         let mut changed = self.changed.subscribe();
         let mut delay = self.config.initial_backoff_ms;
         let mut last_revision = 0;
+        let mut index = 0;
+        let mut pending_failover: Option<(usize, Failure)> = None;
         loop {
             changed.borrow_and_update();
             let (revision, run, cancel) = {
@@ -262,13 +347,29 @@ impl Relay {
                     state.cancel.clone(),
                 )
             };
-            if runtime.shutdown.is_cancelled() {
-                let _ = self.stopped(revision, "shutdown");
+            if runtime.shutdown.is_cancelled() || self.retired.is_cancelled() {
+                let _ = self.stopped(
+                    revision,
+                    if self.retired.is_cancelled() {
+                        "configuration_reload"
+                    } else {
+                        "shutdown"
+                    },
+                );
                 break;
             }
             if last_revision != revision {
                 delay = self.config.initial_backoff_ms;
                 last_revision = revision;
+                index = 0;
+                pending_failover = None;
+                self.update(revision, |s| {
+                    s.info.consecutive_failures = 0;
+                })
+                .or_else(|f| match f {
+                    Failure::Cancelled => Ok(()),
+                    _ => Err(Error::StateUnavailable),
+                })?;
             }
             if runtime.lifecycle.is_draining() {
                 let _ = self.stopped(revision, "server_draining");
@@ -276,6 +377,9 @@ impl Relay {
             if !run || runtime.lifecycle.is_draining() {
                 // Finish the previous cancellation before starting any successor.
                 self.update(revision, |s| {
+                    s.info.current_upstream_index = None;
+                    s.info.current_upstream = None;
+                    s.info.upstream_usable = false;
                     s.info.state = "stopped";
                     s.info.generation = None;
                     s.info.connected_at = None;
@@ -285,10 +389,16 @@ impl Relay {
                     Failure::Cancelled => Ok(()),
                     _ => Err(Error::StateUnavailable),
                 })?;
-                tokio::select! {biased; _=runtime.shutdown.cancelled()=>{}, _=changed.changed()=>{}}
+                tokio::select! {biased; _=runtime.shutdown.cancelled()=>{}, _=self.retired.cancelled()=>{}, _=changed.changed()=>{}}
                 continue;
             }
-            self.update(revision, |s| {
+            let connecting = self.update(revision, |s| {
+                s.info.current_upstream_index = Some(index);
+                s.info.current_upstream = Some(self.upstreams[index].identity.clone());
+                s.info.upstream_usable = false;
+                if index == 0 {
+                    s.info.attempt_cycle = s.info.attempt_cycle.saturating_add(1);
+                }
                 s.info.state = "connecting";
                 s.info.stopped_reason = None;
                 s.info.next_retry_at = None;
@@ -299,11 +409,19 @@ impl Relay {
                 s.connected = None;
                 s.info.attempt = s.info.attempt.saturating_add(1);
                 s.info.attempts_total = s.info.attempts_total.saturating_add(1);
-            })
-            .or_else(|failure| match failure {
-                Failure::Cancelled => Ok(()),
-                _ => Err(Error::StateUnavailable),
-            })?;
+            });
+            match connecting {
+                Ok(()) => {}
+                Err(Failure::Cancelled) => continue,
+                Err(_) => return Err(Error::StateUnavailable),
+            }
+            if let Some((previous, failure)) = pending_failover.take() {
+                runtime
+                    .metrics
+                    .relay_failovers
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::info!(mount=%self.config.mount, upstream_index=previous, next_upstream_index=index, failure_reason=failure.label(), "relay failing over");
+            }
             let scope = AttemptTasks(TaskScope::default());
             let context = Attempt {
                 transport: &transport,
@@ -311,7 +429,11 @@ impl Relay {
                 own,
                 cancel: &cancel,
             };
-            let result = self.attempt(revision, &runtime, &context).await;
+            let result = tokio::select! {
+                biased;
+                _=self.retired.cancelled()=>Err(Failure::Cancelled),
+                result=self.attempt(revision, index, &runtime, &context)=>result,
+            };
             scope.0.close().await;
             let stable = {
                 let state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
@@ -321,13 +443,27 @@ impl Relay {
             };
             if stable {
                 delay = self.config.initial_backoff_ms;
+                self.update(revision, |s| {
+                    s.info.consecutive_failures = 0;
+                })
+                .or_else(|f| match f {
+                    Failure::Cancelled => Ok(()),
+                    _ => Err(Error::StateUnavailable),
+                })?;
             }
             let current = self.snapshot()?;
             if current.revision != revision {
                 continue;
             }
-            if runtime.shutdown.is_cancelled() {
-                let _ = self.stopped(revision, "shutdown");
+            if runtime.shutdown.is_cancelled() || self.retired.is_cancelled() {
+                let _ = self.stopped(
+                    revision,
+                    if self.retired.is_cancelled() {
+                        "configuration_reload"
+                    } else {
+                        "shutdown"
+                    },
+                );
                 break;
             }
             if runtime.lifecycle.is_draining() {
@@ -343,6 +479,48 @@ impl Relay {
                 .metrics
                 .relay_failures
                 .fetch_add(1, Ordering::Relaxed);
+            let remote = !matches!(
+                failure,
+                Failure::Ownership | Failure::Capacity | Failure::Internal | Failure::Cancelled
+            );
+            let failed = self.update(revision, |s| {
+                s.info.last_error = Some(failure.label());
+                s.info.last_upstream_status = if let Failure::Status(code) = failure {
+                    Some(code)
+                } else {
+                    None
+                };
+                s.info.current_upstream_index = None;
+                s.info.current_upstream = None;
+                s.info.upstream_usable = false;
+                s.info.generation = None;
+                s.info.connected_at = None;
+                s.connected = None;
+                if remote {
+                    s.info.last_failure = Some(failure.label());
+                    s.info.consecutive_failures = s.info.consecutive_failures.saturating_add(1);
+                }
+            });
+            match failed {
+                Ok(()) => {}
+                Err(Failure::Cancelled) => continue,
+                Err(_) => return Err(Error::StateUnavailable),
+            }
+            if remote {
+                runtime
+                    .metrics
+                    .relay_upstream_failures
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::info!(mount=%self.config.mount, upstream_index=index, failure_reason=failure.label(), "relay upstream failed");
+                if index + 1 < self.upstreams.len() {
+                    let next = index + 1;
+                    pending_failover = Some((index, failure));
+                    index = next;
+                    continue;
+                }
+                tracing::info!(mount=%self.config.mount, upstream_index=index, "relay upstreams exhausted");
+                index = 0;
+            }
             let mut random = [0u8; 8];
             getrandom::fill(&mut random).map_err(|_| Error::StateUnavailable)?;
             let wait = backoff_delay(
@@ -372,7 +550,7 @@ impl Relay {
                 _ => Err(Error::StateUnavailable),
             })?;
             tracing::debug!(mount=%self.config.mount,state="backoff",reason=failure.label(),"relay transition");
-            tokio::select! {biased; _=runtime.shutdown.cancelled()=>{}, _=cancel.cancelled()=>{}, _=runtime.lifecycle.drained()=>{}, _=sleep_until(retry)=>{}}
+            tokio::select! {biased; _=runtime.shutdown.cancelled()=>{}, _=cancel.cancelled()=>{}, _=self.retired.cancelled()=>{}, _=runtime.lifecycle.drained()=>{}, _=sleep_until(retry)=>{}}
             delay = delay.saturating_mul(2).min(self.config.max_backoff_ms);
         }
         Ok(())
@@ -380,9 +558,12 @@ impl Relay {
     async fn attempt(
         &self,
         revision: u64,
+        index: usize,
         runtime: &Runtime,
         context: &Attempt<'_>,
     ) -> Result<(), Failure> {
+        runtime.lifecycle.admit().map_err(|_| Failure::Cancelled)?;
+        let upstream = &self.upstreams[index];
         let mount = runtime
             .mounts
             .get(&self.config.mount)
@@ -395,11 +576,16 @@ impl Relay {
             _=runtime.shutdown.cancelled()=>return Err(Failure::Cancelled),
             _=context.cancel.cancelled()=>return Err(Failure::Cancelled),
             _=runtime.lifecycle.drained()=>return Err(Failure::Cancelled),
-            result=context.transport.open(&self.endpoint,&self.config,self.auth.as_ref(),context.tasks,context.own)=>result?,
+            result=context.transport.open(&upstream.endpoint,&self.config,upstream.auth.as_ref(),context.tasks,context.own)=>result?,
         };
         let (metadata, interval) =
             metadata::response_metadata(response.headers()).map_err(|_| Failure::Media)?;
-        let mut lease = mount.claim(metadata).map_err(|_| Failure::Capacity)?;
+        let mut lease = mount.claim(metadata).map_err(|error| match error {
+            Error::DuplicateSource => Failure::Ownership,
+            Error::ShuttingDown | Error::ServerDraining => Failure::Cancelled,
+            Error::StateUnavailable => Failure::Internal,
+            _ => Failure::Capacity,
+        })?;
         lease.start().map_err(|_| Failure::Internal)?;
         let reconnect = self
             .snapshot()
@@ -417,6 +603,7 @@ impl Relay {
                 .fetch_add(1, Ordering::Relaxed);
         }
         self.update(revision, |s| {
+            s.info.upstream_usable = mount.metadata().is_ok();
             s.info.state = "connected";
             s.info.generation = Some(lease.generation.id);
             s.info.connected_at = Some(crate::management::unix_ms());
@@ -428,7 +615,7 @@ impl Relay {
             }
             s.info.connections_total = s.info.connections_total.saturating_add(1);
         })?;
-        tracing::info!(mount=%self.config.mount,state="connected",generation=lease.generation.id,"relay transition");
+        tracing::info!(mount=%self.config.mount,state="connected",generation=lease.generation.id,upstream_index=index,"relay upstream connected");
         let mut demux = metadata::Demux::new(interval);
         let mut body = response.into_body();
         let mut deadline = Instant::now() + Duration::from_millis(self.config.audio_timeout_ms);
@@ -478,6 +665,7 @@ impl Relay {
                     Failure::Media
                 })?;
             self.update(revision, |s| {
+                s.info.upstream_usable = mount.metadata().is_ok();
                 s.info.audio_bytes_total = s.info.audio_bytes_total.saturating_add(audio as u64);
                 s.info.metadata_rejections_total =
                     s.info.metadata_rejections_total.saturating_add(rejected);
@@ -518,6 +706,38 @@ fn backoff_delay(base: u64, initial: u64, max: u64, jitter: u8, random: u64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn effective_upstream_comparison_preserves_legacy_and_respects_order() -> Result<(), Error> {
+        let url = "http://primary.example/live".to_owned();
+        let legacy = Relay::new(RelayConfig {
+            mount: "/radio".into(),
+            url: Some(url.clone()),
+            ..RelayConfig::default()
+        })?;
+        let mut config = legacy.config.clone();
+        config.url = None;
+        config.urls = Some(vec![url.clone()]);
+        let list = Relay::new(config.clone())?;
+        assert!(list.same_configuration(&legacy));
+        config.urls = None;
+        config.upstreams = Some(vec![config::UpstreamConfig {
+            url: url.clone(),
+            username: None,
+            secret_file: None,
+        }]);
+        assert!(Relay::new(config.clone())?.same_configuration(&legacy));
+        config.upstreams = None;
+        config.urls = Some(vec![url.clone(), "http://backup.example/live".into()]);
+        let ordered = Relay::new(config.clone())?;
+        assert!(!ordered.same_configuration(&legacy));
+        config
+            .urls
+            .as_mut()
+            .ok_or(Error::StateUnavailable)?
+            .reverse();
+        assert!(!Relay::new(config)?.same_configuration(&ordered));
+        Ok(())
+    }
     #[test]
     fn jitter_never_hammers_or_exceeds_cap() {
         for base in [1000, 2000, 4000, 60000] {

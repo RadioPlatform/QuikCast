@@ -86,6 +86,8 @@ struct ServerInfo {
     access: crate::access::PolicyInfo,
     geoip_loaded: bool,
     mount_access_enabled: bool,
+    config_generation: u64,
+    config_committed_at: u64,
     capabilities: Vec<&'static str>,
     limits: AdmissionLimits,
 }
@@ -239,8 +241,12 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(crate) fn route(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
-    if runtime
+pub(crate) fn route(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Response<HttpBody> {
+    if config
         .management
         .as_ref()
         .is_none_or(|auth| !auth.accepts(&head.headers))
@@ -259,7 +265,7 @@ pub(crate) fn route(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
             "Management requests must have no body",
         );
     }
-    match dispatch(head, runtime) {
+    match dispatch(head, runtime, config) {
         Ok(response) => response,
         Err(error) => domain_error(error),
     }
@@ -306,7 +312,11 @@ fn accepted_disconnect() -> Response<HttpBody> {
         .insert("cache-control", http::HeaderValue::from_static("no-store"));
     response
 }
-fn dispatch(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+fn dispatch(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
     let Some(params) = parameters(&head.query) else {
         return Ok(if head.path == "/api/listeners" {
             failure(
@@ -326,10 +336,10 @@ fn dispatch(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error>
             return Ok(bad());
         }
         runtime.lifecycle.drain();
-        return server_endpoint(runtime);
+        return server_endpoint(runtime, config);
     }
     if head.path == "/api/relays" || head.path.starts_with("/api/relays/") {
-        return relay_endpoint(head, runtime, &params);
+        return relay_endpoint(head, runtime, config, &params);
     }
     match head.path.as_str() {
         "/api/server" | "/api/stats" | "/api/mounts" => {
@@ -340,13 +350,13 @@ fn dispatch(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error>
                 return Ok(bad());
             }
             return match head.path.as_str() {
-                "/api/server" => server_endpoint(runtime),
-                "/api/stats" => stats_endpoint(runtime),
+                "/api/server" => server_endpoint(runtime, config),
+                "/api/stats" => stats_endpoint(runtime, config),
                 _ => {
                     let mut mounts: Vec<_> = runtime
                         .mounts
                         .values()
-                        .map(|m| m.snapshot())
+                        .map(|m| mount_snapshot(m, config))
                         .collect::<Result<_, _>>()?;
                     mounts.sort_by(|a, b| a.path.cmp(&b.path));
                     Ok(json(StatusCode::OK, &mounts))
@@ -366,14 +376,14 @@ fn dispatch(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error>
             return Ok(bad());
         }
         return Ok(match runtime.mounts.get(path) {
-            Some(m) => json(StatusCode::OK, &m.snapshot()?),
+            Some(m) => json(StatusCode::OK, &mount_snapshot(m, config)?),
             None => missing_mount(),
         });
     }
     if let Some(path) = head.path.strip_prefix("/api/sources")
         && path.starts_with('/')
     {
-        return source_endpoint(head, runtime, &params, path);
+        return source_endpoint(head, runtime, config, &params, path);
     }
     if let Some(id) = head.path.strip_prefix("/api/listeners/") {
         return listener_endpoint(head, runtime, &params, id);
@@ -387,7 +397,10 @@ fn dispatch(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error>
         "Endpoint not found",
     ))
 }
-fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+fn server_endpoint(
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
     let uptime = runtime.started.elapsed().as_millis() as u64;
     let drain = runtime.lifecycle.info();
 
@@ -403,8 +416,9 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         "fallback-mounts",
         "listener-access-control",
         "source-ip-access-control",
+        "atomic-config-reload",
     ];
-    if !runtime.relays.is_empty() {
+    if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
     }
     if runtime.hls.is_some() {
@@ -426,9 +440,11 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
             },
             drain_started_at: drain.map(|d| d.started_at),
             drain_age_ms: drain.map(|d| d.age_ms),
-            access: runtime.access.global.info(),
-            geoip_loaded: runtime.access.geoip_loaded(),
-            mount_access_enabled: runtime.mounts.values().any(|m| m.access.enabled()),
+            access: config.access.global.info(),
+            geoip_loaded: config.access.geoip_loaded(),
+            mount_access_enabled: config.mounts.values().any(|m| m.access.enabled()),
+            config_generation: config.generation,
+            config_committed_at: config.committed_at,
             capabilities,
             limits: AdmissionLimits {
                 max_connections: runtime.limits.max_connections,
@@ -438,7 +454,10 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         },
     ))
 }
-fn stats_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+fn stats_endpoint(
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
     let uptime = runtime.started.elapsed().as_millis() as u64;
     let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
 
@@ -450,7 +469,7 @@ fn stats_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         .transpose()?
         .unwrap_or_default();
     let mut relays = RelaySummary {
-        configured: runtime.relays.len(),
+        configured: config.relays.len(),
         attempts_total: get(&m.relay_attempts),
         connections_total: get(&m.relay_connections),
         reconnects_total: get(&m.relay_reconnects),
@@ -458,11 +477,11 @@ fn stats_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         response_body_bytes_total: get(&m.relay_body_bytes),
         audio_bytes_total: get(&m.relay_audio_bytes),
         metadata_rejections_total: get(&m.relay_metadata_rejections),
-        allocation_reservation_bytes: runtime.relays.len()
+        allocation_reservation_bytes: config.relays.len()
             * crate::relay::config::WORKER_RESERVATION,
         ..RelaySummary::default()
     };
-    for relay in runtime.relays.values() {
+    for relay in config.relays.values() {
         match relay.snapshot()?.state {
             "connecting" => relays.connecting += 1,
             "connected" => relays.connected += 1,
@@ -547,6 +566,7 @@ fn listener_listing(
 fn source_endpoint(
     head: &Head,
     runtime: &Runtime,
+    config: &crate::reload::Snapshot,
     params: &[(String, String)],
     path: &str,
 ) -> Result<Response<HttpBody>, Error> {
@@ -577,7 +597,7 @@ fn source_endpoint(
     };
     let cancelled = if expected.is_some_and(|g| g != target.id) {
         false
-    } else if let Some(relay) = runtime.relays.get(path) {
+    } else if let Some(relay) = config.relays.get(path) {
         relay.disconnect_source(mount, &target)?
     } else {
         mount.disconnect_source(&target)?
@@ -660,6 +680,7 @@ fn hls_endpoint(
 fn relay_endpoint(
     head: &Head,
     runtime: &Runtime,
+    config: &crate::reload::Snapshot,
     params: &[(String, String)],
 ) -> Result<Response<HttpBody>, Error> {
     if head.path == "/api/relays" {
@@ -669,7 +690,7 @@ fn relay_endpoint(
         if !params.is_empty() {
             return Ok(bad());
         }
-        let items: Vec<_> = runtime
+        let items: Vec<_> = config
             .relays
             .values()
             .map(|r| r.snapshot())
@@ -680,7 +701,7 @@ fn relay_endpoint(
         .path
         .strip_prefix("/api/relays")
         .ok_or(Error::MalformedRequest)?;
-    let Some(relay) = runtime.relays.get(path) else {
+    let Some(relay) = config.relays.get(path) else {
         return Ok(failure(
             StatusCode::NOT_FOUND,
             "relay_not_found",
@@ -711,8 +732,26 @@ fn relay_endpoint(
     Ok(json(StatusCode::ACCEPTED, &info))
 }
 
+fn mount_snapshot(
+    mount: &crate::mounts::Mount,
+    config: &crate::reload::Snapshot,
+) -> Result<MountInfo, Error> {
+    let mut info = mount.snapshot()?;
+    let settings = config
+        .mounts
+        .get(&mount.path)
+        .ok_or(Error::StateUnavailable)?;
+    info.access = settings.access.info();
+    info.source_access = settings.source_access.info();
+    info.fallback = settings.fallback.clone();
+    Ok(info)
+}
+
 #[cfg(test)]
 mod tests {
+    fn route(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
+        super::route(head, runtime, &runtime.config.load())
+    }
     use super::*;
     use crate::{
         config::{Config, ManagementConfig, MountConfig},

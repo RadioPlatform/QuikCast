@@ -125,13 +125,15 @@ impl Hls {
         head: &Head,
         admin: bool,
         progress: &WriteProgress,
+        credential: std::sync::Arc<crate::auth::Credential>,
+        cors: Option<http::HeaderValue>,
     ) -> Response<HttpBody> {
         count(&self.metrics.hls_requests);
         let result = if admin && head.path.starts_with("/internal/v1/hls/") {
-            self.mutate(request.into_body(), head).await
+            self.mutate(request.into_body(), head, &credential).await
         } else if !admin && head.path.starts_with("/hls/") {
             progress.hls.store(true, Ordering::Relaxed);
-            self.serve(head)
+            self.serve(head, cors.as_ref())
         } else {
             Err(Error::NotFound)
         };
@@ -155,8 +157,13 @@ impl Hls {
             }
         }
     }
-    async fn mutate(&self, body: Incoming, head: &Head) -> Result<Response<HttpBody>, Error> {
-        if !self.credential.accepts(head.headers.get("authorization")) {
+    async fn mutate(
+        &self,
+        body: Incoming,
+        head: &Head,
+        credential: &crate::auth::Credential,
+    ) -> Result<Response<HttpBody>, Error> {
+        if !credential.accepts(head.headers.get("authorization")) {
             return Err(Error::Unauthorized);
         }
         // Option A: every new producer mutation/upload is rejected at request admission.
@@ -463,14 +470,18 @@ impl Hls {
             false,
         ))
     }
-    fn serve(&self, head: &Head) -> Result<Response<HttpBody>, Error> {
+    fn serve(
+        &self,
+        head: &Head,
+        cors: Option<&http::HeaderValue>,
+    ) -> Result<Response<HttpBody>, Error> {
         empty(head)?;
         if head.method == Method::OPTIONS {
-            if self.config.cors_origin.is_none() {
+            if cors.is_none() {
                 return Ok(super_method_not_allowed());
             }
             let mut response = finite(StatusCode::NO_CONTENT, Bytes::new());
-            self.cors(&mut response)?;
+            self.cors(&mut response, cors)?;
             response.headers_mut().insert(
                 "access-control-allow-methods",
                 http::HeaderValue::from_static("GET, HEAD, OPTIONS"),
@@ -493,7 +504,7 @@ impl Hls {
                 http::HeaderValue::from_str(&format!("bytes */{}", bytes.len()))
                     .map_err(|_| Error::StateUnavailable)?,
             );
-            self.cors(&mut response)?;
+            self.cors(&mut response, cors)?;
             return Ok(response);
         }
         let unchanged = head
@@ -540,15 +551,18 @@ impl Hls {
                     .map_err(|_| Error::StateUnavailable)?,
             );
         }
-        self.cors(&mut response)?;
+        self.cors(&mut response, cors)?;
         Ok(response)
     }
-    fn cors(&self, response: &mut Response<HttpBody>) -> Result<(), Error> {
-        if let Some(origin) = &self.config.cors_origin {
-            response.headers_mut().insert(
-                "access-control-allow-origin",
-                http::HeaderValue::from_str(origin).map_err(|_| Error::StateUnavailable)?,
-            );
+    fn cors(
+        &self,
+        response: &mut Response<HttpBody>,
+        cors: Option<&http::HeaderValue>,
+    ) -> Result<(), Error> {
+        if let Some(origin) = cors {
+            response
+                .headers_mut()
+                .insert("access-control-allow-origin", origin.clone());
             response.headers_mut().insert(
                 "access-control-expose-headers",
                 http::HeaderValue::from_static("ETag"),

@@ -34,21 +34,22 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
     pub mounts: HashMap<String, Arc<Mount>>,
-    pub(crate) fallback_routes: crate::fallback::Routes,
-    pub(crate) relays: std::collections::BTreeMap<String, Arc<crate::relay::Relay>>,
-    relay_transport: Option<Arc<crate::relay::transport::Transport>>,
+    pub(crate) config: arc_swap::ArcSwap<crate::reload::Snapshot>,
+    pub(crate) static_config: crate::reload::StaticConfig,
+    pub(crate) config_source: Option<crate::reload::Source>,
+    pub(crate) reload_preparations: Arc<Semaphore>,
+    pub(crate) config_changed: tokio::sync::Notify,
     pub hls: Option<crate::hls::Hls>,
     pub limits: Limits,
     pub metrics: Arc<Metrics>,
     pub shutdown: CancellationToken,
     pub(crate) lifecycle: Arc<crate::lifecycle::Lifecycle>,
     listeners: Arc<Semaphore>,
-    pub(crate) management: Option<crate::auth::Bearer>,
-    pub(crate) trusted_proxies: Vec<crate::client::Network>,
-    pub(crate) access: crate::access::Access,
     pub(crate) started: std::time::Instant,
     pub(crate) started_at: u64,
 }
+pub use crate::reload::ReloadHandle;
+
 pub struct Server {
     listen: SocketAddr,
     admin_listen: SocketAddr,
@@ -64,24 +65,13 @@ impl Server {
     /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
     pub fn new(config: Config) -> Result<Self, Error> {
         config.validate()?;
-        let access = crate::access::Access::build(&config)?;
-        let management = config
-            .management
-            .as_ref()
-            .map(|m| m.credential())
-            .transpose()?;
-        let trusted_proxies = config
-            .trusted_proxies
-            .iter()
-            .map(|p| crate::client::Network::parse(p))
-            .collect::<Result<Vec<_>, _>>()?;
+        let static_config = crate::reload::StaticConfig::new(&config);
         let metrics = Arc::new(Metrics::default());
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
         let mut mounts = HashMap::with_capacity(config.mounts.len());
         for mount in &config.mounts {
-            let mut configured = Mount::new(
+            let configured = Mount::new(
                 mount.path.clone(),
-                mount.credential()?,
                 {
                     let mut limits = config.limits.clone();
                     if let Some(limit) = mount.listener_limit {
@@ -92,52 +82,22 @@ impl Server {
                 metrics.clone(),
                 lifecycle.clone(),
             );
-            configured.access = crate::access::Policy::build(
-                mount.access.as_ref(),
-                &format!("mounts[{}].access", mount.path),
-            )?;
-            configured.source_access = crate::source_access::SourcePolicy::build(
-                mount.source_access.as_ref(),
-                &mount.path,
-            )?;
-            configured.fallback = mount.fallback.clone();
             mounts.insert(mount.path.clone(), Arc::new(configured));
         }
-        let fallback_routes = crate::fallback::Routes::new(&config.mounts, &mounts)?;
+        let snapshot = crate::reload::Snapshot::prepare(&config, &mounts, None, &static_config)?;
         let hls = config
             .hls
             .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
             .transpose()?;
-        if let Some(hls) = &hls
-            && mounts
-                .values()
-                .any(|mount| hls.shares_secret(&mount.credential))
-        {
-            return Err(Error::Configuration(
-                "HLS and source scopes require different machine secrets",
-            ));
-        }
-        let mut relays = std::collections::BTreeMap::new();
-        for relay in config.relays {
-            relays.insert(
-                relay.mount.clone(),
-                Arc::new(crate::relay::Relay::new(relay)?),
-            );
-        }
-        let relay_transport = if relays.is_empty() {
-            None
-        } else {
-            Some(Arc::new(crate::relay::transport::Transport::new()?))
-        };
+        metrics.config_generation.store(1, Ordering::Relaxed);
         let runtime = Arc::new(Runtime {
-            relays,
-            relay_transport,
+            config: arc_swap::ArcSwap::from_pointee(snapshot),
+            static_config,
+            config_source: None,
+            reload_preparations: Arc::new(Semaphore::new(1)),
+            config_changed: tokio::sync::Notify::new(),
             hls,
             mounts,
-            fallback_routes,
-            management,
-            trusted_proxies,
-            access,
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
@@ -151,6 +111,25 @@ impl Server {
             admin_listen: config.admin_listen,
             runtime,
         })
+    }
+    /// Load and retain the canonical startup path for subsequent reloads.
+    pub fn from_path(path: &std::path::Path) -> Result<Self, Error> {
+        let path = std::fs::canonicalize(path)?;
+        let log_override = std::env::var("QUIKCAST_LOG").ok();
+        let config = crate::reload::load(&path, log_override.as_deref())?;
+        let mut server = Self::new(config)?;
+        Arc::get_mut(&mut server.runtime)
+            .ok_or(Error::StateUnavailable)?
+            .config_source = Some(crate::reload::Source { path, log_override });
+        Ok(server)
+    }
+    pub fn log_filter(&self) -> &str {
+        self.runtime.static_config.log_filter()
+    }
+    pub fn reload_handle(&self) -> ReloadHandle {
+        ReloadHandle {
+            runtime: self.runtime.clone(),
+        }
     }
     pub fn metrics(&self) -> Arc<Metrics> {
         self.runtime.metrics.clone()
@@ -178,21 +157,19 @@ impl BoundServer {
         self.runtime.shutdown.clone()
     }
 
+    pub fn reload_handle(&self) -> ReloadHandle {
+        ReloadHandle {
+            runtime: self.runtime.clone(),
+        }
+    }
+
     /// The caller owns this future. All connection tasks are bounded and reaped here.
     pub async fn run(self) -> Result<(), Error> {
         let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
         let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
         let mut tasks = JoinSet::new();
         let own = [self.public.local_addr()?, self.admin.local_addr()?];
-        if let Some(transport) = &self.runtime.relay_transport {
-            for relay in self.runtime.relays.values() {
-                tasks.spawn(
-                    relay
-                        .clone()
-                        .run(self.runtime.clone(), transport.clone(), own),
-                );
-            }
-        }
+        tasks.spawn(supervise_relays(self.runtime.clone(), own));
         let mut accept_error = None;
         let mut maintenance = interval(Duration::from_secs(1));
         maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -376,8 +353,9 @@ async fn handle(
     };
     drop(handshake);
     drop(handshaking);
+    let config = runtime.config.load_full();
     preface.head.connection =
-        crate::client::connection(peer, &preface.head.headers, &runtime.trusted_proxies);
+        crate::client::connection(peer, &preface.head.headers, &config.trusted_proxies);
     let progress = Arc::new(WriteProgress::new(runtime.metrics.clone()));
     if !admin
         && !preface.head.path.starts_with("/internal/")
@@ -390,26 +368,34 @@ async fn handle(
             PrefixIo::new(preface.body, socket, progress),
             preface.head,
             runtime,
+            config,
         )
         .await;
     }
     drop(preface.body);
     let head = Arc::new(preface.head);
     let observation: Observation = Arc::new(Mutex::new(None));
+    // One HTTP request per connection. Take the snapshot out of the service so a
+    // long-lived audio response cannot retain an obsolete MMDB/configuration.
+    let request_config = Arc::new(Mutex::new(Some(config)));
     let service = service_fn({
         let runtime = runtime.clone();
         let head = head.clone();
         let observation = observation.clone();
         let progress = progress.clone();
         move |request: hyper::Request<Incoming>| {
+            let config = request_config.lock().ok().and_then(|mut c| c.take());
             let runtime = runtime.clone();
             let head = head.clone();
             let observation = observation.clone();
             let progress = progress.clone();
             async move {
-                Ok::<_, Infallible>(
-                    route(request, head, admin, runtime, observation, progress).await,
-                )
+                Ok::<_, Infallible>(match config {
+                    Some(config) => {
+                        route(request, head, admin, runtime, observation, progress, config).await
+                    }
+                    None => error_response(&Error::StateUnavailable, &runtime.metrics),
+                })
             }
         }
     });
@@ -445,10 +431,11 @@ fn access_response(
     head: &Head,
     runtime: &Runtime,
     mount: Option<&crate::access::Policy>,
+    config: &crate::reload::Snapshot,
 ) -> Option<Response<HttpBody>> {
     let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
     let reason = match head.connection.client_ip {
-        Some(ip) => runtime.access.evaluate(ip, ua, mount).err()?,
+        Some(ip) => config.access.evaluate(ip, ua, mount).err()?,
         None => crate::access::Denial::IpNotAllowed,
     };
     use crate::access::Denial;
@@ -486,21 +473,28 @@ async fn route(
     runtime: Arc<Runtime>,
     observation: Observation,
     progress: Arc<WriteProgress>,
+    config: Arc<crate::reload::Snapshot>,
 ) -> Response<HttpBody> {
     if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
-        return crate::management::route(&head, &runtime);
+        return crate::management::route(&head, &runtime, &config);
     }
     if head.path.starts_with("/hls/") || head.path.starts_with("/internal/") {
         if !admin
             && head.path.starts_with("/hls/")
             && matches!(head.method, Method::GET | Method::HEAD)
-            && let Some(response) = access_response(&head, &runtime, None)
+            && let Some(response) = access_response(&head, &runtime, None, &config)
         {
             return response;
         }
-        return match &runtime.hls {
-            Some(hls) => hls.route(request, &head, admin, &progress).await,
-            None => error_response(&Error::NotFound, &runtime.metrics),
+        let credential = config.hls_credential.clone();
+        let cors = config.hls_cors.clone();
+        drop(config);
+        return match (&runtime.hls, credential) {
+            (Some(hls), Some(credential)) => {
+                hls.route(request, &head, admin, &progress, credential, cors)
+                    .await
+            }
+            _ => error_response(&Error::NotFound, &runtime.metrics),
         };
     }
     if admin {
@@ -539,7 +533,7 @@ async fn route(
         return response;
     }
     if head.method == Method::PUT {
-        return match ingest::framed(request.into_body(), &head, &runtime).await {
+        return match ingest::framed(request.into_body(), &head, &runtime, config).await {
             Ok(()) => finite(StatusCode::OK, Bytes::new()),
             Err(error) => error_response(&error, &runtime.metrics),
         };
@@ -554,9 +548,9 @@ async fn route(
         if head.method != Method::GET {
             return method_not_allowed("GET");
         }
-        return metadata_update(&head, &runtime);
+        return metadata_update(&head, &runtime, &config);
     }
-    let Some(requested) = runtime.mounts.get(&head.path) else {
+    let Some(requested) = config.mounts.get(&head.path) else {
         return error_response(&Error::NotFound, &runtime.metrics);
     };
     // GET drain precedence remains authoritative; HEAD remains metadata-only during drain.
@@ -565,7 +559,7 @@ async fn route(
     {
         return error_response(&error, &runtime.metrics);
     }
-    if let Some(response) = access_response(&head, &runtime, Some(&requested.access)) {
+    if let Some(response) = access_response(&head, &runtime, Some(&requested.access), &config) {
         return response;
     }
     let icy = head
@@ -573,12 +567,12 @@ async fn route(
         .get("icy-metadata")
         .is_some_and(|value| value.as_bytes() == b"1");
     let (body, headers) = if head.method == Method::HEAD {
-        match runtime.fallback_routes.metadata(&head.path) {
+        match config.routes.metadata(&head.path) {
             Ok(headers) => (Full::new(Bytes::new()).boxed_unsync(), headers),
             Err(error) => return error_response(&error, &runtime.metrics),
         }
     } else {
-        let lease = match runtime.fallback_routes.listener(
+        let lease = match config.routes.listener(
             &head.path,
             &runtime.listeners,
             head.connection.clone(),
@@ -636,11 +630,21 @@ async fn route(
     response
 }
 
-fn metadata_update(head: &Head, runtime: &Runtime) -> Response<HttpBody> {
+fn metadata_update(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Response<HttpBody> {
     let result = (|| {
         let update = crate::icy::Update::parse(&head.query)?;
         let mount = runtime.mounts.get(&update.mount).ok_or(Error::NotFound)?;
-        if !mount.credential.accepts(head.headers.get("authorization")) {
+        if !config
+            .mounts
+            .get(&update.mount)
+            .ok_or(Error::NotFound)?
+            .credential
+            .accepts(head.headers.get("authorization"))
+        {
             return Err(Error::Unauthorized);
         }
         mount.update_title(update.block)
@@ -680,6 +684,96 @@ impl Drop for HandshakeCount {
     fn drop(&mut self) {
         self.0.active_handshakes.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+struct RelayWorker {
+    relay: Arc<crate::relay::Relay>,
+    task: Option<tokio::task::JoinHandle<Result<(), Error>>>,
+}
+impl Drop for RelayWorker {
+    fn drop(&mut self) {
+        self.relay.retire();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+/// Reconcile by mount identity, with at most sixteen workers. Retire and join ALL
+/// obsolete workers before creating successors; reservations never overlap.
+async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result<(), Error> {
+    let mut workers: HashMap<String, RelayWorker> = HashMap::new();
+    let mut reap = interval(Duration::from_secs(1));
+    reap.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        let config = runtime.config.load_full();
+        let obsolete: Vec<_> = workers
+            .iter()
+            .filter(|(path, worker)| {
+                config
+                    .relays
+                    .get(*path)
+                    .is_none_or(|r| !Arc::ptr_eq(r, &worker.relay))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in obsolete {
+            if let Some(mut worker) = workers.remove(&path) {
+                worker.relay.retire();
+                if let Some(task) = worker.task.take() {
+                    log_completion(task.await);
+                }
+            }
+        }
+        if runtime.shutdown.is_cancelled() {
+            break;
+        }
+        if config.generation != runtime.config.load().generation {
+            continue;
+        }
+        for (path, relay) in &config.relays {
+            if !workers.contains_key(path) {
+                workers.insert(
+                    path.clone(),
+                    RelayWorker {
+                        relay: relay.clone(),
+                        task: Some(tokio::spawn(
+                            relay.clone().run(
+                                runtime.clone(),
+                                config
+                                    .relay_transport
+                                    .clone()
+                                    .ok_or(Error::StateUnavailable)?,
+                                own,
+                            ),
+                        )),
+                    },
+                );
+            }
+        }
+        for worker in workers.values_mut() {
+            if worker.task.as_ref().is_some_and(|task| task.is_finished())
+                && let Some(task) = worker.task.take()
+            {
+                log_completion(task.await);
+            }
+        }
+        // Never pin obsolete admission data/MMDB across a supervisor wait.
+        drop(config);
+        tokio::select! {
+            biased;
+            _=runtime.shutdown.cancelled()=>break,
+            _=runtime.config_changed.notified()=>{},
+            _=reap.tick()=>{},
+        }
+    }
+    for (_, mut worker) in workers {
+        worker.relay.retire();
+        if let Some(task) = worker.task.take() {
+            log_completion(task.await);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

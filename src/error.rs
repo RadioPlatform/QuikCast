@@ -10,6 +10,8 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("invalid access configuration: {0}")]
     AccessConfiguration(String),
+    #[error("configuration change requires restart: {0}")]
+    RestartRequired(&'static str),
     #[error("malformed request")]
     MalformedRequest,
     #[error("request headers exceed the limit")]

@@ -1,8 +1,8 @@
 # Quikcast configuration guide
 
-Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control and source ingest IP ACLs added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
+Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload and ordered sticky relay failover added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
 
-Quikcast reads one UTF-8 TOML file at startup. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
+Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
 
 ## Contents
 
@@ -21,9 +21,10 @@ Quikcast reads one UTF-8 TOML file at startup. It serves externally encoded cont
 13. [HLS configuration and producer responsibilities](#hls-configuration-and-producer-responsibilities)
 14. [Management, health and metrics](#management-health-and-metrics)
 15. [TLS, reverse proxies and forwarded addresses](#tls-reverse-proxies-and-forwarded-addresses)
-16. [Drain, shutdown, restart and rotation](#drain-shutdown-restart-and-rotation)
-17. [Startup rejection and troubleshooting](#startup-rejection-and-troubleshooting)
-18. [Fixed limits and settings that do not exist](#fixed-limits-and-settings-that-do-not-exist)
+16. [Atomic configuration reload](#atomic-configuration-reload)
+17. [Drain, shutdown, restart and rotation](#drain-shutdown-restart-and-rotation)
+18. [Startup rejection and troubleshooting](#startup-rejection-and-troubleshooting)
+19. [Fixed limits and settings that do not exist](#fixed-limits-and-settings-that-do-not-exist)
 
 ## Start the server and choose a configuration {id="start-the-server-and-choose-a-configuration"}
 
@@ -57,7 +58,7 @@ QUIKCAST_LOG=quikcast=debug ./target/debug/quikcast --config secrets/dev/quikcas
 
 `QUIKCAST_LOG` overrides `log_filter` when it is valid Unicode. No other TOML field has an environment override. `RUST_LOG` is not read by this executable. Invalid log-filter syntax rejects startup.
 
-Configuration and credentials are loaded before serving. Editing a file while the server runs does not apply a change; restart is required. Stop an existing instance before starting another on the same ports.
+Configuration and credentials are loaded before serving. Editing a file alone does not apply a change. Send SIGHUP for supported changes; restart-required settings reject reload. See [atomic configuration reload](#atomic-configuration-reload). Stop an existing instance before starting another on the same ports.
 
 ## Complete local example: BUTT, relay, management and HLS {id="complete-local-example-butt-relay-management-and-hls"}
 
@@ -231,7 +232,7 @@ Local mount/HLS usernames must be **1–64 bytes**, ASCII graphic characters, wi
 
 Management tokens must be **32–512 bytes**, all ASCII graphic characters without whitespace. Relay upstream passwords must be **1–512 bytes**, all ASCII graphic characters without whitespace; they may need to match an origin's short existing password.
 
-Secret loaders strip exactly one trailing LF or CRLF. They do not trim spaces, quotes, a UTF-8 BOM, or extra blank lines. A secret file contains only the secret, not `password=...`, TOML, JSON or a quoted string. Reads are bounded and oversized content rejects. Files are read at startup, so later edits require restart.
+Secret loaders strip exactly one trailing LF or CRLF. They do not trim spaces, quotes, a UTF-8 BOM, or extra blank lines. A secret file contains only the secret, not `password=...`, TOML, JSON or a quoted string. Reads are bounded and oversized content rejects. Files are read at startup and on SIGHUP; later edits take effect only after successful reload or restart.
 
 HLS must not reuse **any configured mount's password**, including a relay mount's local password. Startup checks actual password bytes, regardless of username. Mount-to-mount secret reuse is not prohibited by this check, and the management token is not cross-compared with Basic secrets; use distinct values for all scopes anyway so rotation and disclosure stay contained.
 
@@ -270,7 +271,7 @@ Default: **`"source"`**. The local encoder/metadata Basic username. Bounds are d
 
 ### `secret`, `secret_file`
 
-Exactly one is required. `secret` is the literal password; `secret_file` names the startup-loaded password file. No generated default password exists.
+Exactly one is required. `secret` is the literal password; `secret_file` names the password file loaded at startup and reload. No generated default password exists.
 
 ### `[mounts.access]`
 
@@ -354,7 +355,7 @@ After passing global and `/beef` listener access policy, each new GET for `/beef
 
 A source that is Connecting or has incomplete Ogg/native FLAC initialization is not yet usable by a listener. A full usable mount returns the normal **503** capacity error; Quikcast does not try a later mount to bypass its limit. Drain and other errors do not trigger fallback.
 
-Startup validates the entire graph before binding. Targets must be configured canonical continuous paths, using the same case-sensitive path rules as `path`. Unknown targets, self-reference, cycles, duplicate/ambiguous mount paths, noncanonical targets and chains longer than **eight mounts including the requested primary** reject startup. HLS paths cannot be fallback targets. Configuration changes require restart.
+Startup validates the entire graph before binding. Targets must be configured canonical continuous paths, using the same case-sensitive path rules as `path`. Unknown targets, self-reference, cycles, duplicate/ambiguous mount paths, noncanonical targets and chains longer than **eight mounts including the requested primary** reject startup. HLS paths cannot be fallback targets. Fallback changes can be applied with SIGHUP; mount-set changes require restart.
 
 HEAD first evaluates global and requested-mount access policy, then follows the same availability order and reports the selected serving source's headers. It creates no listener, consumes no listener permit and does not increment fallback admissions. A later GET can select a different source if availability changes.
 
@@ -485,7 +486,7 @@ Any nonempty global or mount country list requires this shared database. IP and 
 
 The file is limited to **134,217,728 bytes (128 MiB)**. Country-schema validation permits at most **2,000,000 network records**. The file is loaded once into a reusable immutable reader at startup. Admission uses in-memory lookup; it does not reopen files, contact MaxMind, call a GeoIP API or perform DNS queries. Global and mount evaluation share one lazy lookup result when both need it.
 
-The operator owns database acquisition, licensing, installation, readability and updates. Quikcast performs no automatic downloads, refreshes, file watching or hot reload. Prepare a replacement file and restart to use it; replacing the file beneath a running process leaves its already-loaded reader unchanged. GeoIP is approximate and depends on database coverage, accuracy and freshness; it is not an identity or legal/compliance guarantee.
+The operator owns database acquisition, licensing, installation, readability and updates. Quikcast performs no automatic downloads, refreshes or file watching. Prepare a replacement file and send SIGHUP to load and verify it; replacing the file alone leaves its already-loaded reader unchanged. A failed reload preserves the previous reader and policies. GeoIP is approximate and depends on database coverage, accuracy and freshness; it is not an identity or legal/compliance guarantee.
 
 ### `countries_deny`
 
@@ -574,7 +575,7 @@ Denied public listeners receive **HTTP 403 Forbidden** with the generic GET body
 
 GET and HEAD evaluate the same access policy. An allowed HEAD retains existing source/fallback metadata behavior and creates no listener lease or successful listener/fallback admission count. Allowed GET still needs a usable source and available capacity; passing access policy does not guarantee a 200 response.
 
-Drain preserves existing routing precedence: GET on a configured continuous mount returns **503 Server draining** before ACL evaluation. HEAD remains metadata-only during drain and still evaluates access policy. Already admitted sessions retain normal lifecycle behavior. Configuration and database changes require restart; there are no mutable ACL APIs.
+Drain preserves existing routing precedence: GET on a configured continuous mount returns **503 Server draining** before ACL evaluation. HEAD remains metadata-only during drain and still evaluates access policy. Already admitted sessions retain normal lifecycle behavior. Supported policy and database changes apply to new admissions after SIGHUP; there are no mutable ACL APIs.
 
 Global policy also applies to public HLS GET/HEAD playlists and segments. Per-continuous-mount policy never applies to unrelated HLS streams. HLS OPTIONS/CORS behavior remains unchanged; already published HLS playback remains available during drain when global policy passes. There is no HLS-specific access table.
 
@@ -707,7 +708,7 @@ Internal relay producers bypass the inbound encoder gate and keep their existing
 
 `/admin/metadata`, native management, public HLS playback, private HLS producer operations and outbound HTTP are outside this source ACL. Metadata updates retain source-credential authorization independently of the caller's eligibility to connect as an encoder. HLS retains its separate authentication and listener-policy behavior.
 
-### Management, counters, logs and restart
+### Management, counters, logs and reload
 
 Authenticated mount inspection includes `source_access` with `ip_allow_rules` and `ip_deny_rules` counts after normalization/deduplication. Omitted or empty policy appears as two zero counts. Rule contents, credentials and secret paths are not exposed. `/api/server` includes capability **`source-ip-access-control`**; there is no source ACL mutation endpoint.
 
@@ -715,7 +716,7 @@ The fixed unlabeled metric **`source_access_denied_ip_total`** counts inbound AC
 
 A source ACL rejection increments its own denial counter without incrementing authentication failures, source authentication timing, successful source connections, active sources/listeners, fallback admissions or capacity/authentication rejection accounting. Existing connection and response-byte accounting still operate. An allowed-IP credential failure remains separately visible in existing authentication accounting.
 
-All lists are startup-loaded and immutable. Editing source rules requires **restart**. There is no global source policy, source UA/GeoIP filtering, hostname matching, runtime mutation, watcher, ACL reload, takeover, source priority or standby behavior in this configuration model. The full TOML file retains its 128 KiB ceiling.
+All lists are immutable within a published snapshot. Editing source rules requires **SIGHUP** or restart to apply; a successful reload affects new admissions and preserves connected sources. There is no global source policy, source UA/GeoIP filtering, hostname matching, policy mutation API, watcher, takeover, source priority or standby behavior in this configuration model. The full TOML file retains its 128 KiB ceiling.
 
 ### Complete local setup: permitted encoder and public listeners
 
@@ -816,11 +817,11 @@ These are policy examples, not a networking deployment: the loopback binding abo
 
 ### Safely checking allow, deny and authentication behavior
 
-Use an isolated local instance and disposable credentials for policy rehearsal. Prepare the complete local example above, connect the encoder and establish normal playback first. Then stop that instance, edit only the intended mount's source policy and restart. Do not treat a file edit as applied while the process is still running.
+Use an isolated local instance and disposable credentials for policy rehearsal. Prepare the complete local example above, connect the encoder and establish normal playback first. Then edit only the intended mount's source policy and send SIGHUP to that daemon. Do not treat a file edit as applied while the process is still running.
 
-For a localhost denial, change the local example's deny list to `ip_deny = ["127.0.0.1"]`. Keep `ip_allow` containing localhost to verify deny precedence. FFmpeg should receive 403 despite having the correct source credential. Mount inspection should report no installed source. Revert the deny and restart to restore admission.
+For a localhost denial, change the local example's deny list to `ip_deny = ["127.0.0.1"]`. Keep `ip_allow` containing localhost to verify deny precedence. FFmpeg should receive 403 despite having the correct source credential. Mount inspection should report no installed source. Revert the deny and send SIGHUP to restore admission for new connections.
 
-For an allow-list miss, use `ip_allow = ["203.0.113.20"]` with `ip_deny = []` on the same direct-loopback setup. Localhost now receives 403 because it cannot establish allow membership. Restore the localhost allow rule and restart before testing a deliberately incorrect password; that attempt should retain the normal 401 credential failure.
+For an allow-list miss, use `ip_allow = ["203.0.113.20"]` with `ip_deny = []` on the same direct-loopback setup. Localhost now receives 403 because it cannot establish allow membership. Restore the localhost allow rule and send SIGHUP before testing a deliberately incorrect password; that attempt should retain the normal 401 credential failure.
 
 To check blocked Expect behavior without uploading media, use a denied local policy and send headers declaring an outstanding body:
 
@@ -975,9 +976,37 @@ Every `[[relays]]` must reference a matching `[[mounts]]` path. At most **16** r
 
 Required in practice; its omitted default is an empty string and startup rejects it. Must exactly match a configured continuous mount. It is the local listener URL path, not the upstream URL path.
 
-### `url`
+### `url`, `urls`, `upstreams`: select exactly one
 
-Required in practice; empty default rejects startup. Absolute **HTTP or HTTPS** continuous stream URL, at most **2,048 bytes**. Default ports are 80 and 443. Explicit port range is **1–65,535**. Hostname/IP syntax must pass the endpoint/TLS server-name validation; host length is at most 253 bytes. Bracket IPv6 URL literals correctly.
+The legacy `url = "https://origin.example/live"` remains valid and is a one-candidate relay. All three selectors default to omitted. Exactly **one** must be present; mixed selectors, omitted selectors and empty lists reject the complete startup/reload candidate. `urls` and `upstreams` accept **1–8 ordered entries** per relay. Index **0** is the primary. Duplicate parsed endpoint URIs reject even if their credentials differ. URL validation and self-target checks apply to every entry, including inactive backups.
+
+Use `urls` when candidates are anonymous or share the relay-level `username` and `secret_file`:
+
+```toml
+[[relays]]
+mount = "/remote"
+urls = [
+  "https://primary.example/live.mp3",
+  "https://backup.example/live.mp3",
+  "https://third.example/live.aac",
+]
+# username = "shared-user"
+# secret_file = "shared-upstream-password"
+```
+
+Use `upstreams` when each candidate needs independent credentials. Relay-level `username` and `secret_file` must be omitted with this syntax; each entry either supplies both authentication fields or neither. Candidates do not inherit each other's credentials.
+
+```toml
+[[relays]]
+mount = "/remote"
+upstreams = [
+  { url = "https://primary.example/live", username = "primary-user", secret_file = "primary-password" },
+  { url = "https://backup.example/live", username = "backup-user", secret_file = "backup-password" },
+  { url = "https://public.example/live" },
+]
+```
+
+These snippets require a separately configured `/remote` mount with its own local credential. Secret paths, including structured-entry paths, resolve relative to the configuration file. Every selected entry uses an absolute **HTTP or HTTPS** continuous stream URL, at most **2,048 bytes**. Default ports are 80 and 443. Explicit port range is **1–65,535**. Hostname/IP syntax must pass the endpoint/TLS server-name validation; host length is at most 253 bytes. Bracket IPv6 URL literals correctly.
 
 Queries are allowed when required by the upstream. Fragments, URL userinfo (`user:pass@host`), whitespace/non-ASCII graphic URL bytes, unsupported schemes and invalid ports reject. Supply upstream credentials separately. Redirects are not followed: configure the final stream URL. HLS playlist URLs are not continuous relay inputs.
 
@@ -1017,11 +1046,11 @@ Default: **10,000 ms**. Range **1–3,600,000 ms**. Inactivity deadline measured
 
 ### `initial_backoff_ms`
 
-Default: **1,000 ms**. Range **1–3,600,000 ms**, and must not exceed `max_backoff_ms`. Initial retry delay after failure.
+Default: **1,000 ms**. Range **1–3,600,000 ms**, and must not exceed `max_backoff_ms`. Initial retry delay after the last candidate fails, or after a local ownership/capacity failure. Remote failures before the last candidate immediately try the next entry after cleanup.
 
 ### `max_backoff_ms`
 
-Default: **60,000 ms**. Range **1–3,600,000 ms**. Retry-delay ceiling. Nominal delays double after failures until capped; jitter is also clamped within initial/max bounds.
+Default: **60,000 ms**. Range **1–3,600,000 ms**. Retry-delay ceiling. Nominal delays double after exhausted cycles/local retry waits until capped; jitter is also clamped within initial/max bounds.
 
 ### `stable_connection_ms`
 
@@ -1031,6 +1060,18 @@ Default: **30,000 ms**. Range **1–3,600,000 ms**. Connection lifetime that qua
 
 Default: **20**. Range **0–50**. Retry-delay variation around the nominal delay, still bounded by initial/max. `0` removes variation. This is a percentage integer, not `0.2` or a string.
 
+### Ordered sticky failover and failure classification
+
+Startup and explicit `POST /api/relays/MOUNT` begin at the primary, index 0. A remote failure advances to the next entry immediately **after** the previous attempt's response body, source lease, parser, cancellation scope and transport/DNS driver tasks have been released and joined. A candidate is not given a separate intermediate backoff; connect/header/audio deadlines still bound each attempt. An exhausted list schedules the existing jittered exponential delay, then starts at index 0. A stable connection resets nominal delay when its attempt ends; brief successes do not defeat backoff. One-candidate relays retain their existing retry behavior.
+
+Remote failures include DNS, TCP/connect deadlines, TLS handshake/verification, header deadlines, non-200 status (including 401/403), malformed headers, unsupported media, invalid HTTP/ICY/media framing, source parser/initialization failure, EOF/reset and encoded-audio inactivity. A 401 on the primary can therefore select an independently authenticated backup. Certificate verification remains mandatory. Invalid optional ICY text alone is rejected/counts metadata errors and does not force failover.
+
+Local mount ownership conflict (`local_source_occupied`), source allocation/capacity exhaustion and internal state failures do not select a different remote candidate or increment the remote-failure metric. They retry the same candidate with bounded backoff. Operator stop, source deletion, control cancellation, reload retirement, drain and shutdown suppress failover. A local encoder admitted before a reload adds a relay keeps its lease; the relay cannot evict it by cycling through backups.
+
+Every admitted replacement starts a fresh source generation. Existing listeners close with the previous generation and must reconnect. MP3/AAC/Ogg candidates may use different supported formats; the next listener sees that generation's MIME, initialization headers, station/track metadata and media history. Prior metadata and Ogg headers never carry across the boundary. Normal codec readiness still applies: accepting a socket or HTTP 200 does not bypass parsing or Ogg initialization. Mount fallback routing is independent: a new listener request can resolve to a configured fallback while the relay mount is unavailable; it does not choose an upstream or migrate a live listener.
+
+Eight entries still reserve **one 2 MiB worker**, not eight workers. Only the selected attempt owns a connection/body/parser/generation. There are no preconnections, probing tasks or parallel retries. The 16-relay, 128 KiB TOML, source/media budgets and existing transport buffer/task limits remain unchanged.
+
 ### Relay wire, metadata and TLS behavior
 
 Only successful HTTP status 200 continuous audio responses are admitted. Remote redirects/errors/HTML/compression/untrusted framing fail that relay locally. Legacy `ICY 200 OK` status syntax is not accepted. HTTP/HTTPS relays have separate transport/parser bounds; native `audio/flac` is explicitly rejected on relay response admission. Ogg payloads use the shared current parser, but recent Ogg FLAC source implementation is not evidence of a separately qualified Ogg FLAC relay/client deployment; do not infer new interoperability guarantees from it.
@@ -1039,7 +1080,7 @@ Outbound HTTPS verifies certificate chain and hostname/IP using bundled WebPKI r
 
 Relays request identity content encoding and ICY metadata. Valid remote MP3/AAC metadata is separated from audio, normalized and serialized anew for local listeners. Ogg metadata stays in-band. Bad optional station/text metadata is ignored or counted; corrupt framing/truncated ICY ends the attempt rather than guessing audio boundaries.
 
-Each relay has one supervised active attempt and bounded retry. When an attempt ends, its source generation and listeners end. A later connection starts a fresh generation; listeners reconnect. Mount fallback can route a new request to another configured continuous mount while this relay is unavailable. There is no seamless listener migration, priority or multi-upstream relay failover config.
+Each relay has one supervised active attempt and bounded retry. When an attempt ends, its source generation and listeners end. A later connection starts a fresh generation; listeners reconnect. Mount fallback can route a new request to another configured continuous mount while this relay is unavailable. Each remote failure tries the next configured candidate in order; after the last candidate fails, the relay waits for bounded exponential backoff and starts a new cycle at index 0. A working backup remains selected until it fails or an explicit reconnect/reload replaces it. There are no background primary probes, automatic failback, simultaneous connections or warm backups. Seamless listener migration is not provided.
 
 Native relay operations on the admin binding use the management Bearer token:
 
@@ -1139,7 +1180,7 @@ Optional inline Bearer token. Exactly one of this and `token_file` is necessary 
 
 ### `token_file`
 
-Optional path to the generated Bearer token; resolves beside the config and strips one final LF/CRLF. Exactly one of this and `token` must be provided. Editing the file does not rotate the token until restart.
+Optional path to the generated Bearer token; resolves beside the config and strips one final LF/CRLF. Exactly one of this and `token` must be provided. Editing the file rotates the token only after a successful SIGHUP reload or restart.
 
 The native `/api` routes require `Authorization: Bearer TOKEN` on the admin binding. Source/HLS Basic credentials do not authorize them. Health/metrics remain private-binding routes without native Bearer authentication. HLS producer routes use their separate Basic credential and do not require `[management]` to be enabled.
 
@@ -1187,6 +1228,139 @@ Only `X-Forwarded-For` influences client-IP inspection. The immediate socket pee
 
 For trusted peers, walk the chain from right to left while the current hop is trusted, stopping at the first untrusted address. IPv4-mapped IPv6 peers and forwarded hops normalize to IPv4, so an IPv4 CIDR also matches the equivalent mapped address. The canonical resolved identity is used for inspection and listener IP/country policy. No `Forwarded`, `X-Real-IP` or PROXY-protocol interpretation exists. Configure the proxy to replace hostile incoming XFF or append the actual peer appropriately; broad trust networks can create spoofed inspection identities.
 
+## Atomic configuration reload {id="atomic-configuration-reload"}
+
+On Unix, send **SIGHUP to the Quikcast daemon process** to reread the configuration used at startup:
+
+```sh
+kill -HUP <quikcast-pid>
+```
+
+When developing with `cargo run --locked -- --config secrets/dev/quikcast.toml`, target the running `quikcast` child PID. Sending the signal to the Cargo parent is not the reload interface. To find the child, inspect `ps -eo pid,ppid,args` locally and select the exact instance/configuration you intend to reload.
+
+The daemon retains the **canonical absolute startup configuration path**. Relative secret-file and MMDB paths resolve beside that file on every load. Moving the file or retargeting the original symlink does not change the retained path. Stage a complete replacement and atomically rename it onto the retained path when deploying an update; avoid exposing an incomplete file during reload. `QUIKCAST_CONFIG` and `--config` select the path only at startup. The startup `QUIKCAST_LOG` override remains fixed across reloads; changing the environment of a different shell cannot change a running process.
+
+A file edit alone has no effect. There is no file watcher, HTTP reload endpoint or additional CLI reload command. Non-Unix builds expose no operating-system signal equivalent. Embedders can use `Server::from_path`, `reload_handle()` and `ReloadHandle::reload()`; `Server::new(Config)` has no retained file path and rejects file reload requests.
+
+### Preparation, commit and failure
+
+Reload performs a bounded TOML read, the normal startup validation, comparison of restart-required settings, fresh credential-file reads, fresh MMDB loading/verification, compilation of all ACLs, complete fallback-graph validation and local relay preparation. It does not contact relay upstreams during preparation. An offline upstream therefore does not prevent a valid reload from committing.
+
+All new admission data is published through **one immutable snapshot replacement**. Each HTTP request captures a snapshot after its headers have been parsed. Its trusted-proxy interpretation, listener/source policy, credentials and fallback route come from that same version. A request that captured the previous version may finish under it even if publication happens a moment later. Future requests capture the new version. Long-running audio sessions release their admission snapshot after admission; they retain their media generation and resolved client identity.
+
+Malformed TOML, unknown fields, invalid policy, missing/invalid credential files, invalid/corrupt MMDB, fallback errors, invalid relay parameters or changes requiring restart reject the **whole reload**. No valid subset is applied. The previous snapshot, database reader, authentication, fallback routes, relay ownership and running media remain in service. A rejected file is not remembered as the new baseline. Fix it and send SIGHUP again.
+
+Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with one preparation at a time rather than one spawned worker per signal. File reading and validation run on a blocking worker. A reload-only serialization permit bounds preparation; request readers take no configuration mutex, and the atomic publication performs no file/network I/O. Existing limits remain: 128 KiB TOML, at most 64 mounts, 16 relays, 64 trusted-proxy entries, bounded secret reads, 128 MiB MMDB, bounded MMDB verification and existing ACL list ceilings. Each in-flight admission may briefly retain its old immutable snapshot; completed admissions release it. Shutdown cancels serving normally and prevents a prepared candidate from being published after shutdown begins. Reload does not clear drain state.
+
+### Field classification
+
+“Reload” means the field can change in a successful SIGHUP transaction. “Restart” means any change rejects that entire transaction. The classification below covers the current accepted schema. Omitted values are compared after normal defaults and path resolution; mounts and relays are matched by path rather than array position.
+
+| Field | Reload | Restart | Reason |
+|---|---|---|---|
+| `listen` | No | Yes | Bound public socket is retained. |
+| `admin_listen` | No | Yes | Bound administrative socket is retained. |
+| `log_filter` | No | Yes | Installed tracing subscriber/filter is fixed; the startup environment override still applies. |
+| `trusted_proxies` | Yes | No | New requests resolve addresses using the new immutable network list. |
+| `[access]` presence | Yes | No | Global listener policy belongs to the admission snapshot. |
+| `access.ip_allow`, `access.ip_deny` | Yes | No | Compile complete bounded numeric network lists before publication. |
+| `access.user_agent_allow`, `access.user_agent_deny` | Yes | No | Compile supported bounded UA rules before publication. |
+| `access.countries_allow`, `access.countries_deny` | Yes | No | Validate country lists together with the candidate MMDB. |
+| `access.geoip_database` | Yes | No | Open and verify a fresh reader, including when the path is unchanged. |
+| `[[mounts]]` membership, `mounts.path` | No | Yes | Mount allocation and retained-audio reservations are static; add/remove/rename requires restart. |
+| `mounts.fallback` | Yes | No | Rebuild the entire bounded routing graph over existing mount objects. |
+| `mounts.username`, `mounts.secret`, `mounts.secret_file` | Yes | No | New source and legacy metadata authentications use freshly prepared credentials. |
+| `mounts.listener_limit` | No | Yes | Local listener permits and active reservations cannot be replaced safely. |
+| `[mounts.access]` presence and all six policy lists | Yes | No | Requested-mount listener checks use the new snapshot. |
+| `[mounts.source_access]` presence, `ip_allow`, `ip_deny` | Yes | No | New raw and framed source admissions use the new source policy. |
+| `limits.ring_bytes` | No | Yes | Existing generation rings and byte reservations retain their capacity. |
+| `limits.ring_entries` | No | Yes | Existing fixed ring slots and reservations retain their capacity. |
+| `limits.join_bytes` | No | Yes | Existing generation join windows retain their configured size. |
+| `limits.flac_initialization_bytes` | No | Yes | Existing parsers and initialization reservations retain their ceilings. |
+| `limits.flac_frame_bytes` | No | Yes | Existing FLAC parser buffers and reservations retain their ceilings. |
+| `limits.max_connections` | No | Yes | Connection admission semaphore is fixed. |
+| `limits.max_handshakes` | No | Yes | Handshake admission semaphore is fixed. |
+| `limits.max_listeners` | No | Yes | Global listener semaphore and reservations are fixed. |
+| `limits.listeners_per_mount` | No | Yes | Inherited local listener semaphores are fixed. |
+| `limits.retained_audio_budget` | No | Yes | Validated retained-media reservations cannot be changed under live generations. |
+| `limits.relay_allocation_budget` | No | Yes | Keep the validated worker reservation ceiling fixed during reconciliation. |
+| `limits.header_timeout_ms` | No | Yes | Existing HTTP parsers/connection tasks retain their deadlines. |
+| `limits.source_timeout_ms` | No | Yes | Existing source tasks retain their inactivity deadline. |
+| `limits.write_timeout_ms` | No | Yes | Existing writers/monitors retain their stall deadline. |
+| `limits.shutdown_timeout_ms` | No | Yes | Server shutdown supervision retains its phase deadline. |
+| `[[relays]]` membership, `relays.mount` | Yes | No | Reconcile by mount identity within the unchanged mount set. Reassignment removes the old producer and adds another. |
+| `relays.url`, `relays.urls`, `relays.upstreams` and entry `url` | Yes | No | Normalize one ordered list; validate every entry. Any effective list change retires/joins the worker before a primary-first replacement. |
+| `relays.username`, `relays.secret_file`, entry `username` and `secret_file` | Yes | No | Reread authentication; changed contents restart that relay even at the same file path. |
+| `relays.enabled` | Yes | No | A changed configured value sets replacement desired-running state. |
+| `relays.connect_timeout_ms`, `relays.header_timeout_ms`, `relays.audio_timeout_ms` | Yes | No | Changed relay workers use the new bounded deadlines. |
+| `relays.initial_backoff_ms`, `relays.max_backoff_ms`, `relays.stable_connection_ms`, `relays.jitter_percent` | Yes | No | Changed relay workers use the new retry parameters. |
+| `[hls]` presence | No | Yes | HLS registry, budgets and upload permits are allocated at startup. |
+| `hls.username`, `hls.secret`, `hls.secret_file` | Yes | No | New producer requests use the new credential; stored assets stay intact. |
+| `hls.cors_origin` | Yes | No | New HLS responses/preflights use the new validated origin. |
+| `hls.max_streams` | No | Yes | Registry allocation and stream reservations are fixed. |
+| `hls.renditions_per_stream` | No | Yes | Existing stream/rendition capacity contracts remain fixed. |
+| `hls.max_renditions` | No | Yes | Global rendition accounting remains fixed. |
+| `hls.max_segment_bytes` | No | Yes | Existing segment/upload memory ceilings remain fixed. |
+| `hls.max_segments` | No | Yes | Existing rendition object capacity remains fixed. |
+| `hls.max_uploads` | No | Yes | Upload semaphore remains fixed. |
+| `hls.rendition_budget` | No | Yes | Existing rendition budget objects/reservations remain fixed. |
+| `hls.allocation_budget` | No | Yes | Existing global HLS accounting remains fixed. |
+| `[management]` presence, `management.token`, `management.token_file` | Yes | No | Enable/disable/rotate authentication for new API requests without rebinding the admin socket. |
+
+There are no configurable worker-thread counts, separate HLS listener bindings or station-metadata defaults in this schema. This checkout also has **no HLS producer IP ACL fields**: `mounts.source_access` governs continuous ingest only, and global listener access governs public HLS GET/HEAD only. Unknown HLS producer-ACL keys reject parsing. Do not configure them on the assumption that another milestone already added them.
+
+### Active sessions and credential rotation
+
+Listener IP, UA and country rule changes affect **new admissions**. Existing listeners remain on their admitted serving mount/generation. Source IP changes affect **new source admissions**; a connected encoder continues normally. Client IPs already recorded for those connections are not recomputed when trusted proxies change. No policy reload scans existing sessions to disconnect them.
+
+Source credential-file contents are reread even when `secret_file` is unchanged. A current authenticated source stays connected. After it disconnects, reconnects require the new credential. Legacy `/admin/metadata` requests also authenticate with the newly committed mount credential. HLS producer credentials apply to new producer HTTP requests; an already admitted upload can finish. Stored streams, renditions, segments and playlist revisions remain in memory. Candidate HLS and continuous source secrets must still differ.
+
+Management token rotation replaces the accepted token for future API requests. There is no overlap period or permanent second token. Requests admitted with an older snapshot may complete. Disabling `[management]` leaves the API unauthenticated by nobody: requests receive 401. Health and metrics retain their existing unauthenticated administrative behavior.
+
+Prepare the replacement secret/token files and update affected clients for the intended transition, then send SIGHUP. Keep a recovery copy securely if operational recovery needs it. Secret values, Authorization headers and TOML excerpts are not included in reload logs or inspection.
+
+### GeoIP and fallback changes
+
+Replace the MMDB safely on disk, then send SIGHUP. Quikcast opens and verifies the file afresh even when `geoip_database` is textually unchanged. Changing country rules and replacing the database form one transaction. If verification fails, both the old reader and old policies stay active. There is no automatic download, refresh interval or watcher.
+
+A changed `fallback` takes effect for new GET/HEAD admissions. An existing listener served by `/backup-a` remains there when `/main` starts falling back to `/backup-b`. Reload never migrates a listener cursor or source. The whole graph must still have configured canonical targets, no self-edge/cycle and at most eight mounts including the requested primary. A missing target or cycle rejects every candidate change.
+
+### Relay reconciliation
+
+Relay identity is its configured mount path. Reordering the array does not restart unchanged relays. Unchanged effective configuration **and reread credential bytes for every candidate** preserve the same supervisor, active candidate/connection, retry state and operator desired-running state. Equivalent legacy `url` and one-entry `urls` declarations normalize to the same effective list. Ordering within an upstream list is significant. Changing order, adding/removing an entry or changing effective credentials retires/joins that relay worker and starts a replacement at index 0. **Appending an unused backup also restarts a healthy backup connection**: preserving that connection across list edits is not implemented. Unchanged relays on other mounts continue. All candidate endpoints/secret files are prepared before atomic publication; one invalid backup rejects the whole reload and leaves current workers intact.
+
+Changing URL, credentials, timing, retry fields or `enabled` installs a replacement relay identity. Workers reconcile after the atomic admission snapshot commits: all obsolete workers are cancelled and joined before replacements start. The old source generation closes through its normal lifecycle, so listeners on that generation close normally. New admissions then use the committed fallback graph and current source availability. Relay readiness is asynchronous and is not part of configuration-commit success.
+
+Removing a relay stops its supervisor and producer, but leaves its static mount configured. Adding a relay can target only an already configured mount. The new worker cannot steal an active encoder's generation: normal ownership checks apply, and the relay retries. Internal relay claims continue to bypass external source IP ACLs. Removed relay identities reject stale management commands rather than restarting themselves.
+
+When `enabled` is unchanged, a changed relay inherits the desired-running state sampled during preparation, including an administrative stop. A changed `enabled` value deliberately applies that new value. Administrative requests admitted on the previous snapshot may still complete against that previous identity; avoid racing an operator command with configuration deployment when a specific ordering matters. Unchanged relays preserve live controls directly. Reload preserves server drain; it does not resume drained producers.
+
+### Observability and operator checks
+
+Startup publishes generation **1**. Every successful reload, including a valid no-op, increments it once. Failure keeps it unchanged. The authenticated `GET /api/server` response exposes `config_generation` and `config_committed_at` (Unix milliseconds), and advertises `atomic-config-reload`. Policy inspection on `/api/server` and `/api/mounts` reflects the snapshot used by that API request.
+
+Administrative `/metrics` exposes fixed names without path, IP, rule or secret labels:
+
+- `config_reload_attempts_total`
+- `config_reload_successes_total`
+- `config_reload_failures_total`
+- `config_generation`
+
+The implementation and transaction tests are bundled as <resource src="src--reload.rs"/> and <resource src="tests--reload.rs"/>.
+
+The info log reports `configuration reload committed` with its generation. Rejection logs report `configuration reload rejected; active configuration retained` with a sanitized reason: `toml`, `file_read`, `access_or_geoip`, `validation_or_preparation`, `shutdown`, or a restart-required field/group such as `listen`, `limits`, `mounts.listener_limit` or `hls enablement/capacities/budgets`. It deliberately omits raw parser diagnostics and file contents. Existing readiness stays based on drain/shutdown rather than the validity of the latest file on disk. Successful reload does not reset counters or in-memory HLS assets.
+
+For a local rehearsal, start an isolated instance, attach a source/listener, note the generation, edit a listener deny rule and send SIGHUP. The old listener continues; a new localhost listener receives 403 if the deny includes `127.0.0.1`. Restore the policy and reload again. To test rollback, introduce malformed TOML or change a restart-required port: the failure counter increases, generation stays unchanged, and requests still use the previous policy. Correct the candidate before retrying. Blocking a public address does not block direct localhost connections: use the resolved `client_ip` shown by listener inspection.
+
+A systemd unit can opt into `systemctl reload quikcast` with:
+
+```ini
+[Service]
+ExecReload=/bin/kill -HUP $MAINPID
+```
+
+Use a service whose main PID is the daemon. `systemctl reload`/`kill` confirms signal delivery, not completed validation or relay connectivity. Check logs and generation/success/failure metrics to establish the result. There is no synchronous acknowledgement through the signal itself.
+
 ## Drain, shutdown, restart and rotation {id="drain-shutdown-restart-and-rotation"}
 
 Drain is an authenticated native API operation, not a TOML switch:
@@ -1210,7 +1384,7 @@ Ctrl+C/SIGINT or SIGTERM initiates real shutdown: close listeners, cancel owned 
 
 Restart clears active listener/source sessions, runtime stop intent, counters, opaque identities, cached generations and HLS assets. Encoders and players reconnect; an external HLS producer must register/upload/publish again. The test HLS adapter generates a new stream name per invocation, so it prints a new playback URL rather than silently restoring the old one.
 
-There is no live reload, SIGHUP reload, restart-free secret rotation or persisted runtime control state. To rotate a credential, prepare the new file/config and update affected clients, then restart during the intended maintenance procedure. Keep the old value until the coordinated transition if recovery requires it; do not publish actual values in reports.
+SIGHUP applies supported changes and secret rotation atomically; see [atomic configuration reload](#atomic-configuration-reload) for the complete classification and active-session semantics. Restart is still needed for bindings, mount membership and capacity/budget fields. Runtime operator controls are not persisted across restart. Keep recovery credentials securely when a coordinated transition requires them; do not publish actual values in reports.
 
 ## Startup rejection and troubleshooting {id="startup-rejection-and-troubleshooting"}
 
@@ -1256,7 +1430,7 @@ Check drain, connection/global/per-mount limits, missing source/readiness, slow-
 
 ### Relay keeps retrying
 
-Inspect `/api/relays/MOUNT` for state, sanitized error, upstream status and next retry. Check endpoint/credentials, format, certificate and timeout contract. Stop it administratively to suppress retry. Restart re-applies static `enabled`; editing `enabled` in the file without restarting does nothing.
+Inspect `/api/relays/MOUNT` for state, sanitized error, upstream status and next retry. Check endpoint/credentials, format, certificate and timeout contract. Stop it administratively to suppress retry. Restart re-applies static `enabled`; editing `enabled` alone does nothing; send SIGHUP to reconcile it.
 
 ### Browser HLS fails while FFmpeg works
 
@@ -1284,7 +1458,7 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Relay DNS/driver/address-count bounds, hostname/certificate validation and response framing rules: [relay contract](continuous-relays.md).
 - HLS description/upload/retention rules: [typed HLS contract](milestone-6.md).
 
-No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-HLS access tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, runtime reload, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, HLS Range support, fMP4/LL-HLS/encryption/disk persistence, or a web administration UI.
+No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-HLS access tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, HLS Range support, fMP4/LL-HLS/encryption/disk persistence, or a web administration UI.
 
 Source station/track metadata, HLS rendition descriptions, runtime stop/drain commands, TLS proxy configuration and OS/service-manager limits live in their respective producer/control/deployment interfaces. Do not put invented equivalents into TOML: unknown fields reject startup.
 

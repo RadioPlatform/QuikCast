@@ -358,7 +358,7 @@ mod tests {
             Ok::<_, io::Error>(())
         });
         let config = RelayConfig {
-            url: format!("https://{address}/stream"),
+            url: Some(format!("https://{address}/stream")),
             connect_timeout_ms: 1000,
             ..Default::default()
         };
@@ -417,7 +417,7 @@ mod tests {
             vec![NameServerConfig::new(socket.local_addr()?, Protocol::Udp)],
         );
         let config = RelayConfig {
-            url: "http://unanswered.test/stream".into(),
+            url: Some("http://unanswered.test/stream".into()),
             connect_timeout_ms: 40,
             ..Default::default()
         };
