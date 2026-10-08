@@ -84,7 +84,7 @@ def verify():
 def package_files():
     paths = [p for p in EVIDENCE.rglob('*') if p.is_file() and p != EVIDENCE / 'SHA256.json']
     paths += list((ROOT / 'fixtures/hls').glob('*'))
-    paths += [ROOT / name for name in ['docs/milestone-6.md', 'docs/milestone-6-compatibility.json',
+    paths += [ROOT / name for name in ['docs/Writerside/topics/milestone-6.md', 'docs/milestone-6-compatibility.json',
                                       'tools/proof/hls_compat.py', 'tools/proof/verify_hls.py']]
     return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths) if p.is_file()}
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Produce a compact results index from retained raw proof datasets."""
 import json
+import shutil
+from writerside_resources import evidence_link
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -14,7 +16,7 @@ for name in NAMES:
         lines += [f'## {name}', '', reason, '']
         continue
     provenance = json.loads((path / 'provenance.json').read_text())
-    lines += [f'## {name}', '', f'[Provenance](../evidence/milestone-3/{name}/provenance.json) · [Raw samples](../evidence/milestone-3/{name}/samples.jsonl)', '']
+    lines += [f'## {name}', '', evidence_link(name, 'provenance.json', 'Provenance') + ' · ' + evidence_link(name, 'samples.jsonl', 'Raw samples'), '']
     if provenance['result'] != 'passed':
         lines += [f"Retained failure: {provenance.get('failure', 'unknown')}. This case is not counted as proven capacity.", '']
         continue
@@ -35,6 +37,7 @@ for name in NAMES:
         lines += [f"Completed {load['churn_connections']:,} FIN/reset listener connections and {load['source_reconnects']:,} source reconnects, with the separate healthy generation intact.", '']
     if name.startswith('capacity-10000'):
         lines += ['The single Python event loop is generator-limited at this scale. Exact byte completion, if passed, does not establish the requested sustained source rate or deployment capacity. Inspect scheduling lag and measured rate above.', '']
-    lines += [f'[Summary](../evidence/milestone-3/{name}/summary.json) · [Exact byte totals](../evidence/milestone-3/{name}/load.json) · [Owner release](../evidence/milestone-3/{name}/after_disconnect.json)', '']
-lines += ['## Memory series', '', '![Raw RSS, payload backing and container charges](../evidence/milestone-3/memory.png)', '', 'The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.', '']
-(ROOT / 'docs/milestone-3-results.md').write_text('\n'.join(lines))
+    lines += [evidence_link(name, 'summary.json', 'Summary') + ' · ' + evidence_link(name, 'load.json', 'Exact byte totals') + ' · ' + evidence_link(name, 'after_disconnect.json', 'Owner release'), '']
+lines += ['## Memory series', '', '![Raw RSS, payload backing and container charges](milestone-3-memory.png)', '', 'The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.', '']
+shutil.copy2(EVIDENCE / 'memory.png', ROOT / 'docs/Writerside/images/milestone-3-memory.png')
+(ROOT / 'docs/Writerside/topics/milestone-3-results.md').write_text('\n'.join(lines) + '\n')

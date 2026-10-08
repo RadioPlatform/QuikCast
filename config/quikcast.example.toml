@@ -14,6 +14,8 @@ log_filter = "quikcast=info"
 ring_bytes = 4194304
 ring_entries = 4096
 join_bytes = 65536
+flac_initialization_bytes = 65536 # Total native marker + metadata, including artwork.
+flac_frame_bytes = 1048576 # One unresolved native frame; parser adds 16-byte lookahead.
 max_connections = 12000
 max_handshakes = 128
 max_listeners = 10000
@@ -27,9 +29,11 @@ shutdown_timeout_ms = 10000
 
 [[mounts]]
 path = "/radio.mp3"
+# fallback = "/backup" # Optional: target must also have a configured [[mounts]] entry.
+# At most eight mounts per chain; existing listeners stay on their serving generation.
 username = "source"
 secret_file = "secrets/radio-source"
-# listener_limit = 500 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.
+listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.
 
 # Optional, independent MPEG-TS HLS. Use a DIFFERENT machine secret from sources.
 # [hls]
@@ -47,16 +51,16 @@ secret_file = "secrets/radio-source"
 
 # Optional continuous relay, dedicated to a configured mount above.
 # Encoder claims on that mount reject even while the relay is stopped.
-# [[relays]]
-# mount = "/radio.mp3"
-# url = "https://origin.example/live.mp3"
+[[relays]]
+mount = "/f5"
+url = "http://152.53.111.31:8000/lofi"
 # username = "remote-user" # Omit both auth fields for a public upstream.
 # secret_file = "secrets/upstream-password"
-# enabled = true
-# connect_timeout_ms = 10000
-# header_timeout_ms = 5000
-# audio_timeout_ms = 10000
-# initial_backoff_ms = 1000
-# max_backoff_ms = 60000
-# stable_connection_ms = 30000
-# jitter_percent = 20
+enabled = true
+connect_timeout_ms = 10000
+header_timeout_ms = 5000
+audio_timeout_ms = 10000
+initial_backoff_ms = 1000
+max_backoff_ms = 60000
+stable_connection_ms = 30000
+jitter_percent = 20

@@ -1,0 +1,49 @@
+{
+  "max_sampling_gap_seconds": 1.0107645740000066,
+  "post_warmup_samples": 90,
+  "sample_errors": [],
+  "warmup_seconds": 30,
+  "steady_seconds": 88.999563712,
+  "server_mean_cpu_cores": 0.24236073864137012,
+  "server_rss_min_bytes": 35098624,
+  "server_rss_max_bytes": 35098624,
+  "server_rss_median_growth_bytes": 0.0,
+  "application_payload_max_bytes": 262144.0,
+  "ingest_bytes_per_second": 15992.887387694973,
+  "egress_bytes_per_second": 15992887.387694973,
+  "active_healthy_listener_min": 1000.0,
+  "healthy_delivery_byte_exact": true,
+  "expected_healthy_listeners": 1000,
+  "metrics_latency_ms": {
+    "0.5": 2.322074000005614,
+    "0.95": 3.9411600000107683,
+    "0.99": 10.03625999999258
+  },
+  "admission_latency_ms_first_100000": {
+    "0.5": 0.4519389999586565,
+    "0.95": 0.6408879999639794,
+    "0.99": 1.6750670000078571
+  },
+  "source_schedule_lag_ms": {
+    "max": 71.28835500003561,
+    "p99": 2.590483000005861
+  },
+  "disconnect_reasons": {
+    "listeners_disconnected_total{reason=\"client_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_disconnected\"}": 0.0,
+    "listeners_disconnected_total{reason=\"slow_consumer\"}": 0.0,
+    "listeners_disconnected_total{reason=\"write_stall\"}": 0.0,
+    "listeners_disconnected_total{reason=\"shutdown\"}": 0.0,
+    "listeners_disconnected_total{reason=\"source_timeout\"}": 0.0,
+    "listeners_disconnected_total{reason=\"malformed_input\"}": 0.0,
+    "listeners_disconnected_total{reason=\"internal_fault\"}": 0.0,
+    "source_disconnects_total{reason=\"client_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"source_disconnected\"}": 0.0,
+    "source_disconnects_total{reason=\"slow_consumer\"}": 0.0,
+    "source_disconnects_total{reason=\"write_stall\"}": 0.0,
+    "source_disconnects_total{reason=\"shutdown\"}": 0.0,
+    "source_disconnects_total{reason=\"source_timeout\"}": 0.0,
+    "source_disconnects_total{reason=\"malformed_input\"}": 0.0,
+    "source_disconnects_total{reason=\"internal_fault\"}": 0.0
+  }
+}

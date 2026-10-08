@@ -9,6 +9,7 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    pub(crate) fallback_listener_admissions: AtomicU64,
     pub(crate) relay_attempts: AtomicU64,
     pub(crate) relay_connections: AtomicU64,
     pub(crate) relay_reconnects: AtomicU64,
@@ -101,6 +102,11 @@ impl Metrics {
         let get = |value: &AtomicU64| value.load(Ordering::Relaxed);
         let mut out = String::with_capacity(4096);
         for (name, value, kind) in [
+            (
+                "fallback_listener_admissions_total",
+                get(&self.fallback_listener_admissions),
+                "counter",
+            ),
             ("relay_attempts_total", get(&self.relay_attempts), "counter"),
             (
                 "relay_connections_total",

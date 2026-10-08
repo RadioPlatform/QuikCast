@@ -34,7 +34,7 @@ def fixtures():
 def source_hashes():
     return {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/"src").rglob("*.rs"))+[ROOT/"Cargo.toml",ROOT/"Cargo.lock"]}
 
-def run(out):
+def run(out, functional_only=False):
     out.mkdir(parents=True,exist_ok=False);initial_sources=source_hashes();public,admin=port(),port()
     config=out/'quikcast.toml';config.write_text(f'listen="127.0.0.1:{public}"\nadmin_listen="127.0.0.1:{admin}"\nlog_filter="error"\n[limits]\nmax_connections=128\nmax_handshakes=16\nmax_listeners=32\nlisteners_per_mount=32\n[[mounts]]\npath="/radio.mp3"\nusername="source"\nsecret="{SOURCE_SECRET}"\n[hls]\nsecret="{SECRET}"\ncors_origin="http://player.example"\n')
     binary=ROOT/'target/debug/quikcast';argv=[str(binary),'--config',str(config.resolve())]
@@ -122,12 +122,15 @@ def run(out):
         decoded_times=[int(line.split(b'=',1)[1]) for line in result.stdout.splitlines() if line.startswith(b'out_time_us=')]
         if not decoded_times or max(decoded_times)<13_000_000:raise RuntimeError('decoded audio extent too short')
         report['decoded_audio_microseconds']=max(decoded_times)
-        times=[];start=time.monotonic()
-        for _ in range(500):
-            then=time.monotonic();status,_,body,_=request(public,'GET',index)
-            if status!=200 or body!=playlist:raise RuntimeError('playlist regression')
-            times.append((time.monotonic()-then)*1000)
-        elapsed=time.monotonic()-start;times.sort();report['playlist_workload']={'requests':500,'seconds':elapsed,'requests_per_second':500/elapsed,'latency_ms':{'p50':times[249],'p95':times[474],'p99':times[494]},'limitation':'Local sequential new-TCP-client observation, not a capacity rating.'}
+        if functional_only:
+            report['playlist_workload']={'skipped':True,'reason':'Functional validation only; optimization remains blocked.'}
+        else:
+            times=[];start=time.monotonic()
+            for _ in range(500):
+                then=time.monotonic();status,_,body,_=request(public,'GET',index)
+                if status!=200 or body!=playlist:raise RuntimeError('playlist regression')
+                times.append((time.monotonic()-then)*1000)
+            elapsed=time.monotonic()-start;times.sort();report['playlist_workload']={'requests':500,'seconds':elapsed,'requests_per_second':500/elapsed,'latency_ms':{'p50':times[249],'p95':times[474],'p99':times[494]},'limitation':'Local sequential new-TCP-client observation, not a capacity rating.'}
         metrics=capture('metrics',request(admin,'GET','/metrics'),200);(out/'metrics.txt').write_bytes(metrics)
         stop.set();worker.join(5)
         if worker.is_alive() or errors or not delivered[0]:raise RuntimeError('owned continuous proof failed')
@@ -150,4 +153,4 @@ def run(out):
         (out/'harness.py').write_bytes(pathlib.Path(__file__).read_bytes());(out/'report.json').write_text(json.dumps(report,indent=2)+'\n');(out/'manifest.json').write_text(json.dumps({p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in out.iterdir() if p.is_file() and p.name!='manifest.json'},indent=2)+'\n')
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--output',type=pathlib.Path,required=True);run(parser.parse_args().output)
+    parser=argparse.ArgumentParser();parser.add_argument('--output',type=pathlib.Path,required=True);parser.add_argument('--functional-only',action='store_true',help='Skip the historical playlist performance workload');args=parser.parse_args();run(args.output,functional_only=args.functional_only)

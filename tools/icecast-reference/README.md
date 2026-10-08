@@ -49,7 +49,7 @@ Official release selection: https://icecast.org/download/ and https://icecast.or
 
 ## Milestone 4 focused reference suite
 
-Run `capture.py --release 2.4.4 --metadata-edges --output NEW_DIRECTORY` and repeat with 2.5.0. Ten sequential queries cover song/artist/title precedence, empty song, delimiters, controls, explicit UTF-8 charset, duplicates, invalid percent/UTF-8 and 1024/4096-byte titles. Each admin read is capped at 0.4 seconds and each ICY read at 3 seconds/150,000 target bytes; the inherited 4 MiB hard capture ceiling and 60-second source lifetime remain. Logs are exported as binary because invalid UTF-8 can reach Icecast logs. See `docs/milestone-4.md` for measured differences and intentionally narrower Quikcast behavior.
+Run `capture.py --release 2.4.4 --metadata-edges --output NEW_DIRECTORY` and repeat with 2.5.0. Ten sequential queries cover song/artist/title precedence, empty song, delimiters, controls, explicit UTF-8 charset, duplicates, invalid percent/UTF-8 and 1024/4096-byte titles. Each admin read is capped at 0.4 seconds and each ICY read at 3 seconds/150,000 target bytes; the inherited 4 MiB hard capture ceiling and 60-second source lifetime remain. Logs are exported as binary because invalid UTF-8 can reach Icecast logs. See `docs/Writerside/topics/milestone-4.md` for measured differences and intentionally narrower Quikcast behavior.
 
 ## AAC and Ogg reference cases
 

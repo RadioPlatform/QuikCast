@@ -1,4 +1,6 @@
 //! Container/framing awareness only. Encoded payloads are never decoded.
+#[path = "media/flac.rs"]
+pub(crate) mod flac;
 #[path = "media/ogg.rs"]
 pub(crate) mod ogg;
 pub(crate) use ogg::{MAX_HEADERS, MAX_PAGE, Ogg};
@@ -11,6 +13,7 @@ pub(crate) enum Media {
     AacPlus,
     Ogg,
     ApplicationOgg,
+    Flac,
 }
 impl Media {
     pub(crate) fn parse(value: &str) -> Option<Self> {
@@ -21,6 +24,7 @@ impl Media {
             .to_ascii_lowercase()
             .as_str()
         {
+            "audio/flac" => Some(Self::Flac),
             "audio/mpeg" => Some(Self::Mp3),
             "audio/aac" => Some(Self::Aac),
             "audio/aacp" => Some(Self::AacPlus),
@@ -31,6 +35,7 @@ impl Media {
     }
     pub(crate) fn content_type(self) -> &'static str {
         match self {
+            Self::Flac => "audio/flac",
             Self::Mp3 => "audio/mpeg",
             Self::Aac => "audio/aac",
             Self::AacPlus => "audio/aacp",
@@ -41,8 +46,12 @@ impl Media {
     pub(crate) fn is_ogg(self) -> bool {
         matches!(self, Self::Ogg | Self::ApplicationOgg)
     }
+    pub(crate) fn supports_icy(self) -> bool {
+        matches!(self, Self::Mp3 | Self::Aac | Self::AacPlus)
+    }
     pub(crate) fn codec(self) -> &'static str {
         match self {
+            Self::Flac => "flac",
             Self::Mp3 => "mp3",
             Self::Aac | Self::AacPlus => "aac-adts",
             Self::Ogg | Self::ApplicationOgg => "ogg-audio",

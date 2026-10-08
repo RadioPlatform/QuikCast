@@ -1,0 +1,36 @@
+{
+  "native_unit_property_tests": 34,
+  "native_tcp_integration_tests": 15,
+  "linux_unit_property_tests": 34,
+  "linux_tcp_integration_tests": 15,
+  "formatting": "passed",
+  "clippy_warnings_denied": "passed",
+  "cargo_check_all_targets": "passed",
+  "sanitizer": {
+    "inputs": 949932,
+    "seconds": 121,
+    "result": "no reported failure",
+    "ceiling_seconds": 120,
+    "ceiling_input_bytes": 16385,
+    "rss_ceiling_mib": 512,
+    "container_memory_mib": 768,
+    "cpus": 1,
+    "seed": 20261007,
+    "note": "Clock-based termination completed at 121 seconds; one million input ceiling was not reached.",
+    "exit_code": 0
+  },
+  "http_capture": "http-playback-final-source/report.json",
+  "historical_captures": [
+    "http-playback",
+    "http-playback-seek-disabled",
+    "http-playback-final",
+    "http-playback-reviewed",
+    "continuous-regression"
+  ],
+  "historical_note": "Earlier captures are preserved; only explicitly final-source captures match final production source.",
+  "connection_future_bytes": 18000,
+  "advisory_audit": "unavailable: cargo-audit not installed",
+  "capacity_gate": "Dedicated-host qualification remains deferred.",
+  "continuous_final_source_capture": "continuous-final-source/provenance.json",
+  "continuous_verification": "verification.json"
+}

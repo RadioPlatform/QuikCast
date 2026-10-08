@@ -1,8 +1,12 @@
 # Quikcast
 
-Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg and Opus/Ogg delivery, bounded HTTP/HTTPS continuous relays, and independent typed MPEG-TS HLS ingest/serving are implemented.
+Standalone Rust encoded-audio distribution server. Continuous MP3, AAC ADTS, Vorbis/Ogg, Opus/Ogg, FLAC/Ogg and native FLAC (`audio/flac`) delivery, bounded HTTP/HTTPS continuous relays, and independent typed MPEG-TS HLS ingest/serving are implemented.
 
-Use `cargo run --locked -- --config PATH` with [the example configuration](config/quikcast.example.toml) and its referenced machine-secret file. Read [the implementation and review notes](docs/milestone-2.md) for protocol behavior, bounds, ownership, metrics, and validation.
+Read the [complete configuration guide](docs/Writerside/topics/configuration.md) for every field, defaults and validation limits, credentials, multiple mounts, relays, HLS, proxy/TLS requirements and restart behavior.
+
+Use `cargo run --locked -- --config PATH` with [the example configuration](config/quikcast.example.toml) and its referenced machine-secret file. Read [the implementation and review notes](docs/Writerside/topics/milestone-2.md) for protocol behavior, bounds, ownership, metrics, and validation.
+
+Native FLAC supports bounded initialization caching and frame-aligned late joins. It preserves source bytes and never interleaves ICY. Ogg FLAC is also supported through the existing Ogg page transport with `audio/ogg` or `application/ogg`, separate from native FLAC framing. See the [native FLAC review](docs/Writerside/topics/native-flac-review.md) and [Ogg FLAC review](docs/Writerside/topics/ogg-flac-review.md) for bounds, encoder/decode evidence and the outstanding manual BUTT validation. FLAC HLS and new relay compatibility work are outside these milestones.
 
 ## Build and run locally
 
@@ -35,18 +39,22 @@ A restart clears in-memory HLS objects; the test HLS playlist must be republishe
 
 For a fresh setup, copy `config/quikcast.example.toml` into an ignored local configuration directory, create its referenced high-entropy secret file, and pass that configuration path to `--config`. HLS is optional and requires its own distinct secret when enabled.
 
-- [Architecture and runtime contracts](docs/architecture.md)
-- [Resources, errors, dependencies, and validation](docs/engineering.md)
-- [Protocol evidence and compatibility decisions](docs/protocol.md)
-- [Milestone 1 review package](docs/review.md)
+- [Architecture and runtime contracts](docs/Writerside/topics/architecture.md)
+- [Resources, errors, dependencies, and validation](docs/Writerside/topics/engineering.md)
+- [Protocol evidence and compatibility decisions](docs/Writerside/topics/protocol.md)
+- [Milestone 1 review package](docs/Writerside/topics/review.md)
 - [Reference harness instructions](tools/icecast-reference/README.md)
 
 Run `cargo fmt --all --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all`, and `cargo check --all-targets`.
 
-[Milestone 3 proof and review notes](docs/milestone-3.md) retain real-client captures, sustained Linux resource measurements, churn, stopped-client tests and fuzzing. The local RSS investigation and interrupted tests are resolved. Dedicated-host capacity remains an open review gate. The user approved proceeding with development while dedicated-host capacity testing is deferred. [Milestone 4](docs/milestone-4.md) adds bounded ICY titles and mount-authenticated metadata updates. [Milestone 5](docs/milestone-5.md) adds frame-aligned MP3/AAC joins and bounded Ogg initialization/page handling. [Milestone 6](docs/milestone-6.md) adds independently managed MPEG-TS HLS with typed ingest, immutable segments, revision-checked playlists, and charged retention.
+[Milestone 3 proof and review notes](docs/Writerside/topics/milestone-3.md) retain real-client captures, sustained Linux resource measurements, churn, stopped-client tests and fuzzing. The local RSS investigation and interrupted tests are resolved. Dedicated-host capacity remains an open review gate. The user approved proceeding with development while dedicated-host capacity testing is deferred. [Milestone 4](docs/Writerside/topics/milestone-4.md) adds bounded ICY titles and mount-authenticated metadata updates. [Milestone 5](docs/Writerside/topics/milestone-5.md) adds frame-aligned MP3/AAC joins and bounded Ogg initialization/page handling. [Milestone 6](docs/Writerside/topics/milestone-6.md) adds independently managed MPEG-TS HLS with typed ingest, immutable segments, revision-checked playlists, and charged retention.
 
-Native operations are documented in [the management API guide](docs/management-api.md), with the [milestone review and remaining feature gaps](docs/native-management-review.md). Configure a dedicated `[management]` token or token file to enable authenticated `/api` access on the administration listener.
+Native operations are documented in [the management API guide](docs/Writerside/topics/management-api.md), with the [milestone review and remaining feature gaps](docs/Writerside/topics/native-management-review.md). Configure a dedicated `[management]` token or token file to enable authenticated `/api` access on the administration listener.
 
-Authenticated operators can start one-way drain with `POST /api/server/drain`: new continuous admissions and HLS producer mutations receive 503, existing streams and HLS playback continue, and readiness becomes 503. See the [drain lifecycle review](docs/drain-lifecycle-review.md) for the admission boundary and shutdown behavior.
+Authenticated operators can start one-way drain with `POST /api/server/drain`: new continuous admissions and HLS producer mutations receive 503, existing streams and HLS playback continue, and readiness becomes 503. See the [drain lifecycle review](docs/Writerside/topics/drain-lifecycle-review.md) for the admission boundary and shutdown behavior.
 
-[Continuous relays and operator runbook](docs/continuous-relays.md) cover dedicated relay mounts, upstream authentication, ICY normalization, retry/backoff, stop/reconnect, drain and native `/api/relays` inspection. The [feature roadmap](docs/feature-roadmap.md) keeps feature freeze and satisfactory manual validation ahead of profiling/optimization. The earlier audit’s profiling recommendation is superseded.
+[Continuous relays and operator runbook](docs/Writerside/topics/continuous-relays.md) cover dedicated relay mounts, upstream authentication, ICY normalization, retry/backoff, stop/reconnect, drain and native `/api/relays` inspection. The [feature roadmap](docs/Writerside/topics/feature-roadmap.md) keeps feature freeze and satisfactory manual validation ahead of profiling/optimization. The earlier audit’s profiling recommendation is superseded.
+
+[Feature freeze declared 2026-10-08](docs/Writerside/topics/feature-freeze.md): the existing standalone engine, complete continuous relays and operator documentation are the frozen scope. Follow the [manual validation checklist](docs/Writerside/topics/manual-validation.md); profiling/optimization remains blocked until that gate is satisfactory.
+
+[Continuous fallback mounts](docs/Writerside/topics/fallback-mounts.md) route new listener requests through configured chains of up to eight mounts. Existing listeners stay on their selected generation when the primary returns. See the [completion review](docs/Writerside/topics/fallback-mounts-review.md) for ownership, limits and race tests.

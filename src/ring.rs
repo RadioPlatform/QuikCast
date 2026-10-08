@@ -88,7 +88,7 @@ impl Ring {
     }
     pub(crate) fn format(mut self, media: crate::media::Media) -> Self {
         self.framed = true;
-        if media.is_ogg() {
+        if media.is_ogg() || media == crate::media::Media::Flac {
             self.initialization = None;
         } else {
             self.detector = Some(crate::media::Boundaries::new(media));
@@ -135,6 +135,31 @@ impl Ring {
         }
         if page.ended {
             self.initialization = None;
+        }
+        Ok(())
+    }
+    pub(crate) fn flac_unit(
+        &mut self,
+        unit: crate::media::flac::Unit<'_>,
+        metrics: &Arc<Metrics>,
+    ) -> Result<(), Error> {
+        match unit {
+            crate::media::flac::Unit::Initialization(bytes, _) => {
+                if self.initialization.is_some() {
+                    return Err(Error::MalformedMedia);
+                }
+                metrics
+                    .bytes_ingested
+                    .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                self.initialization = Some(bytes);
+            }
+            crate::media::flac::Unit::Frame(bytes) => {
+                let start = self.total;
+                for chunk in bytes.chunks(crate::config::CHUNK_BYTES.min(self.capacity_bytes)) {
+                    self.append(chunk, metrics)?;
+                }
+                self.mark(start);
+            }
         }
         Ok(())
     }

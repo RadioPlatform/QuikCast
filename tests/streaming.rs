@@ -86,6 +86,7 @@ fn config() -> Config {
     config.mounts = vec![
         MountConfig {
             path: "/station.mp3".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some(SECRET.into()),
             secret_file: None,
@@ -93,6 +94,7 @@ fn config() -> Config {
         },
         MountConfig {
             path: "/other.mp3".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some(format!("{SECRET}-other")),
             secret_file: None,
@@ -1899,5 +1901,607 @@ async fn drain_hls_option_a_rejects_new_mutations_but_finishes_admitted_upload()
         .await?;
         assert_eq!(response_body(&response)?, segment);
     }
+    server.stop().await
+}
+
+const FLAC: &[u8] = include_bytes!("../fixtures/flac/ffmpeg-native.flac");
+fn flac_positions() -> TestResult<Vec<usize>> {
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/flac/packets.json"))?;
+    manifest["packets"]
+        .as_array()
+        .ok_or("packets missing")?
+        .iter()
+        .map(|p| Ok(p["pos"].as_str().ok_or("position missing")?.parse()?))
+        .collect()
+}
+#[tokio::test]
+async fn flac_initial_late_fanout_reconnect_management_and_isolation() -> TestResult {
+    let positions = flac_positions()?;
+    let init = &FLAC[..positions[0]];
+    let mut settings = config();
+    settings.limits.join_bytes = 4096;
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
+    let server = TestServer::start(settings).await?;
+    for generation in 1..=2 {
+        let before = metric(&server.metrics, "bytes_ingested_total");
+        let mut encoder = media_source(&server, "audio/flac").await?;
+        assert!(
+            request(
+                server.address,
+                b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            )
+            .await?
+            .starts_with(b"HTTP/1.1 404")
+        );
+        // Preserve changed generation-local metadata exactly.
+        let mut headers = init.to_vec();
+        let vendor = headers
+            .windows(4)
+            .position(|b| b == b"Lavf")
+            .ok_or("vendor missing")?;
+        headers[vendor] = b'L' + generation as u8;
+        encoder.write_all(&headers).await?;
+        until(|| metric(&server.metrics, "bytes_ingested_total") >= before + init.len() as u64)
+            .await?;
+        let mut a = media_listener(&server, "audio/flac").await?;
+        let mut b = media_listener(&server, "audio/flac").await?;
+        let mut received = vec![0; init.len()];
+        a.read_exact(&mut received).await?;
+        assert_eq!(received, headers);
+        b.read_exact(&mut received).await?;
+        assert_eq!(received, headers);
+        assert!(
+            update_title(&server, "song=Native+FLAC+track", SECRET)
+                .await?
+                .starts_with(b"HTTP/1.1 200")
+        );
+        encoder.write_all(&FLAC[positions[0]..positions[5]]).await?;
+        let published = &FLAC[positions[0]..positions[4]];
+        let mut bytes = vec![0; published.len()];
+        timeout(Duration::from_secs(2), a.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, published);
+        timeout(Duration::from_secs(2), b.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, published);
+        let mut late = media_listener(&server, "audio/flac").await?;
+        late.read_exact(&mut received).await?;
+        assert_eq!(received, headers);
+        let mut start = [0; 6];
+        late.read_exact(&mut start).await?;
+        assert!(positions[..4].iter().any(|p| FLAC[*p..*p + 6] == start));
+        let info = management(&server, "GET", "/api/sources/station.mp3")
+            .await?
+            .1;
+        assert_eq!(info["format"], "flac");
+        assert_eq!(info["codec"], "flac");
+        assert_eq!(info["content_type"], "audio/flac");
+        assert_eq!(info["sample_rate_hz"], 48000);
+        assert_eq!(info["channels"], 2);
+        assert_eq!(info["bits_per_sample"], 16);
+        assert_eq!(info["track"]["title"], "Native FLAC track");
+        encoder.write_all(&FLAC[positions[5]..]).await?;
+        let rest = &FLAC[positions[4]..positions[positions.len() - 1]];
+        let mut bytes = vec![0; rest.len()];
+        timeout(Duration::from_secs(2), a.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, rest);
+        timeout(Duration::from_secs(2), b.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, rest);
+        drop(encoder);
+        drop(a);
+        drop(b);
+        drop(late);
+        until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    }
+    let mut healthy = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut sink = listener(&server).await?;
+    let mut bad = TcpStream::connect(server.address).await?;
+    let request = source_head("SOURCE", "HTTP/1.0", "")
+        .replace("audio/mpeg", "audio/flac")
+        .replace("/station.mp3", "/other.mp3")
+        .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")));
+    bad.write_all(request.as_bytes()).await?;
+    head(&mut bad).await?;
+    bad.write_all(b"not FLAC").await?;
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), bad.read_to_end(&mut end)).await??;
+    healthy.write_all(AUDIO).await?;
+    let mut bytes = vec![0; AUDIO.len()];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO);
+    drop(healthy);
+    drop(sink);
+    server.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn flac_chunked_source_preserves_frames() -> TestResult {
+    let positions = flac_positions()?;
+    let server = TestServer::start(config()).await?;
+    let mut encoder = TcpStream::connect(server.address).await?;
+    encoder
+        .write_all(
+            source_head(
+                "PUT",
+                "HTTP/1.1",
+                "Transfer-Encoding: chunked\r\nExpect: 100-continue\r\n",
+            )
+            .replace("audio/mpeg", "audio/flac")
+            .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.1 100"));
+    let init = &FLAC[..positions[0]];
+    encoder
+        .write_all(format!("{:x}\r\n", init.len()).as_bytes())
+        .await?;
+    encoder.write_all(init).await?;
+    encoder.write_all(b"\r\n").await?;
+    until(|| metric(&server.metrics, "bytes_ingested_total") == init.len() as u64).await?;
+    let mut sink = media_listener(&server, "audio/flac").await?;
+    let mut cache = vec![0; init.len()];
+    sink.read_exact(&mut cache).await?;
+    assert_eq!(cache, init);
+    for part in FLAC[positions[0]..].chunks(7) {
+        encoder
+            .write_all(format!("{:x}\r\n", part.len()).as_bytes())
+            .await?;
+        encoder.write_all(part).await?;
+        encoder.write_all(b"\r\n").await?;
+    }
+    let expected = &FLAC[positions[0]..positions[positions.len() - 1]];
+    let mut bytes = vec![0; expected.len()];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, expected);
+    encoder.write_all(b"0\r\n\r\n").await?;
+    until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    drop(encoder);
+    drop(sink);
+    server.stop().await?;
+    Ok(())
+}
+
+// A real FLAC verbatim-subframe fixture assembled without an encoder dependency.
+fn flac_verbatim_frame(number: u16) -> Vec<u8> {
+    let mut frame = vec![255, 248, 0xca, 0x18]; // fixed 4096 samples, 48 kHz stereo, 16-bit
+    if number < 128 {
+        frame.push(number as u8);
+    } else {
+        frame.extend([0xc0 | (number >> 6) as u8, 0x80 | (number & 63) as u8]);
+    }
+    let mut crc8 = 0_u8;
+    for byte in &frame {
+        crc8 ^= byte;
+        for _ in 0..8 {
+            crc8 = (crc8 << 1) ^ if crc8 & 128 != 0 { 7 } else { 0 };
+        }
+    }
+    frame.push(crc8);
+    for _ in 0..2 {
+        frame.push(2);
+        frame.extend([0; 8192]);
+    }
+    let mut crc16 = 0_u16;
+    for byte in &frame {
+        crc16 ^= u16::from(*byte) << 8;
+        for _ in 0..8 {
+            crc16 = (crc16 << 1) ^ if crc16 & 0x8000 != 0 { 0x8005 } else { 0 };
+        }
+    }
+    frame.extend(crc16.to_be_bytes());
+    frame
+}
+#[tokio::test]
+async fn flac_stalled_socket_is_evicted_while_healthy_listener_is_exact() -> TestResult {
+    let positions = flac_positions()?;
+    let mut init = FLAC[..positions[0]].to_vec();
+    init[8..12].copy_from_slice(&[0x10, 0, 0x10, 0]); // STREAMINFO fixed block size
+    let mut options = config();
+    options.limits.ring_bytes = 512 * 1024;
+    options.limits.ring_entries = 128;
+    let server = TestServer::start(options).await?;
+    let mut encoder = media_source(&server, "audio/flac").await?;
+    encoder.write_all(&init).await?;
+    until(|| metric(&server.metrics, "bytes_ingested_total") == init.len() as u64).await?;
+    let socket = TcpSocket::new_v4()?;
+    socket.set_recv_buffer_size(1024)?;
+    let mut stopped = socket.connect(server.address).await?;
+    stopped
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nIcy-Metadata: 1\r\n\r\n")
+        .await?;
+    assert!(
+        !String::from_utf8_lossy(&head(&mut stopped).await?)
+            .to_lowercase()
+            .contains("icy-metaint")
+    );
+    let mut healthy = media_listener(&server, "audio/flac").await?;
+    let mut cache = vec![0; init.len()];
+    healthy.read_exact(&mut cache).await?;
+    assert_eq!(cache, init);
+    let frames: Vec<_> = (0..512).map(flac_verbatim_frame).collect();
+    let expected = frames[..frames.len() - 1].concat();
+    let reader = tokio::spawn(async move {
+        let mut bytes = vec![0; expected.len()];
+        timeout(Duration::from_secs(10), healthy.read_exact(&mut bytes)).await??;
+        assert_eq!(bytes, expected);
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(healthy)
+    });
+    for frame in &frames {
+        encoder.write_all(frame).await?;
+        sleep(Duration::from_millis(1)).await;
+    }
+    let healthy = timeout(Duration::from_secs(10), reader).await???;
+    until(|| metric(&server.metrics, "slow_consumers_total") >= 1).await?;
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    assert!(metric(&server.metrics, "retained_audio_allocation_bytes") <= 512 * 1024 + 32768);
+    drop(healthy);
+    drop(stopped);
+    drop(encoder);
+    server.stop().await?;
+    Ok(())
+}
+
+const OGG_FLAC: &[u8] = include_bytes!("../fixtures/ogg-flac/ffmpeg.ogg");
+const OGG_FLAC_MONO: &[u8] = include_bytes!("../fixtures/ogg-flac/ffmpeg-mono.ogg");
+#[tokio::test]
+async fn ogg_flac_fanout_late_join_chains_reconnect_and_management() -> TestResult {
+    for mime in ["audio/ogg", "application/ogg"] {
+        let mut settings = config();
+        settings.limits.ring_bytes = 64 * 1024;
+        settings.limits.join_bytes = 20000;
+        settings.management = Some(quikcast::config::ManagementConfig {
+            token: Some(MANAGEMENT_TOKEN.into()),
+            token_file: None,
+        });
+        let server = TestServer::start(settings).await?;
+        for _ in 0..2 {
+            // source reconnect resets initialization
+            let mut encoder = media_source(&server, mime).await?;
+            let mut expected_total = metric(&server.metrics, "bytes_ingested_total");
+            encoder.write_all(&OGG_FLAC[..79]).await?;
+            expected_total += 79;
+            until(|| metric(&server.metrics, "bytes_ingested_total") == expected_total).await?;
+            assert!(
+                request(
+                    server.address,
+                    b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                )
+                .await?
+                .starts_with(b"HTTP/1.1 404")
+            );
+            encoder.write_all(&OGG_FLAC[79..162]).await?;
+            expected_total += 83;
+            until(|| metric(&server.metrics, "bytes_ingested_total") == expected_total).await?;
+            let mut first = media_listener(&server, mime).await?;
+            let mut second = media_listener(&server, mime).await?;
+            let mut init = vec![0; 162];
+            first.read_exact(&mut init).await?;
+            assert_eq!(init, &OGG_FLAC[..162]);
+            second.read_exact(&mut init).await?;
+            assert_eq!(init, &OGG_FLAC[..162]);
+            assert!(
+                update_title(&server, "song=Ogg+FLAC+track", SECRET)
+                    .await?
+                    .starts_with(b"HTTP/1.1 200")
+            );
+            let pages = ogg_pages(OGG_FLAC);
+            let before_eos = OGG_FLAC.len() - pages.last().ok_or("EOS missing")?.len();
+            encoder.write_all(&OGG_FLAC[162..before_eos]).await?;
+            expected_total += (before_eos - 162) as u64;
+            until(|| metric(&server.metrics, "bytes_ingested_total") == expected_total).await?;
+            let mut audio = vec![0; before_eos - 162];
+            timeout(Duration::from_secs(2), first.read_exact(&mut audio)).await??;
+            assert_eq!(audio, &OGG_FLAC[162..before_eos]);
+            timeout(Duration::from_secs(2), second.read_exact(&mut audio)).await??;
+            assert_eq!(audio, &OGG_FLAC[162..before_eos]);
+            let mut late = media_listener(&server, mime).await?;
+            late.read_exact(&mut init).await?;
+            assert_eq!(init, &OGG_FLAC[..162]);
+            let last_audio = pages[pages.len() - 2];
+            let mut joined = vec![0; last_audio.len()];
+            timeout(Duration::from_secs(2), late.read_exact(&mut joined)).await??;
+            assert_eq!(joined, last_audio);
+            let source_info = management(&server, "GET", "/api/sources/station.mp3")
+                .await?
+                .1;
+            assert_eq!(source_info["format"], "ogg-audio");
+            assert_eq!(source_info["codec"], "flac");
+            assert_eq!(source_info["content_type"], mime);
+            assert_eq!(source_info["sample_rate_hz"], 48000);
+            assert_eq!(source_info["channels"], 2);
+            assert_eq!(source_info["bits_per_sample"], 16);
+            assert_eq!(source_info["track"]["title"], "Ogg FLAC track");
+            encoder.write_all(&OGG_FLAC[before_eos..]).await?;
+            let mut eos = vec![0; OGG_FLAC.len() - before_eos];
+            for listener in [&mut first, &mut second, &mut late] {
+                timeout(Duration::from_secs(2), listener.read_exact(&mut eos)).await??;
+                assert_eq!(eos, &OGG_FLAC[before_eos..]);
+            }
+            expected_total += eos.len() as u64;
+            assert!(
+                request(
+                    server.address,
+                    b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                )
+                .await?
+                .starts_with(b"HTTP/1.1 404")
+            );
+            encoder.write_all(&OGG_FLAC_MONO[..79]).await?;
+            expected_total += 79;
+            until(|| metric(&server.metrics, "bytes_ingested_total") == expected_total).await?;
+            let info = management(&server, "GET", "/api/sources/station.mp3")
+                .await?
+                .1;
+            assert_eq!(info["sample_rate_hz"], 44100);
+            assert_eq!(info["channels"], 1);
+            assert_eq!(info["bits_per_sample"], 24);
+            encoder.write_all(&OGG_FLAC_MONO[79..162]).await?;
+            expected_total += 83;
+            until(|| metric(&server.metrics, "bytes_ingested_total") == expected_total).await?;
+            let mut new_chain = media_listener(&server, mime).await?;
+            new_chain.read_exact(&mut init).await?;
+            assert_eq!(init, &OGG_FLAC_MONO[..162]);
+            // All existing listeners receive the entire next chain unchanged.
+            let mut headers = vec![0; 162];
+            for listener in [&mut first, &mut second, &mut late] {
+                timeout(Duration::from_secs(2), listener.read_exact(&mut headers)).await??;
+                assert_eq!(headers, &OGG_FLAC_MONO[..162]);
+            }
+            encoder.write_all(&OGG_FLAC_MONO[162..]).await?;
+            let mut remainder = vec![0; OGG_FLAC_MONO.len() - 162];
+            for listener in [&mut first, &mut second, &mut late, &mut new_chain] {
+                timeout(Duration::from_secs(2), listener.read_exact(&mut remainder)).await??;
+                assert_eq!(remainder, &OGG_FLAC_MONO[162..]);
+            }
+            drop(encoder);
+            drop(first);
+            drop(second);
+            drop(late);
+            drop(new_chain);
+            until(|| metric(&server.metrics, "active_sources") == 0).await?;
+        }
+        let capabilities = management(&server, "GET", "/api/server").await?.1;
+        assert!(
+            capabilities["capabilities"]
+                .as_array()
+                .ok_or("capabilities missing")?
+                .iter()
+                .any(|v| v == "ogg-flac")
+        );
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn malformed_ogg_flac_is_local_and_existing_ogg_codecs_remain_exact() -> TestResult {
+    for opus in [
+        include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg").as_slice(),
+        include_bytes!("../fixtures/icecast/2.4.4-media-complete/vorbis.ogg").as_slice(),
+    ] {
+        let mut options = config();
+        options.limits.join_bytes = 65536;
+        let server = TestServer::start(options).await?;
+        let pages = ogg_pages(opus);
+        let headers = pages[..2].concat();
+        let mut encoder = media_source(&server, "audio/ogg").await?;
+        encoder.write_all(&headers).await?;
+        until(|| metric(&server.metrics, "bytes_ingested_total") == headers.len() as u64).await?;
+        let mut sink = media_listener(&server, "audio/ogg").await?;
+        let mut cache = vec![0; headers.len()];
+        sink.read_exact(&mut cache).await?;
+        assert_eq!(cache, headers);
+        let mut bad = TcpStream::connect(server.address).await?;
+        let header = source_head("SOURCE", "HTTP/1.0", "")
+            .replace("audio/mpeg", "audio/ogg")
+            .replace("/station.mp3", "/other.mp3")
+            .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")));
+        bad.write_all(header.as_bytes()).await?;
+        head(&mut bad).await?;
+        let mut corrupt = OGG_FLAC[..79].to_vec();
+        corrupt[33] = 2;
+        // Preserve a valid Ogg CRC, isolate mapping validation.
+        let mut crc = 0_u32;
+        for (i, byte) in corrupt.iter().enumerate() {
+            crc ^= u32::from(if (22..26).contains(&i) { 0 } else { *byte }) << 24;
+            for _ in 0..8 {
+                crc = (crc << 1) ^ if crc & 0x80000000 != 0 { 0x04c11db7 } else { 0 };
+            }
+        }
+        corrupt[22..26].copy_from_slice(&crc.to_le_bytes());
+        bad.write_all(&corrupt).await?;
+        let mut closed = Vec::new();
+        timeout(Duration::from_secs(2), bad.read_to_end(&mut closed)).await??;
+        encoder.write_all(&opus[headers.len()..]).await?;
+        let mut audio = vec![0; opus.len() - headers.len()];
+        timeout(Duration::from_secs(2), sink.read_exact(&mut audio)).await??;
+        assert_eq!(audio, &opus[headers.len()..]);
+        drop(bad);
+        drop(encoder);
+        drop(sink);
+        server.stop().await?;
+    }
+    Ok(())
+}
+
+async fn fallback_encoder(server: &TestServer, mime: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    let headers = source_head("PUT", "HTTP/1.1", "")
+        .replace("/station.mp3", "/other.mp3")
+        .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")))
+        .replace("Test Station", "Backup Station")
+        .replace("audio/mpeg", mime);
+    socket.write_all(headers.as_bytes()).await?;
+    assert!(head(&mut socket).await?.starts_with(b"HTTP/1.0 200"));
+    Ok(socket)
+}
+fn fallback_settings() -> Config {
+    let mut settings = drain_settings();
+    settings.mounts[0].fallback = Some("/other.mp3".into());
+    settings.limits.source_timeout_ms = 10_000;
+    settings
+}
+#[tokio::test]
+async fn fallback_http_identity_accounting_primary_return_and_source_loss() -> TestResult {
+    let server = TestServer::start(fallback_settings()).await?;
+    let unavailable = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&unavailable).contains("404"));
+    assert!(!String::from_utf8_lossy(&unavailable).contains("/other.mp3"));
+    let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut old = TcpStream::connect(server.address).await?;
+    old.write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let headers = String::from_utf8(head(&mut old).await?)?.to_lowercase();
+    assert!(headers.contains("200 ok"));
+    assert!(headers.contains("icy-name: backup station"));
+    assert!(headers.contains("content-type: audio/mpeg"));
+    backup.write_all(&AUDIO[..4096]).await?;
+    let mut bytes = vec![0; 4096];
+    timeout(Duration::from_secs(2), old.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO[..4096]);
+    observe_metric(&server.metrics, "bytes_served_total", 4096).await?;
+    let primary_info = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    let backup_info = management(&server, "GET", "/api/mounts/other.mp3").await?.1;
+    assert_eq!(primary_info["fallback"], "/other.mp3");
+    assert_eq!(primary_info["active_listeners"], 0);
+    assert_eq!(primary_info["bytes_served"], 0);
+    assert_eq!(backup_info["active_listeners"], 1);
+    assert_eq!(backup_info["bytes_served"], 4096);
+    let records = management(&server, "GET", "/api/listeners?mount=%2Fother.mp3")
+        .await?
+        .1;
+    assert_eq!(records["items"][0]["requested_mount"], "/station.mp3");
+    assert_eq!(records["items"][0]["serving_mount"], "/other.mp3");
+    assert_eq!(records["items"][0]["mount"], "/other.mp3");
+    assert_eq!(
+        metric(&server.metrics, "fallback_listener_admissions_total"),
+        1
+    );
+    let mut primary = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut fresh = listener(&server).await?;
+    primary.write_all(&AUDIO[..4096]).await?;
+    timeout(Duration::from_secs(2), fresh.read_exact(&mut bytes)).await??;
+    backup.write_all(&AUDIO[4096..8192]).await?;
+    timeout(Duration::from_secs(2), old.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO[4096..8192]);
+    drop(backup);
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), old.read_to_end(&mut end)).await??;
+    assert!(end.is_empty());
+    drop(primary);
+    drop(fresh);
+    drop(old);
+    server.stop().await
+}
+#[tokio::test]
+async fn fallback_actual_ogg_headers_initialization_and_uninitialized_primary() -> TestResult {
+    let input = include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    let pages = ogg_pages(input);
+    let mut settings = fallback_settings();
+    settings.limits.join_bytes = 65536;
+    let server = TestServer::start(settings).await?;
+    let mut backup = fallback_encoder(&server, "audio/ogg").await?;
+    let active = &input[..input.len() - pages.last().ok_or("Ogg pages")?.len()];
+    backup.write_all(active).await?;
+    until(|| metric(&server.metrics, "bytes_ingested_total") == active.len() as u64).await?;
+    let mut sink = media_listener(&server, "audio/ogg").await?;
+    let mut init = vec![0; pages[0].len() + pages[1].len()];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut init)).await??;
+    assert_eq!(init, [pages[0], pages[1]].concat());
+    let response = request(
+        server.address,
+        b"HEAD /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(
+        String::from_utf8_lossy(&response)
+            .to_lowercase()
+            .contains("content-type: audio/ogg")
+    );
+    drop(sink);
+    drop(backup);
+    server.stop().await?;
+
+    let server = TestServer::start(fallback_settings()).await?;
+    let primary = media_source(&server, "audio/ogg").await?;
+    let _backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut sink = TcpStream::connect(server.address).await?;
+    sink.write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\nIcy-Metadata: 1\r\n\r\n")
+        .await?;
+    let headers = String::from_utf8(head(&mut sink).await?)?.to_lowercase();
+    assert!(headers.contains("content-type: audio/mpeg"));
+    assert!(headers.contains("icy-metaint:"));
+    assert!(headers.contains("icy-name: backup station"));
+    drop(primary);
+    drop(sink);
+    server.stop().await
+}
+#[tokio::test]
+async fn fallback_serving_limit_and_drain_apply_without_migration() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.mounts[1].listener_limit = Some(1);
+    let server = TestServer::start(settings).await?;
+    let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut sink = TcpStream::connect(server.address).await?;
+    sink.write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    assert!(head(&mut sink).await?.starts_with(b"HTTP/1.0 200"));
+    let full = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&full).contains("503"));
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    let draining = request(
+        server.address,
+        b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&draining).contains("503"));
+    backup.write_all(&AUDIO[..4096]).await?;
+    let mut bytes = vec![0; 4096];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, AUDIO[..4096]);
+    drop(sink);
+    drop(backup);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn fallback_icy_track_belongs_only_to_serving_generation() -> TestResult {
+    let server = TestServer::start(fallback_settings()).await?;
+    let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let response=request(server.address,format!("GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=Backup+track HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(&format!("{SECRET}-other"))).as_bytes()).await?;
+    assert!(String::from_utf8_lossy(&response).contains("200"));
+    assert!(
+        String::from_utf8_lossy(&update_title(&server, "song=Primary+track", SECRET).await?)
+            .contains("404")
+    );
+    let mut icy = icy_listener(&server, "1").await?;
+    let mut plain = TcpStream::connect(server.address).await?;
+    plain
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    assert!(head(&mut plain).await?.starts_with(b"HTTP/1.0 200"));
+    let metadata = read_icy_interval(&mut backup, &mut icy, &mut plain, 1).await?;
+    assert_eq!(
+        String::from_utf8(metadata)?.trim_end_matches('\0'),
+        "StreamTitle='Backup track';"
+    );
+    drop(backup);
+    drop(icy);
+    drop(plain);
     server.stop().await
 }

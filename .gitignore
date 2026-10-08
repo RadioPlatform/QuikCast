@@ -23,6 +23,10 @@
 /tools/icecast-reference/vendor/
 /tools/icecast-reference/.build/
 
+# Intellij files
+.idea
+/webHelpHI2-all
+
 # Python caches and macOS metadata.
 __pycache__/
 *.py[cod]

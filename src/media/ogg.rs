@@ -3,11 +3,15 @@ use bytes::Bytes;
 
 pub(crate) const MAX_PAGE: usize = 65_307;
 pub(crate) const MAX_HEADERS: usize = 64 * 1024;
+// Mapping counts exclude identification. Zero means unknown, bounded by this cap.
+pub(crate) const MAX_FLAC_HEADERS: u16 = 128;
+pub(crate) const MAX_FLAC_PACKET: usize = 1024 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Codec {
     Vorbis,
     Opus,
+    Flac,
 }
 
 pub(crate) struct Page<'a> {
@@ -26,8 +30,13 @@ pub(crate) struct Ogg {
     ended: bool,
     continued: bool,
     codec: Option<Codec>,
-    packets: u8,
-    prefix: [u8; 30],
+    packets: u16,
+    prefix: [u8; 51],
+    previous_codec: Option<Codec>,
+    flac_info: Option<super::flac::StreamInfo>,
+    flac_headers: u16,
+    flac_ready: bool,
+    flac_seen: u8,
     prefix_len: usize,
     packet_len: usize,
 }
@@ -71,7 +80,12 @@ impl Ogg {
             continued: false,
             codec: None,
             packets: 0,
-            prefix: [0; 30],
+            prefix: [0; 51],
+            previous_codec: None,
+            flac_info: None,
+            flac_headers: 0,
+            flac_ready: false,
+            flac_seen: 0,
             prefix_len: 0,
             packet_len: 0,
         })
@@ -94,6 +108,17 @@ impl Ogg {
                 .sum::<usize>())
     }
     pub(crate) fn feed(
+        &mut self,
+        input: &[u8],
+        publish: impl FnMut(Page<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let result = self.feed_inner(input, publish);
+        if result.is_err() {
+            self.flac_info = None;
+        }
+        result
+    }
+    fn feed_inner(
         &mut self,
         mut input: &[u8],
         mut publish: impl FnMut(Page<'_>) -> Result<(), Error>,
@@ -123,8 +148,12 @@ impl Ogg {
         match self.codec {
             Some(Codec::Vorbis) => Some("vorbis"),
             Some(Codec::Opus) => Some("opus"),
+            Some(Codec::Flac) => Some("flac"),
             None => None,
         }
+    }
+    pub(crate) fn audio_properties(&self) -> Option<super::flac::StreamInfo> {
+        self.flac_info
     }
     pub(crate) fn finish(&self) -> Result<(), Error> {
         if !self.page.is_empty() || self.codec.is_none() || !self.ready() || self.continued {
@@ -137,48 +166,110 @@ impl Ogg {
         match self.codec {
             Some(Codec::Vorbis) => self.packets == 3,
             Some(Codec::Opus) => self.packets == 2,
+            Some(Codec::Flac) => self.flac_ready,
             None => false,
         }
     }
     fn complete_header(&mut self) -> Result<(), Error> {
         let p = &self.prefix[..self.prefix_len];
-        match self.packets {
-            0 if p.starts_with(b"\x01vorbis") && self.packet_len == 30 => {
-                if p[7..11] != [0; 4]
-                    || p[11] == 0
-                    || integer(&p[12..16]) == 0
-                    || !(6..=13).contains(&(p[28] & 15))
-                    || p[28] & 15 > p[28] >> 4
-                    || p[28] >> 4 > 13
-                    || p[29] & 1 == 0
-                {
-                    return Err(Error::MalformedMedia);
+        if self.packets != 0 && self.codec == Some(Codec::Flac) {
+            self.complete_flac_metadata()?;
+        } else {
+            match self.packets {
+                0 if p.starts_with(b"\x01vorbis") && self.packet_len == 30 => {
+                    if p[7..11] != [0; 4]
+                        || p[11] == 0
+                        || integer(&p[12..16]) == 0
+                        || !(6..=13).contains(&(p[28] & 15))
+                        || p[28] & 15 > p[28] >> 4
+                        || p[28] >> 4 > 13
+                        || p[29] & 1 == 0
+                    {
+                        return Err(Error::MalformedMedia);
+                    }
+                    self.codec = Some(Codec::Vorbis);
                 }
-                self.codec = Some(Codec::Vorbis);
-            }
-            0 if p.starts_with(b"OpusHead") && self.packet_len >= 19 => {
-                if !(1..=15).contains(&p[8])
-                    || !(1..=2).contains(&p[9])
-                    || p[18] != 0
-                    || self.packet_len != 19
-                {
-                    return Err(Error::UnsupportedMedia);
+                0 if p.starts_with(b"OpusHead") && self.packet_len >= 19 => {
+                    if !(1..=15).contains(&p[8])
+                        || !(1..=2).contains(&p[9])
+                        || p[18] != 0
+                        || self.packet_len != 19
+                    {
+                        return Err(Error::UnsupportedMedia);
+                    }
+                    self.codec = Some(Codec::Opus);
                 }
-                self.codec = Some(Codec::Opus);
+                0 if p.starts_with(b"\x7fFLAC") && self.packet_len == 51 => {
+                    if p[5..7] != [1, 0] {
+                        return Err(Error::UnsupportedMedia);
+                    }
+                    let count = u16::from_be_bytes([p[7], p[8]]);
+                    if count > MAX_FLAC_HEADERS
+                        || &p[9..13] != b"fLaC"
+                        || p[13..17] != [0, 0, 0, 34]
+                    {
+                        return Err(Error::MalformedMedia);
+                    }
+                    self.flac_info = Some(super::flac::streaminfo(&p[17..51])?);
+                    self.flac_headers = count;
+                    self.codec = Some(Codec::Flac);
+                }
+                1 => match self.codec {
+                    Some(Codec::Vorbis)
+                        if p.starts_with(b"\x03vorbis") && self.packet_len >= 16 => {}
+                    Some(Codec::Opus) if p.starts_with(b"OpusTags") && self.packet_len >= 16 => {}
+                    _ => return Err(Error::MalformedMedia),
+                },
+                2 if matches!(self.codec, Some(Codec::Vorbis))
+                    && p.starts_with(b"\x05vorbis")
+                    && self.packet_len > 7 => {}
+                _ => return Err(Error::UnsupportedMedia),
             }
-            1 => match self.codec {
-                Some(Codec::Vorbis) if p.starts_with(b"\x03vorbis") && self.packet_len >= 16 => {}
-                Some(Codec::Opus) if p.starts_with(b"OpusTags") && self.packet_len >= 16 => {}
-                _ => return Err(Error::MalformedMedia),
-            },
-            2 if matches!(self.codec, Some(Codec::Vorbis))
-                && p.starts_with(b"\x05vorbis")
-                && self.packet_len > 7 => {}
-            _ => return Err(Error::UnsupportedMedia),
         }
-        self.packets += 1;
+        if self.packets == 0
+            && self.previous_codec.is_some_and(|old| {
+                (old == Codec::Flac || self.codec == Some(Codec::Flac)) && Some(old) != self.codec
+            })
+        {
+            return Err(Error::UnsupportedMedia);
+        }
+        self.packets = self.packets.checked_add(1).ok_or(Error::MalformedMedia)?;
         self.prefix_len = 0;
         self.packet_len = 0;
+        Ok(())
+    }
+    fn complete_flac_metadata(&mut self) -> Result<(), Error> {
+        let p = &self.prefix[..self.prefix_len];
+        if self.packets > MAX_FLAC_HEADERS || p.len() < 4 {
+            return Err(Error::MalformedMedia);
+        }
+        let kind = p[0] & 127;
+        let length = (usize::from(p[1]) << 16) | (usize::from(p[2]) << 8) | usize::from(p[3]);
+        if !(1..=126).contains(&kind)
+            || self.packet_len != length + 4
+            || (self.packets == 1 && (kind != 4 || length < 8))
+            || (kind == 2 && length < 4)
+            || (kind == 3 && !length.is_multiple_of(18))
+        {
+            return Err(Error::MalformedMedia);
+        }
+        if matches!(kind, 3..=5) {
+            let bit = 1 << kind;
+            if self.flac_seen & bit != 0 {
+                return Err(Error::MalformedMedia);
+            }
+            self.flac_seen |= bit;
+        }
+        let last = p[0] & 128 != 0;
+        if self.flac_headers != 0
+            && (last != (self.packets == self.flac_headers) || self.packets > self.flac_headers)
+        {
+            return Err(Error::MalformedMedia);
+        }
+        if !last && self.packets == MAX_FLAC_HEADERS {
+            return Err(Error::MalformedMedia);
+        }
+        self.flac_ready = last;
         Ok(())
     }
     fn validate(&mut self) -> Result<(bool, Option<Bytes>, bool), Error> {
@@ -197,7 +288,12 @@ impl Ogg {
             self.sequence = 0;
             self.ended = false;
             self.continued = false;
+            self.previous_codec = self.codec;
             self.codec = None;
+            self.flac_info = None;
+            self.flac_headers = 0;
+            self.flac_ready = false;
+            self.flac_seen = 0;
             self.packets = 0;
             self.prefix_len = 0;
             self.packet_len = 0;
@@ -237,8 +333,36 @@ impl Ogg {
                     }
                 }
             }
+            if was_ready && self.codec == Some(Codec::Flac) {
+                self.packet_len = self
+                    .packet_len
+                    .checked_add(length)
+                    .ok_or(Error::MalformedMedia)?;
+                if self.packet_len > MAX_FLAC_PACKET {
+                    return Err(Error::MalformedMedia);
+                }
+                if self.prefix_len == 0 && length != 0 {
+                    if self.page[offset] != 255 {
+                        return Err(Error::MalformedMedia);
+                    }
+                    self.prefix_len = 1;
+                }
+                if length < 255 {
+                    if self.packet_len < 8 || self.prefix_len == 0 {
+                        return Err(Error::MalformedMedia);
+                    }
+                    self.prefix_len = 0;
+                    self.packet_len = 0;
+                }
+            }
             self.continued = length == 255;
             offset += length;
+        }
+        if self.codec == Some(Codec::Flac)
+            && !was_ready
+            && (self.page[6..14] != [0; 8] || flags & 4 != 0 || (start && self.page.len() != 79))
+        {
+            return Err(Error::MalformedMedia);
         }
         if start && (self.packets != 1 || self.continued) {
             return Err(Error::MalformedMedia);
@@ -358,5 +482,292 @@ mod tests {
                 .is_err()
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod flac_tests {
+    use super::*;
+    const REAL: &[u8] = include_bytes!("../../fixtures/ogg-flac/ffmpeg.ogg");
+    const MONO: &[u8] = include_bytes!("../../fixtures/ogg-flac/ffmpeg-mono.ogg");
+    const OPUS: &[u8] = include_bytes!("../../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    fn pages(input: &[u8]) -> Vec<&[u8]> {
+        let mut result = Vec::new();
+        let mut offset = 0;
+        while offset < input.len() {
+            let h = 27 + usize::from(input[offset + 26]);
+            let len = h + input[offset + 27..offset + h]
+                .iter()
+                .map(|b| usize::from(*b))
+                .sum::<usize>();
+            result.push(&input[offset..offset + len]);
+            offset += len;
+        }
+        result
+    }
+    fn page(sequence: u32, flags: u8, laces: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut b = vec![0; 27];
+        b[..4].copy_from_slice(b"OggS");
+        b[5] = flags;
+        b[14..18].copy_from_slice(&REAL[14..18]);
+        b[18..22].copy_from_slice(&sequence.to_le_bytes());
+        b[26] = laces.len() as u8;
+        b.extend(laces);
+        b.extend(payload);
+        checksum_page(&mut b);
+        b
+    }
+    fn checksum_page(b: &mut [u8]) {
+        let crc = checksum(b);
+        b[22..26].copy_from_slice(&crc.to_le_bytes());
+    }
+    fn id(count: u16) -> Vec<u8> {
+        let mut payload = REAL[28..79].to_vec();
+        payload[7..9].copy_from_slice(&count.to_be_bytes());
+        page(0, 2, &[51], &payload)
+    }
+    fn comment(last: bool, length: usize) -> Vec<u8> {
+        let mut b = vec![
+            if last { 0x84 } else { 4 },
+            (length >> 16) as u8,
+            (length >> 8) as u8,
+            length as u8,
+        ];
+        b.extend(vec![0; length]);
+        b
+    }
+    fn parse(input: &[u8], chunk: usize) -> Result<(Vec<u8>, Vec<Bytes>, usize), Error> {
+        let mut p = Ogg::new()?;
+        let mut bytes = Vec::new();
+        let mut headers = Vec::new();
+        let mut joins = 0;
+        for b in input.chunks(chunk) {
+            p.feed(b, |page| {
+                bytes.extend(page.bytes);
+                if let Some(h) = page.initialization {
+                    headers.push(h);
+                }
+                joins += usize::from(page.joinable);
+                Ok(())
+            })?;
+        }
+        p.finish()?;
+        assert_eq!(p.codec(), Some("flac"));
+        Ok((bytes, headers, joins))
+    }
+    #[test]
+    fn real_flac_pages_properties_and_split_ingress_are_exact() -> Result<(), Error> {
+        for (input, rate, channels, depth) in [(REAL, 48000, 2, 16), (MONO, 44100, 1, 24)] {
+            let expected = parse(input, input.len())?;
+            for chunk in [1, 2, 7, 51, 255, 4096, 16384] {
+                assert_eq!(parse(input, chunk)?, expected);
+            }
+            assert_eq!(expected.0, input);
+            assert_eq!(expected.1, [Bytes::copy_from_slice(&input[..162])]);
+            assert!(expected.2 > 0);
+            let mut p = Ogg::new()?;
+            p.feed(input, |_| Ok(()))?;
+            let info = p.audio_properties().ok_or(Error::MalformedMedia)?;
+            assert_eq!(info.sample_rate_hz, rate);
+            assert_eq!(info.channels, channels);
+            assert_eq!(info.bits_per_sample, depth);
+        }
+        Ok(())
+    }
+    #[test]
+    fn mapping_signature_version_streaminfo_count_and_granule_rejections() -> Result<(), Error> {
+        for offset in [28, 29, 33, 34, 37, 41, 44, 45] {
+            let mut broken = id(1);
+            broken[offset] ^= 0x80;
+            checksum_page(&mut broken);
+            assert!(
+                Ogg::new()?.feed(&broken, |_| Ok(())).is_err(),
+                "offset {offset}"
+            );
+        }
+        for count in [129, 65535] {
+            assert!(Ogg::new()?.feed(&id(count), |_| Ok(())).is_err());
+        }
+        for length in [0, 1, 5, 30, 50, 52] {
+            let mut payload = REAL[28..79].to_vec();
+            payload.resize(length, 0);
+            assert!(
+                Ogg::new()?
+                    .feed(&page(0, 2, &[length as u8], &payload), |_| Ok(()))
+                    .is_err()
+            );
+        }
+        let mut granule = id(1);
+        granule[6] = 1;
+        checksum_page(&mut granule);
+        assert!(Ogg::new()?.feed(&granule, |_| Ok(())).is_err());
+        let mut p = Ogg::new()?;
+        p.feed(&id(2), |_| Ok(()))?;
+        assert!(
+            p.feed(&page(1, 0, &[12], &comment(true, 8)), |_| Ok(()))
+                .is_err()
+        );
+        let mut p = Ogg::new()?;
+        p.feed(&id(1), |_| Ok(()))?;
+        assert!(
+            p.feed(&page(1, 0, &[12], &comment(false, 8)), |_| Ok(()))
+                .is_err()
+        );
+        let mut p = Ogg::new()?;
+        p.feed(&id(1), |_| Ok(()))?;
+        assert!(!p.ready());
+        assert!(p.finish().is_err());
+        let mut wrong = comment(true, 8);
+        wrong[0] = 0x81;
+        assert!(p.feed(&page(1, 0, &[12], &wrong), |_| Ok(())).is_err());
+        Ok(())
+    }
+    #[test]
+    fn continued_metadata_unknown_count_and_cache_completion() -> Result<(), Error> {
+        for count in [0, 1] {
+            let mut p = Ogg::new()?;
+            let mut cache = None;
+            let header = id(count);
+            p.feed(&header, |_| Ok(()))?;
+            let metadata = comment(true, 300);
+            let first = page(1, 0, &[255], &metadata[..255]);
+            p.feed(&first, |_| Ok(()))?;
+            assert!(!p.ready());
+            let last = page(2, 1, &[49], &metadata[255..]);
+            p.feed(&last, |p| {
+                cache = p.initialization;
+                Ok(())
+            })?;
+            assert!(p.ready());
+            assert_eq!(cache, Some(Bytes::from([header, first, last].concat())));
+            p.finish()?;
+        }
+        let mut p = Ogg::new()?;
+        p.feed(&id(1), |_| Ok(()))?;
+        assert!(
+            p.feed(&page(1, 1, &[12], &comment(true, 8)), |_| Ok(()))
+                .is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    fn initialization_byte_packet_and_unknown_count_bounds() -> Result<(), Error> {
+        let mut p = Ogg::new()?;
+        p.feed(&id(0), |_| Ok(()))?;
+        p.feed(&page(1, 0, &[12], &comment(false, 8)), |_| Ok(()))?;
+        for seq in 2..=128 {
+            let padding = vec![1, 0, 0, 0];
+            let result = p.feed(&page(seq, 0, &[4], &padding), |_| Ok(()));
+            if seq == 128 {
+                assert!(result.is_err());
+            } else {
+                result?;
+            }
+        }
+        let mut p = Ogg::new()?;
+        p.feed(&id(1), |_| Ok(()))?;
+        let huge = comment(true, 65535);
+        p.feed(&page(1, 0, &[255; 255], &huge[..65025]), |_| Ok(()))?;
+        assert!(
+            p.feed(&page(2, 1, &[255, 255, 4], &huge[65025..]), |_| Ok(()))
+                .is_err()
+        );
+        let mut p = Ogg::new()?;
+        p.feed(&REAL[..162], |_| Ok(()))?;
+        let mut audio = vec![0; 65025];
+        audio[0] = 255;
+        for seq in 2..20 {
+            let result = p.feed(
+                &page(seq, if seq == 2 { 0 } else { 1 }, &[255; 255], &audio),
+                |_| Ok(()),
+            );
+            if result.is_err() {
+                assert!(p.packet_len > MAX_FLAC_PACKET);
+                return Ok(());
+            }
+        }
+        panic!("unbounded FLAC audio packet");
+    }
+    #[test]
+    fn flac_chains_reset_properties_and_reject_codec_changes() -> Result<(), Error> {
+        let mut p = Ogg::new()?;
+        for (input, rate) in [(REAL, 48000), (MONO, 44100), (REAL, 48000)] {
+            let mut starts = 0;
+            p.feed(input, |page| {
+                starts += usize::from(page.chain_start);
+                Ok(())
+            })?;
+            assert_eq!(starts, 1);
+            assert_eq!(
+                p.audio_properties()
+                    .ok_or(Error::MalformedMedia)?
+                    .sample_rate_hz,
+                rate
+            );
+        }
+        assert!(p.feed(OPUS, |_| Ok(())).is_err());
+        assert!(p.audio_properties().is_none());
+        let mut p = Ogg::new()?;
+        p.feed(OPUS, |_| Ok(()))?;
+        assert!(p.feed(REAL, |_| Ok(())).is_err());
+        let mut p = Ogg::new()?;
+        p.feed(REAL, |_| Ok(()))?;
+        let mut bad = id(1);
+        bad[33] = 2;
+        checksum_page(&mut bad);
+        assert!(p.feed(&bad, |_| Ok(())).is_err());
+        assert!(p.audio_properties().is_none());
+        Ok(())
+    }
+    #[test]
+    fn complete_headers_end_page_and_audio_packets_require_flac_type() -> Result<(), Error> {
+        let mut p = Ogg::new()?;
+        p.feed(&id(1), |_| Ok(()))?;
+        let mut metadata = comment(true, 8);
+        metadata.extend([255; 8]);
+        assert!(
+            p.feed(&page(1, 0, &[12, 8], &metadata), |_| Ok(()))
+                .is_err()
+        );
+        let mut p = Ogg::new()?;
+        p.feed(&REAL[..162], |_| Ok(()))?;
+        assert!(p.feed(&page(2, 0, &[8], &[0; 8]), |_| Ok(())).is_err());
+        for cut in [1, 20, 80, 161, REAL.len() - 1] {
+            let mut p = Ogg::new()?;
+            let _ = p.feed(&REAL[..cut], |_| Ok(()));
+            assert!(p.finish().is_err());
+        }
+        let mut corrupted = REAL.to_vec();
+        corrupted[200] ^= 1;
+        assert!(Ogg::new()?.feed(&corrupted, |_| Ok(())).is_err());
+        let real_pages = pages(REAL);
+        let mut sequence = real_pages[2].to_vec();
+        sequence[18] = 9;
+        checksum_page(&mut sequence);
+        let mut p = Ogg::new()?;
+        p.feed(&REAL[..162], |_| Ok(()))?;
+        assert!(p.feed(&sequence, |_| Ok(())).is_err());
+        Ok(())
+    }
+    proptest::proptest! {
+        #[test]
+        fn mutated_mapping_states_are_bounded_and_chunk_independent(index in 0..REAL.len(), value in proptest::prelude::any::<u8>(), chunk in 1..1024usize, initialized in proptest::prelude::any::<bool>()) {
+            let mut b=REAL.to_vec();b[index]=value;
+            // Recompute page CRC to exercise mapping semantics rather than just CRC rejection.
+            let mut offset=0;
+            for page_bytes in pages(REAL) {checksum_page(&mut b[offset..offset+page_bytes.len()]);offset+=page_bytes.len();}
+            let run=|split:usize| -> Result<(bool,Vec<u8>,Option<super::super::flac::StreamInfo>),Error>{
+                let mut p=Ogg::new()?;let mut output=Vec::new();let mut ok=true;
+                if initialized{p.feed(REAL, |_|Ok(()))?;}
+                for part in b.chunks(split) {
+                    if p.feed(part, |page|{output.extend(page.bytes);Ok(())}).is_err(){ok=false;break;}
+                    assert!(p.page.len()<=MAX_PAGE);assert!(p.headers.len()<=MAX_HEADERS);
+                    assert!(p.prefix_len<=51);assert!(p.packets<=MAX_FLAC_HEADERS+1);
+                }
+                if ok{ok=p.finish().is_ok();}
+                Ok((ok,output,p.audio_properties()))
+            };
+            proptest::prop_assert_eq!(run(chunk)?,run(1)?);
+        }
     }
 }

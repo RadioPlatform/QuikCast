@@ -30,6 +30,7 @@ struct Admission {
 
 pub(crate) struct Mount {
     pub path: String,
+    pub(crate) fallback: Option<String>,
     pub credential: Credential,
     lifecycle: Arc<crate::lifecycle::Lifecycle>,
     #[cfg(test)]
@@ -56,6 +57,7 @@ pub(crate) struct Generation {
     start: Instant,
     bytes_received: AtomicU64,
     codec: AtomicU8,
+    audio_properties: Mutex<Option<crate::media::flac::StreamInfo>>,
     _reservation: OwnedSemaphorePermit,
 }
 
@@ -69,6 +71,7 @@ impl Mount {
     ) -> Self {
         Self {
             path,
+            fallback: None,
             credential,
             lifecycle,
             #[cfg(test)]
@@ -112,6 +115,14 @@ impl Mount {
         } else {
             None
         };
+        let flac = if media == crate::media::Media::Flac {
+            Some(crate::media::flac::Flac::new(
+                self.limits.flac_initialization_bytes,
+                self.limits.flac_frame_bytes,
+            )?)
+        } else {
+            None
+        };
         let generation = Arc::new(Generation {
             id,
             metadata,
@@ -126,6 +137,7 @@ impl Mount {
             start: Instant::now(),
             bytes_received: AtomicU64::new(0),
             codec: AtomicU8::new(0),
+            audio_properties: Mutex::new(None),
             _reservation: reservation,
         });
         #[cfg(test)]
@@ -137,6 +149,7 @@ impl Mount {
             mount: self.clone(),
             generation,
             ogg,
+            flac,
             started: false,
             reason: DisconnectReason::SourceDisconnected,
             start: Instant::now(),
@@ -152,6 +165,7 @@ impl Mount {
             crate::client::ConnectionInfo::default(),
             Arc::new(AtomicU64::new(0)),
             false,
+            &self.path,
         )
     }
     pub(crate) fn listener_with_context(
@@ -160,6 +174,7 @@ impl Mount {
         connection: crate::client::ConnectionInfo,
         bytes: Arc<AtomicU64>,
         icy: bool,
+        requested_mount: &str,
     ) -> Result<ListenerLease, Error> {
         self.lifecycle.admit()?;
         let generation = {
@@ -174,6 +189,7 @@ impl Mount {
                 _ => return Err(Error::NotFound),
             }
         };
+        let (cursor, initialization) = generation.join(self.limits.join_bytes)?;
         let global = global
             .clone()
             .try_acquire_owned()
@@ -183,28 +199,41 @@ impl Mount {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::ListenerLimitReached)?;
-        let (cursor, initialization) = generation.join(self.limits.join_bytes)?;
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| Error::StateUnavailable)?;
         let opaque_id: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let record = Arc::new(ListenerRecord {
             id: opaque_id.clone(),
+            requested_mount: requested_mount.to_owned(),
             generation: generation.id,
             connected_at: crate::management::unix_ms(),
             start: Instant::now(),
             connection,
             bytes,
-            icy: icy && !generation.metadata.media.is_ogg(),
+            icy: icy && generation.metadata.media.supports_icy(),
             cancelled: CancellationToken::new(),
             reason: Arc::new(AtomicU8::new(DisconnectReason::ClientDisconnected as u8)),
         });
+        #[cfg(test)]
+        self.pause_admission();
         {
+            // Admission -> records matches snapshot lock order. Source close and
+            // replacement cannot invalidate the selected generation during commit.
+            let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
+            if state.closed {
+                return Err(Error::ShuttingDown);
+            }
+            if !state.active.as_ref().is_some_and(|(phase, active)| {
+                *phase == Phase::Streaming
+                    && Arc::ptr_eq(active, &generation)
+                    && !generation.cancelled.is_cancelled()
+            }) {
+                return Err(Error::NotFound);
+            }
             let mut records = self.records.lock().map_err(|_| Error::StateUnavailable)?;
             if records.contains_key(&opaque_id) {
                 return Err(Error::SequenceExhausted);
             }
-            #[cfg(test)]
-            self.pause_admission();
             self.lifecycle.admit()?;
             self.metrics
                 .listeners_connected
@@ -213,6 +242,13 @@ impl Mount {
                 })
                 .map_err(|_| Error::SequenceExhausted)?;
             records.insert(opaque_id, record.clone());
+            if requested_mount != self.path {
+                self.metrics
+                    .fallback_listener_admissions
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::info!(requested_mount, serving_mount=%self.path, generation=generation.id,
+                    "fallback listener admitted");
+            }
         }
         self.metrics
             .active_listeners
@@ -246,6 +282,7 @@ impl Mount {
         };
         Ok(crate::management::MountInfo {
             path: self.path.clone(),
+            fallback: self.fallback.clone(),
             source,
             active_listeners: self
                 .records
@@ -336,7 +373,7 @@ impl Mount {
             return Err(Error::ShuttingDown);
         }
         match &state.active {
-            Some((Phase::Streaming, generation)) => {
+            Some((Phase::Streaming, generation)) if !generation.cancelled.is_cancelled() => {
                 generation
                     .ring
                     .lock()
@@ -414,6 +451,10 @@ impl Generation {
         phase: &'static str,
     ) -> Result<crate::management::SourceInfo, Error> {
         let title = self.title()?;
+        let audio = *self
+            .audio_properties
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?;
         let text = std::str::from_utf8(&title.1[1..])
             .ok()
             .map(|s| s.trim_end_matches('\0'))
@@ -432,15 +473,21 @@ impl Generation {
                 match self.codec.load(Ordering::Relaxed) {
                     1 => Some("vorbis"),
                     2 => Some("opus"),
+                    3 => Some("flac"),
                     _ => None,
                 }
             } else {
-                Some(if self.metadata.media == crate::media::Media::Mp3 {
+                Some(if self.metadata.media == crate::media::Media::Flac {
+                    "flac"
+                } else if self.metadata.media == crate::media::Media::Mp3 {
                     "mp3"
                 } else {
                     "aac"
                 })
             },
+            sample_rate_hz: audio.map(|a| a.sample_rate_hz),
+            channels: audio.map(|a| a.channels),
+            bits_per_sample: audio.map(|a| a.bits_per_sample),
             source_metadata: self.metadata.station(),
             track: crate::management::TrackInfo {
                 revision: title.0,
@@ -492,6 +539,24 @@ impl Generation {
         self.changed.send_replace(());
         Ok(())
     }
+    fn flac_unit(
+        &self,
+        unit: crate::media::flac::Unit<'_>,
+        metrics: &Arc<Metrics>,
+    ) -> Result<(), Error> {
+        if let crate::media::flac::Unit::Initialization(_, info) = &unit {
+            *self
+                .audio_properties
+                .lock()
+                .map_err(|_| Error::StateUnavailable)? = Some(*info);
+        }
+        self.ring
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .flac_unit(unit, metrics)?;
+        self.changed.send_replace(());
+        Ok(())
+    }
     pub(crate) fn read(&self, cursor: &mut Cursor) -> Result<Read, Error> {
         Ok(self
             .ring
@@ -520,6 +585,7 @@ pub(crate) struct SourceLease {
     mount: Arc<Mount>,
     pub generation: Arc<Generation>,
     ogg: Option<crate::media::Ogg>,
+    flac: Option<crate::media::flac::Flac>,
     started: bool,
     pub reason: DisconnectReason,
     start: Instant,
@@ -537,17 +603,25 @@ impl SourceLease {
         self.mount
             .bytes_ingested
             .fetch_add(data.len() as u64, Ordering::Relaxed);
-        if let Some(ogg) = &mut self.ogg {
+        if let Some(flac) = &mut self.flac {
+            let generation = &self.generation;
+            flac.feed(data, |unit| generation.flac_unit(unit, metrics))
+        } else if let Some(ogg) = &mut self.ogg {
             let generation = &self.generation;
             let result = ogg.feed(data, |page| generation.ogg_page(page, metrics));
             generation.codec.store(
                 match ogg.codec() {
                     Some("vorbis") => 1,
                     Some("opus") => 2,
+                    Some("flac") => 3,
                     _ => 0,
                 },
                 Ordering::Relaxed,
             );
+            *generation
+                .audio_properties
+                .lock()
+                .map_err(|_| Error::StateUnavailable)? = ogg.audio_properties();
             result
         } else {
             for data in data.chunks(chunk) {
@@ -557,6 +631,14 @@ impl SourceLease {
         }
     }
     pub(crate) fn finish(&mut self) -> Result<(), Error> {
+        if let Some(flac) = &mut self.flac {
+            let generation = &self.generation;
+            if let Err(error) = flac.finish(|unit| generation.flac_unit(unit, &self.mount.metrics))
+            {
+                self.reason = DisconnectReason::MalformedInput;
+                return Err(error);
+            }
+        }
         if let Some(ogg) = &self.ogg
             && let Err(error) = ogg.finish()
         {
@@ -599,14 +681,17 @@ impl SourceLease {
 impl Drop for SourceLease {
     fn drop(&mut self) {
         // Close this generation only. The conditional release cannot clear a successor.
-        self.generation.close();
-        if let Ok(mut state) = self.mount.admission.lock()
-            && state
+        if let Ok(mut state) = self.mount.admission.lock() {
+            self.generation.close();
+            if state
                 .active
                 .as_ref()
                 .is_some_and(|(_, g)| g.id == self.generation.id)
-        {
-            state.active = None;
+            {
+                state.active = None;
+            }
+        } else {
+            self.generation.close();
         }
         if self.generation.administrative.load(Ordering::Acquire) {
             self.reason = DisconnectReason::AdministrativeDisconnect;
@@ -635,6 +720,7 @@ pub(crate) struct ListenerLease {
 }
 pub(crate) struct ListenerRecord {
     id: String,
+    requested_mount: String,
     generation: u64,
     connected_at: u64,
     start: Instant,
@@ -644,11 +730,18 @@ pub(crate) struct ListenerRecord {
     pub(crate) cancelled: CancellationToken,
     reason: Arc<AtomicU8>,
 }
+impl ListenerLease {
+    pub(crate) fn serving_bytes(&self) -> Arc<AtomicU64> {
+        self.owner.bytes_served.clone()
+    }
+}
 impl ListenerRecord {
     fn snapshot(&self, mount: &str) -> Result<crate::management::ListenerInfo, Error> {
         Ok(crate::management::ListenerInfo {
             id: self.id.clone(),
             mount: mount.to_owned(),
+            requested_mount: self.requested_mount.clone(),
+            serving_mount: mount.to_owned(),
             generation: self.generation,
             connected_at: self.connected_at,
             duration_ms: self.start.elapsed().as_millis() as u64,
@@ -674,7 +767,8 @@ impl Drop for ListenerLease {
             DisconnectReason::from_code(self.reason.load(Ordering::Relaxed))
         };
         self.metrics.listener_closed(reason);
-        tracing::debug!(mount=%self.mount,listener_id=%self.record.id,source_id=self.generation.id,
+        tracing::debug!(mount=%self.mount,requested_mount=%self.record.requested_mount,
+            serving_mount=%self.mount,listener_id=%self.record.id,source_id=self.generation.id,
             disconnect_reason=reason.label(),connection_duration_ms=self.start.elapsed().as_millis(),"listener closed");
     }
 }
@@ -1061,6 +1155,256 @@ mod drain_tests {
         assert_eq!(mount.metrics.active_listeners.load(Ordering::Relaxed), 0);
         assert!(mount.disconnect_source(&source.generation)?);
         drop(source);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod flac_tests {
+    use super::*;
+    use crate::media::{
+        Media,
+        flac::{Flac, Unit},
+    };
+    const REAL: &[u8] = include_bytes!("../fixtures/flac/ffmpeg-native.flac");
+    fn fixture() -> Result<(bytes::Bytes, Vec<bytes::Bytes>), Error> {
+        let mut init = bytes::Bytes::new();
+        let mut frames = Vec::new();
+        let mut p = Flac::new(65536, 1024 * 1024)?;
+        let mut save = |unit: Unit<'_>| {
+            match unit {
+                Unit::Initialization(b, _) => init = b,
+                Unit::Frame(b) => frames.push(bytes::Bytes::copy_from_slice(b)),
+            }
+            Ok(())
+        };
+        p.feed(REAL, &mut save)?;
+        p.finish(&mut save)?;
+        Ok((init, frames))
+    }
+    #[test]
+    fn cache_safe_join_eviction_generation_reset_and_management() -> Result<(), Error> {
+        let (init, frames) = fixture()?;
+        let metrics = Arc::new(Metrics::default());
+        let mount = Arc::new(Mount::new(
+            "/flac".into(),
+            Credential::new("source", b"0123456789abcdef")?,
+            Limits {
+                ring_bytes: 4096,
+                ring_entries: 16,
+                join_bytes: 4096,
+                ..Limits::default()
+            },
+            metrics.clone(),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        ));
+        let metadata = || SourceMetadata {
+            media: Media::Flac,
+            ..SourceMetadata::default()
+        };
+        let mut source = mount.claim(metadata())?;
+        source.start()?;
+        let global = Arc::new(Semaphore::new(8));
+        assert!(matches!(mount.listener(&global), Err(Error::NotFound)));
+        source.publish(&init, &metrics, 4096)?;
+        let mut healthy = mount.listener(&global)?;
+        let mut slow = mount.listener(&global)?;
+        assert_eq!(healthy.initialization, init);
+        assert!(matches!(
+            source.generation.read(&mut healthy.cursor)?,
+            Read::Wait
+        ));
+        for frame in &frames {
+            source.publish(frame, &metrics, 4096)?;
+            while let Read::Data(_) = source.generation.read(&mut healthy.cursor)? {}
+        }
+        assert!(matches!(
+            source.generation.read(&mut slow.cursor)?,
+            Read::Lagged
+        ));
+        let mut late = mount.listener(&global)?;
+        assert_eq!(late.initialization, init);
+        let Read::Data(first) = source.generation.read(&mut late.cursor)? else {
+            panic!("frame boundary missing");
+        };
+        assert!(frames.iter().any(|f| f == &first));
+        drop(first);
+        let info = source.generation.snapshot("streaming")?;
+        assert_eq!(info.codec, Some("flac"));
+        assert_eq!(info.format, "flac");
+        assert_eq!(info.content_type, "audio/flac");
+        assert_eq!(info.sample_rate_hz, Some(48000));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.bits_per_sample, Some(16));
+        source.finish()?;
+        let old = source.generation.clone();
+        drop(source);
+        let mut next = mount.claim(metadata())?;
+        next.start()?;
+        assert!(old.cancelled.is_cancelled());
+        assert!(matches!(mount.listener(&global), Err(Error::NotFound)));
+        assert!(
+            next.generation
+                .snapshot("streaming")?
+                .sample_rate_hz
+                .is_none()
+        );
+        next.publish(&init, &metrics, 4096)?;
+        assert_eq!(mount.listener(&global)?.initialization, init);
+        drop(old);
+        drop(slow);
+        drop(healthy);
+        drop(late);
+        assert!(!next.generation.cancelled.is_cancelled());
+        assert!(next.publish(b"not a frame", &metrics, 4096).is_err());
+        drop(next);
+        assert!(mount.snapshot()?.source.is_none());
+        assert_eq!(metrics.audio_allocated.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod fallback_race_tests {
+    use super::*;
+    use crate::{client::ConnectionInfo, config::MountConfig, fallback::Routes};
+    type Fixture = (Routes, [Arc<Mount>; 3], Arc<Semaphore>);
+    fn fixture() -> Result<Fixture, Error> {
+        let configs: Vec<_> = ["/main", "/backup", "/last"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, path)| MountConfig {
+                path: path.into(),
+                fallback: [Some("/backup"), Some("/last"), None][i].map(str::to_owned),
+                username: "source".into(),
+                secret: Some("0123456789abcdef".into()),
+                secret_file: None,
+                listener_limit: None,
+            })
+            .collect();
+        let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
+        let metrics = Arc::new(Metrics::default());
+        let mounts: [Arc<Mount>; 3] = configs
+            .iter()
+            .map(|config| {
+                Ok(Arc::new(Mount::new(
+                    config.path.clone(),
+                    config.credential()?,
+                    Limits {
+                        join_bytes: 0,
+                        listeners_per_mount: 2,
+                        ..Limits::default()
+                    },
+                    metrics.clone(),
+                    lifecycle.clone(),
+                )))
+            })
+            .collect::<Result<Vec<_>, Error>>()?
+            .try_into()
+            .map_err(|_| Error::StateUnavailable)?;
+        let map = mounts.iter().map(|m| (m.path.clone(), m.clone())).collect();
+        Ok((
+            Routes::new(&configs, &map)?,
+            mounts,
+            Arc::new(Semaphore::new(2)),
+        ))
+    }
+    fn listen(routes: &Routes, global: &Arc<Semaphore>) -> Result<ListenerLease, Error> {
+        routes.listener(
+            "/main",
+            global,
+            ConnectionInfo::default(),
+            Arc::new(AtomicU64::new(0)),
+            false,
+        )
+    }
+    fn pause(mount: &Mount) -> Result<AdmissionPause, Error> {
+        let pause = AdmissionPause {
+            arrived: Arc::new(std::sync::Barrier::new(2)),
+            resume: Arc::new(std::sync::Barrier::new(2)),
+        };
+        *mount
+            .admission_pause
+            .lock()
+            .map_err(|_| Error::StateUnavailable)? = Some(pause.clone());
+        Ok(pause)
+    }
+    fn clear(mount: &Mount) -> Result<(), Error> {
+        *mount
+            .admission_pause
+            .lock()
+            .map_err(|_| Error::StateUnavailable)? = None;
+        Ok(())
+    }
+    #[test]
+    fn fallback_disconnect_before_commit_skips_exact_stale_generation_even_after_reconnect()
+    -> Result<(), Error> {
+        for selected in [0, 1] {
+            let (routes, mounts, global) = fixture()?;
+            let mut source = mounts[selected].claim(SourceMetadata::default())?;
+            source.start()?;
+            let stale = source.generation.clone();
+            let mut last = mounts[2].claim(SourceMetadata::default())?;
+            last.start()?;
+            let pause = pause(&mounts[selected])?;
+            std::thread::scope(|scope| -> Result<(), Error> {
+                let task = scope.spawn(|| listen(&routes, &global));
+                pause.arrived.wait();
+                clear(&mounts[selected])?;
+                drop(source);
+                let mut replacement = mounts[selected].claim(SourceMetadata::default())?;
+                replacement.start()?;
+                pause.resume.wait();
+                let lease = task.join().map_err(|_| Error::StateUnavailable)??;
+                assert!(Arc::ptr_eq(&lease.generation, &last.generation));
+                assert!(!Arc::ptr_eq(&lease.generation, &stale));
+                assert_eq!(mounts[selected].snapshot()?.active_listeners, 0);
+                drop(lease);
+                assert_eq!(global.available_permits(), 2);
+                assert_eq!(mounts[selected].listeners.available_permits(), 2);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    #[test]
+    fn fallback_commit_survives_primary_return_but_drain_rejects_new_admission() -> Result<(), Error>
+    {
+        for draining in [false, true] {
+            let (routes, mounts, global) = fixture()?;
+            let mut backup = mounts[1].claim(SourceMetadata::default())?;
+            backup.start()?;
+            let pause = pause(&mounts[1])?;
+            std::thread::scope(|scope| -> Result<(), Error> {
+                let task = scope.spawn(|| listen(&routes, &global));
+                pause.arrived.wait();
+                clear(&mounts[1])?;
+                let mut primary = mounts[0].claim(SourceMetadata::default())?;
+                primary.start()?;
+                if draining {
+                    mounts[0].lifecycle.drain();
+                }
+                pause.resume.wait();
+                let result = task.join().map_err(|_| Error::StateUnavailable)?;
+                if draining {
+                    assert!(matches!(result, Err(Error::ServerDraining)));
+                } else {
+                    let existing = result?;
+                    assert!(Arc::ptr_eq(&existing.generation, &backup.generation));
+                    let fresh = listen(&routes, &global)?;
+                    assert!(Arc::ptr_eq(&fresh.generation, &primary.generation));
+                    mounts[0].lifecycle.drain();
+                    assert!(!existing.generation.cancelled.is_cancelled());
+                    assert!(matches!(
+                        listen(&routes, &global),
+                        Err(Error::ServerDraining)
+                    ));
+                }
+                assert_eq!(global.available_permits(), 2);
+                assert_eq!(mounts[1].listeners.available_permits(), 2);
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 }

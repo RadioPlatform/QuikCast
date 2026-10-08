@@ -129,6 +129,7 @@ fn config(url: String) -> Config {
         .into_iter()
         .map(|path| MountConfig {
             path: path.into(),
+            fallback: None,
             username: "source".into(),
             secret: Some(SECRET.into()),
             secret_file: None,
@@ -652,4 +653,71 @@ async fn upstream_basic_auth_is_loaded_from_file_and_hidden_in_snapshots() -> Re
     server.stop().await?;
     upstream.stop().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
+    let mut upstream = Upstream::start(
+        "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: Relay backup\r\n\r\n",
+        false,
+    )
+    .await?;
+    let mut settings = config(upstream.url());
+    settings.mounts[0].fallback = Some("/local".into());
+    settings.mounts.push(MountConfig {
+        path: "/main".into(),
+        fallback: Some("/relay".into()),
+        username: "source".into(),
+        secret: Some(SECRET.into()),
+        secret_file: None,
+        listener_limit: None,
+    });
+    let server = Harness::start(settings).await?;
+    upstream.accepted().await?;
+    server.state("connected").await?;
+    let mut sink = TcpStream::connect(server.public).await?;
+    sink.write_all(b"GET /main HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let headers = String::from_utf8(read_head(&mut sink).await?)?.to_lowercase();
+    assert!(headers.contains("icy-name: relay backup"));
+    upstream.data(MP3[..4096].to_vec()).await?;
+    let mut bytes = vec![0; 4096];
+    timeout(Duration::from_secs(2), sink.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, MP3[..4096]);
+    let record = server.api("GET", "/api/listeners?mount=%2Frelay").await?.1;
+    assert_eq!(record["items"][0]["requested_mount"], "/main");
+    assert_eq!(record["items"][0]["serving_mount"], "/relay");
+    // Stopping the relay uses the ordinary generation-close path; reconnect resolves again.
+    assert_eq!(server.api("DELETE", "/api/relays/relay").await?.0, 202);
+    server.state("stopped").await?;
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), sink.read_to_end(&mut end)).await??;
+    assert!(end.is_empty());
+    let auth = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("source:{SECRET}"),
+    );
+    let mut local = TcpStream::connect(server.public).await?;
+    local.write_all(format!("PUT /local HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {auth}\r\nContent-Type: audio/mpeg\r\n\r\n").as_bytes()).await?;
+    assert!(read_head(&mut local).await?.starts_with(b"HTTP/1.0 200"));
+    let mut reconnected = TcpStream::connect(server.public).await?;
+    reconnected
+        .write_all(b"GET /main HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    assert!(
+        read_head(&mut reconnected)
+            .await?
+            .starts_with(b"HTTP/1.0 200")
+    );
+    local.write_all(&MP3[..4096]).await?;
+    timeout(Duration::from_secs(2), reconnected.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, MP3[..4096]);
+    let record = server.api("GET", "/api/listeners?mount=%2Flocal").await?.1;
+    assert_eq!(record["items"][0]["requested_mount"], "/main");
+    assert_eq!(record["items"][0]["serving_mount"], "/local");
+    drop(local);
+    drop(sink);
+    drop(reconnected);
+    server.stop().await?;
+    upstream.stop().await
 }

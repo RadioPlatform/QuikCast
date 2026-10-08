@@ -41,6 +41,7 @@ impl HlsConfig {
     pub(crate) fn credential(&self) -> Result<Credential, Error> {
         MountConfig {
             path: String::new(),
+            fallback: None,
             username: self.username.clone(),
             secret: self.secret.clone(),
             secret_file: self.secret_file.clone(),

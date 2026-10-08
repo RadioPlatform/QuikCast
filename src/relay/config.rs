@@ -249,6 +249,7 @@ mod tests {
         assert!(validate(&config).is_err());
         config.mounts.push(crate::config::MountConfig {
             path: "/missing".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some("0123456789abcdef".into()),
             secret_file: None,

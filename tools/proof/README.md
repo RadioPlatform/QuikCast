@@ -50,7 +50,7 @@ The recorded run executes the already built AddressSanitizer binary with no exte
 
 ## Review artifacts
 
-Run `python3 -B tools/proof/verify.py` to check the retained recursive evidence manifest and semantic workload checks. The interruption record retains the former live sampler output and its detached snapshot. After the authorized Docker recovery the descriptor was closed and both files are immutable and hashed; original incomplete runs remain invalid benchmark evidence. `plot.py` renders the raw memory series with external matplotlib; it is a report dependency only. The measured conclusion and remaining dedicated-host/allocator gates are in `docs/milestone-3.md`. Failed diagnostic captures are retained alongside successful cases.
+Run `python3 -B tools/proof/verify.py` to check the retained recursive evidence manifest and semantic workload checks. The interruption record retains the former live sampler output and its detached snapshot. After the authorized Docker recovery the descriptor was closed and both files are immutable and hashed; original incomplete runs remain invalid benchmark evidence. `plot.py` renders the raw memory series with external matplotlib; it is a report dependency only. The measured conclusion and remaining dedicated-host/allocator gates are in `docs/Writerside/topics/milestone-3.md`. Failed diagnostic captures are retained alongside successful cases.
 
 Recovered measurements reject sampler errors or a post-warmup sampling gap above five seconds, and record every owned-container stop/removal result. `--memory-maps` additionally captures at most 2 MiB / 4,096 mappings from `/proc/1/smaps` every 30 seconds, without process injection. This locates RSS changes by mapping, not by Rust allocation call stack.
 

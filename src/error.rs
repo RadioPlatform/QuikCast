@@ -32,6 +32,8 @@ pub enum Error {
     ListenerLimitReached,
     #[error("malformed encoded media framing")]
     MalformedMedia,
+    #[error("FLAC {0} exceeds configured byte ceiling")]
+    FlacLimit(&'static str),
     #[error("unsupported encoded audio format")]
     UnsupportedMedia,
     #[error("unsupported expectation")]
@@ -55,7 +57,7 @@ pub enum Error {
 impl Error {
     pub(crate) fn status(&self) -> StatusCode {
         match self {
-            Self::MalformedRequest | Self::MalformedMedia | Self::Http(_) => {
+            Self::MalformedRequest | Self::MalformedMedia | Self::FlacLimit(_) | Self::Http(_) => {
                 StatusCode::BAD_REQUEST
             }
             Self::HeadersTooLarge => StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,

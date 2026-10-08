@@ -36,6 +36,10 @@ pub(crate) fn response_metadata(
         .and_then(|v| v.to_str().ok())
         .and_then(Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
+    // Native FLAC relay compatibility is outside the native-source milestone.
+    if media == Media::Flac {
+        return Err(Error::UnsupportedMedia);
+    }
     let mut station = HeaderMap::new();
     let mut total = 0;
     for name in [

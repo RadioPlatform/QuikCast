@@ -1,0 +1,160 @@
+{
+  "command": [
+    "/Users/joey/Herd/quikcast/target/debug/quikcast",
+    "--config",
+    "/Users/joey/Herd/quikcast/evidence/milestone-5/media-delivery-final/quikcast.toml"
+  ],
+  "binary_sha256": "e2a81b57c32520e303ce8b8d45d74c4cc4f4bf306b905daa74642d993a4231b5",
+  "ffmpeg": "ffmpeg version 8.1.2 Copyright (c) 2000-2026 the FFmpeg developers\nbuilt with Apple clang version 16.0.0 (clang-1600.0.26.6)\nconfiguration: --prefix=/usr/local/Cellar/ffmpeg/8.1.2 --enable-shared --enable-pthreads --enable-version3 --cc=clang --host-cflags= --host-ldflags= --enable-ffplay --enable-gpl --enable-libsvtav1 --enable-libopus --enable-libx264 --enable-libmp3lame --enable-libdav1d --enable-libvmaf --enable-libvpx --enable-libx265 --enable-openssl --enable-videotoolbox --enable-audiotoolbox\nlibavutil      60. 26.102 / 60. 26.102\nlibavcodec     62. 28.102 / 62. 28.102\nlibavformat    62. 12.102 / 62. 12.102\nlibavdevice    62.  3.102 / 62.  3.102\nlibavfilter    11. 14.102 / 11. 14.102\nlibswscale      9.  5.102 /  9.  5.102\nlibswresample   6.  3.102 /  6.  3.102\n\nExiting with exit code 0\n",
+  "cases": {
+    "mp3": {
+      "mime": "audio/mpeg",
+      "source_asset": "fixtures/icecast/2.5.0/tone.mp3",
+      "source_sha256": "24a1ae38b020755d1e3a86b3b4e84179428a404c8639b3d90af82cfb7fe073b6",
+      "accepted_bytes": 16718,
+      "delivered_bytes": 16718,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/mp3.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    },
+    "aac": {
+      "mime": "audio/aac",
+      "source_asset": "fixtures/icecast/2.4.4-media-complete/aac.adts",
+      "source_sha256": "d892fd3b0b3f498491ff544b5b11ce8f9941fd90bcfada9081bfcbd09ce597ee",
+      "accepted_bytes": 370588,
+      "delivered_bytes": 59387,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/aac.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    },
+    "aacp": {
+      "mime": "audio/aacp",
+      "source_asset": "fixtures/icecast/2.4.4-media-complete/aacp.adts",
+      "source_sha256": "d892fd3b0b3f498491ff544b5b11ce8f9941fd90bcfada9081bfcbd09ce597ee",
+      "accepted_bytes": 370588,
+      "delivered_bytes": 59387,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/aacp.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    },
+    "vorbis": {
+      "mime": "audio/ogg",
+      "source_asset": "fixtures/icecast/2.4.4-media-complete/vorbis.ogg",
+      "source_sha256": "d83f26639f432efaa424a8c8a2e4faa0d5f22a82ed2381cf0f8f16da995cb495",
+      "accepted_bytes": 95734,
+      "delivered_bytes": 67161,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/vorbis.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    },
+    "vorbis-application": {
+      "mime": "application/ogg",
+      "source_asset": "fixtures/icecast/2.4.4-media-complete/vorbis-application.ogg",
+      "source_sha256": "205bb58215055bea1ccd562e808e0853767a105d3740b6724f6425f0dcb9a81e",
+      "accepted_bytes": 95734,
+      "delivered_bytes": 67161,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/vorbis-application.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    },
+    "opus": {
+      "mime": "audio/ogg",
+      "source_asset": "fixtures/icecast/2.4.4-media-complete/opus.ogg",
+      "source_sha256": "ffb14c3882135c41cfbdf802af40876db6ec745672b7bd134da6f8e5fe811ab5",
+      "accepted_bytes": 446930,
+      "delivered_bytes": 59685,
+      "external_decode_command": [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "evidence/milestone-5/media-delivery-final/opus.audio",
+        "-f",
+        "null",
+        "-"
+      ],
+      "external_decode_exit_code": 0,
+      "byte_preservation": true,
+      "late_join": true
+    }
+  },
+  "result": "passed",
+  "server_exit_code": 0,
+  "sources": {
+    "src/mounts.rs": "6ef9a1980bf2779e23f638ed933e53468454ed666cbe1c8107fdd34f4bfa3fff",
+    "src/protocol.rs": "b10b1e7e513ebf1e24d9ca2f86c29bf5a3d98a9a0a00a2832c8b3776abe2fb12",
+    "src/error.rs": "c0b96233e7d6b06d18ca04b299a0620ee22caf637da5f6d60173d02c875ac3f3",
+    "src/config.rs": "b6ffec81e6b6aad465274f50700d0f5ec51dfc64e5de7dcc3aa55fb4f3f07d27",
+    "src/transport.rs": "cebc1d03b031361a73013f3304e196b1025693924ccc0bfb7a28e5ccc6cecc8e",
+    "src/lib.rs": "4a02f3f4a47733aba37ce0e9c2020e922d0143c9a662d6cbdf82e71691799d61",
+    "src/logging.rs": "3b5b408367335ff7d092e51bc1a43a51b24aa56af7a15c232614e1e169a029d5",
+    "src/auth.rs": "28b2022c2d2337bc9835c607059ecd081b05f1c70c94d96e3bec172e59397d56",
+    "src/media.rs": "0c1f0ef9425f3dfd591def3e9ba3353f8b04211478c914493a6f63e14abf59aa",
+    "src/server.rs": "752fd31dd512612d5bcb6cf437210a8a386c141a9a1e33d1728fa3393e247de9",
+    "src/ingest.rs": "80c80ce23ee45e9b5dd51d49f7a0c8b92db6236734d37e0d5b9890d211d46347",
+    "src/metrics.rs": "0b40176408ba80c73f36d0678b6795acbdbd69f045dd33e9f1f50f2c3a3fc3fc",
+    "src/ring.rs": "4fdc0cba8df5f75983d804b3ee713e2520a89f16391f6be0a1eb451309a70726",
+    "src/listener.rs": "f47416e95264807ad0d77f34b500529a0e55c3d126456f46dd3e0470f31a46ca",
+    "src/main.rs": "f88b7bc3aee2d61afeccf6c9078863a86d6ef1871d638373aedce37e1438f806",
+    "src/icy.rs": "547149ad908d9af54f372fcd2a82578db67c872c7059ddd87a9a4e1efb5854c3",
+    "src/media/ogg.rs": "6419c87216b42e3fedafac71032fd0e61a1e1f76dea47acfaf3ad8943df548d0",
+    "Cargo.toml": "0d08a189a5c9d0973ae87a2e548287d931d075ce402f0f04b626d1c665bbea5f",
+    "Cargo.lock": "8ab4a697974fef36e8d884aa59ecd4215dade85894c1e8caef71a3ad08876120"
+  }
+}

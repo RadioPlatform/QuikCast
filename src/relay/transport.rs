@@ -157,7 +157,7 @@ impl Transport {
                     .read_hosts_conf(bytes.as_slice())
                     .map_err(|_| Error::Configuration("invalid relay hosts configuration"))?;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => {
                 return Err(Error::Configuration(
                     "cannot read relay hosts configuration",

@@ -55,7 +55,7 @@ fn failure_reason(error: &Error) -> DisconnectReason {
     match error {
         Error::SourceTimeout => DisconnectReason::SourceTimeout,
         Error::Io(_) | Error::ClientDisconnected => DisconnectReason::SourceDisconnected,
-        Error::Http(_) | Error::MalformedRequest | Error::MalformedMedia => {
+        Error::Http(_) | Error::MalformedRequest | Error::MalformedMedia | Error::FlacLimit(_) => {
             DisconnectReason::MalformedInput
         }
         Error::ShuttingDown => DisconnectReason::Shutdown,

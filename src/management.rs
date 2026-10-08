@@ -31,6 +31,12 @@ pub(crate) struct SourceInfo {
     pub content_type: &'static str,
     pub format: &'static str,
     pub codec: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_rate_hz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bits_per_sample: Option<u8>,
     pub source_metadata: StationMetadata,
     pub track: TrackInfo,
     pub bytes_received: u64,
@@ -39,6 +45,7 @@ pub(crate) struct SourceInfo {
 #[derive(Serialize)]
 pub(crate) struct MountInfo {
     pub path: String,
+    pub fallback: Option<String>,
     pub source: Option<SourceInfo>,
     pub active_listeners: usize,
     pub listener_limit: Option<usize>,
@@ -50,6 +57,8 @@ pub(crate) struct MountInfo {
 pub(crate) struct ListenerInfo {
     pub id: String,
     pub mount: String,
+    pub requested_mount: String,
+    pub serving_mount: String,
     pub generation: u64,
     pub connected_at: u64,
     pub duration_ms: u64,
@@ -92,6 +101,7 @@ struct Stats {
     active_handshakes: u64,
     source_connections_total: u64,
     listener_connections_total: u64,
+    fallback_listener_admissions_total: u64,
     bytes_ingested_total: u64,
     bytes_served_total: u64,
     slow_consumer_disconnects: u64,
@@ -381,8 +391,11 @@ fn server_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
         "aac-adts",
         "ogg-vorbis",
         "ogg-opus",
+        "ogg-flac",
+        "flac",
         "icy",
         "management",
+        "fallback-mounts",
     ];
     if !runtime.relays.is_empty() {
         capabilities.push("continuous-relays");
@@ -459,6 +472,7 @@ fn stats_endpoint(runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
             active_handshakes: get(&m.active_handshakes),
             source_connections_total: get(&m.source_connections),
             listener_connections_total: get(&m.listeners_connected),
+            fallback_listener_admissions_total: get(&m.fallback_listener_admissions),
             bytes_ingested_total: get(&m.bytes_ingested),
             bytes_served_total: get(&m.bytes_served).saturating_add(get(&m.hls_bytes_served)),
             slow_consumer_disconnects: m.slow_consumers(),
@@ -705,6 +719,7 @@ mod tests {
             }),
             mounts: vec![MountConfig {
                 path: "/nested/x.mp3".into(),
+                fallback: None,
                 username: "source".into(),
                 secret: Some("source-test-secret-0123456789".into()),
                 secret_file: None,

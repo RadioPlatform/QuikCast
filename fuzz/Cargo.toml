@@ -29,3 +29,17 @@ path = "fuzz_targets/headers.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "flac"
+path = "fuzz_targets/flac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ogg_flac"
+path = "fuzz_targets/ogg_flac.rs"
+test = false
+doc = false
+bench = false

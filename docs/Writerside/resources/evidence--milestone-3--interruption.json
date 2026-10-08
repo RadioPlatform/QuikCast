@@ -1,0 +1,20 @@
+{
+  "observed_utc": "2026-10-07T11:16:05Z",
+  "owned_container_started_utc": "2026-10-07T03:19:24.573257533Z",
+  "repeat_1_largest_sample_gap_seconds": 231.271201366,
+  "repeat_2_samples": 24,
+  "repeat_2_last_sample_seconds": 23.01458,
+  "classification": "interrupted lab execution; not benchmark evidence",
+  "cleanup": "normal stop, removal, and forced removal failed: Docker reported no exit event; owned server container remains unresolved; unrelated RadioPlatform containers untouched",
+  "container_id": "123fab52a4753708c0f60583f0df074ac004f823c721f740d4817433a1aefe98",
+  "snapshot": "repeat-1000-2/samples.jsonl is a detached snapshot of the interrupted sampler output; samples.active.jsonl retains its still-owned open descriptor and is explicitly excluded from the immutable evidence manifest",
+  "recovery": {
+    "action": "user-authorized Docker Desktop restart; normal restart timed out and Docker.app processes were force-closed before start",
+    "result": "engine recovered; all four previously running RadioPlatform containers healthy; both verified stopped proof containers removed",
+    "container_ids": [
+      "123fab52a4753708c0f60583f0df074ac004f823c721f740d4817433a1aefe98",
+      "696ee2eba0e0a7871c2e89c0aaad5723673442b46edeaf347a29965ef9618f0c"
+    ]
+  },
+  "cleanup_blocker_resolved": true
+}

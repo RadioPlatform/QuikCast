@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
     pub mounts: HashMap<String, Arc<Mount>>,
+    pub(crate) fallback_routes: crate::fallback::Routes,
     pub(crate) relays: std::collections::BTreeMap<String, Arc<crate::relay::Relay>>,
     relay_transport: Option<Arc<crate::relay::transport::Transport>>,
     pub hls: Option<crate::hls::Hls>,
@@ -76,23 +77,23 @@ impl Server {
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
         let mut mounts = HashMap::with_capacity(config.mounts.len());
         for mount in &config.mounts {
-            mounts.insert(
+            let mut configured = Mount::new(
                 mount.path.clone(),
-                Arc::new(Mount::new(
-                    mount.path.clone(),
-                    mount.credential()?,
-                    {
-                        let mut limits = config.limits.clone();
-                        if let Some(limit) = mount.listener_limit {
-                            limits.listeners_per_mount = limit;
-                        }
-                        limits
-                    },
-                    metrics.clone(),
-                    lifecycle.clone(),
-                )),
+                mount.credential()?,
+                {
+                    let mut limits = config.limits.clone();
+                    if let Some(limit) = mount.listener_limit {
+                        limits.listeners_per_mount = limit;
+                    }
+                    limits
+                },
+                metrics.clone(),
+                lifecycle.clone(),
             );
+            configured.fallback = mount.fallback.clone();
+            mounts.insert(mount.path.clone(), Arc::new(configured));
         }
+        let fallback_routes = crate::fallback::Routes::new(&config.mounts, &mounts)?;
         let hls = config
             .hls
             .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
@@ -123,6 +124,7 @@ impl Server {
             relay_transport,
             hls,
             mounts,
+            fallback_routes,
             management,
             trusted_proxies,
             started: std::time::Instant::now(),
@@ -510,16 +512,14 @@ async fn route(
         .headers
         .get("icy-metadata")
         .is_some_and(|value| value.as_bytes() == b"1");
-    let Some(mount) = runtime.mounts.get(&head.path) else {
-        return error_response(&Error::NotFound, &runtime.metrics);
-    };
     let (body, headers) = if head.method == Method::HEAD {
-        match mount.metadata() {
+        match runtime.fallback_routes.metadata(&head.path) {
             Ok(headers) => (Full::new(Bytes::new()).boxed_unsync(), headers),
             Err(error) => return error_response(&error, &runtime.metrics),
         }
     } else {
-        let lease = match mount.listener_with_context(
+        let lease = match runtime.fallback_routes.listener(
+            &head.path,
             &runtime.listeners,
             head.connection.clone(),
             progress.bytes.clone(),
@@ -530,7 +530,7 @@ async fn route(
         };
         let media = lease.generation.metadata.media;
         if let Ok(mut counter) = progress.mount_bytes.lock() {
-            *counter = Some(mount.bytes_served.clone());
+            *counter = Some(lease.serving_bytes());
         }
         let mut headers = lease.generation.metadata.headers.clone();
         headers.insert(
@@ -542,7 +542,7 @@ async fn route(
             lease,
             progress.gate.clone(),
             &observation,
-            icy && !media.is_ogg(),
+            icy && media.supports_icy(),
         )
         .boxed_unsync();
         (body, headers)
@@ -630,6 +630,7 @@ mod tests {
         let mut config = Config::default();
         config.mounts.push(crate::config::MountConfig {
             path: "/x.mp3".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some("0123456789abcdef".into()),
             secret_file: None,

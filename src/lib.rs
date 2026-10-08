@@ -5,6 +5,7 @@ pub mod metrics;
 pub mod server;
 
 mod auth;
+mod fallback;
 pub mod hls;
 mod icy;
 mod ingest;

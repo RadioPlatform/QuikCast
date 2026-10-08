@@ -45,6 +45,8 @@ pub struct Limits {
     pub ring_bytes: usize,
     pub ring_entries: usize,
     pub join_bytes: usize,
+    pub flac_initialization_bytes: usize,
+    pub flac_frame_bytes: usize,
     pub max_connections: usize,
     pub max_handshakes: usize,
     pub max_listeners: usize,
@@ -63,6 +65,8 @@ impl Default for Limits {
             ring_bytes: 4 * 1024 * 1024,
             ring_entries: 4096,
             join_bytes: 64 * 1024,
+            flac_initialization_bytes: 64 * 1024,
+            flac_frame_bytes: 1024 * 1024,
             max_connections: 12000,
             max_handshakes: 128,
             max_listeners: 10000,
@@ -81,6 +85,8 @@ impl Default for Limits {
 #[serde(deny_unknown_fields)]
 pub struct MountConfig {
     pub path: String,
+    /// Canonical configured continuous mount used when this mount is unavailable.
+    pub fallback: Option<String>,
     #[serde(default = "source_username")]
     pub username: String,
     pub secret: Option<String>,
@@ -160,6 +166,8 @@ impl Config {
             ));
         }
         if l.ring_bytes == 0
+            || !(42..=256 * 1024).contains(&l.flac_initialization_bytes)
+            || !(16..=4 * 1024 * 1024).contains(&l.flac_frame_bytes)
             || l.ring_entries == 0
             || l.ring_entries > 65536
             || l.join_bytes > l.ring_bytes
@@ -195,6 +203,9 @@ impl Config {
                         + crate::icy::MAX_BLOCK
                         + crate::media::MAX_PAGE
                         + 2 * crate::media::MAX_HEADERS
+                        + l.flac_initialization_bytes
+                        + l.flac_frame_bytes
+                        + crate::media::flac::HEADER_LOOKAHEAD
                         + 2048,
                 )
             });
@@ -203,7 +214,12 @@ impl Config {
             .and_then(|v| {
                 l.max_listeners
                     .checked_mul(
-                        2 * CHUNK_BYTES + crate::icy::MAX_BLOCK + crate::media::MAX_HEADERS + 4096,
+                        2 * CHUNK_BYTES
+                            + crate::icy::MAX_BLOCK
+                            + crate::media::MAX_HEADERS.max(l.flac_initialization_bytes)
+                            + 4096
+                            // Requested identity is retained alongside the serving path.
+                            + 2048,
                     )
                     .and_then(|listeners| v.checked_add(listeners))
             });
@@ -241,6 +257,7 @@ impl Config {
                 ));
             }
         }
+        crate::fallback::chains(&self.mounts)?;
         Ok(())
     }
 }
@@ -273,6 +290,7 @@ mod tests {
         Config {
             mounts: vec![MountConfig {
                 path: "/radio.mp3".into(),
+                fallback: None,
                 username: "source".into(),
                 secret: Some("0123456789abcdef".into()),
                 secret_file: None,
@@ -280,6 +298,32 @@ mod tests {
             }],
             ..Config::default()
         }
+    }
+    #[test]
+    fn flac_limits_reject_zero_oversize_and_budget_shortfalls() -> Result<(), Error> {
+        let mut config = Config::default();
+        config.mounts.push(MountConfig {
+            path: "/flac".into(),
+            fallback: None,
+            username: "source".into(),
+            secret: Some("0123456789abcdef".into()),
+            secret_file: None,
+            listener_limit: None,
+        });
+        config.validate()?;
+        for limit in [0, 41, 256 * 1024 + 1, usize::MAX] {
+            config.limits.flac_initialization_bytes = limit;
+            assert!(config.validate().is_err());
+        }
+        config.limits.flac_initialization_bytes = 65536;
+        for limit in [0, 15, 4 * 1024 * 1024 + 1, usize::MAX] {
+            config.limits.flac_frame_bytes = limit;
+            assert!(config.validate().is_err());
+        }
+        config.limits.flac_frame_bytes = 1024 * 1024;
+        config.limits.retained_audio_budget = 1;
+        assert!(config.validate().is_err());
+        Ok(())
     }
     #[test]
     fn validates_native_mount_limits_secrets_and_reserved_routes() -> Result<(), Error> {
@@ -294,6 +338,7 @@ mod tests {
         config.mounts[0].path = "/radio.mp3".into();
         config.mounts.push(MountConfig {
             path: "/radio.mp3".into(),
+            fallback: None,
             username: "source".into(),
             secret: Some("different-secret-0123456789".into()),
             secret_file: None,
