@@ -1,0 +1,165 @@
+name: Build and release
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Test and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Select Rust
+        run: rustup default stable
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Test
+        run: cargo test --locked --all
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            extension: ''
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            extension: ''
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            extension: ''
+          - os: macos-14
+            target: aarch64-apple-darwin
+            extension: ''
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            extension: .exe
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target "${{ matrix.target }}"
+      - name: Select Rust
+        run: rustup default stable
+      - name: Build binary
+        run: cargo build --release --locked --bin quikcast --target "${{ matrix.target }}"
+      - name: Stage package
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          package="quikcast-$TARGET"
+          mkdir -p "dist/$package/config" "dist/$package/geoip"
+          cp "target/$TARGET/release/quikcast$EXTENSION" "dist/$package/"
+          cp config/quikcast.example.toml "dist/$package/config/"
+          cp README.md "dist/$package/"
+          cp assets/geoip/README.md assets/geoip/LICENSE-PDDL.html assets/geoip/*.sha256 "dist/$package/geoip/"
+          printf '%s\n' "$GITHUB_SHA" > "dist/$package/COMMIT"
+      - name: Archive Unix binary
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tar -czf "dist/quikcast-$TARGET.tar.gz" -C dist "quikcast-$TARGET"
+      - name: Archive Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: Compress-Archive -Path "dist/quikcast-$env:TARGET" -DestinationPath "dist/quikcast-$env:TARGET.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      - name: Create checksums
+        working-directory: dist
+        run: sha256sum *.tar.gz *.zip > SHA256SUMS
+      - name: Publish binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: build-${{ github.run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          # Reruns reuse their release; an already published release is complete.
+          if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft > release-state 2>/dev/null; then
+            if [ "$(cat release-state)" = false ]; then
+              echo "Release $RELEASE_TAG is already published."
+              exit 0
+            fi
+          else
+            cat > release-notes.md <<EOF
+          Automatic build from $REF_NAME at commit $GITHUB_SHA.
+
+          Includes Linux x64/ARM64, macOS Intel/Apple Silicon, and Windows x64 binaries.
+          The country MMDB and operator UI are embedded; no Python or Node.js runtime is required.
+          Copy config/quikcast.example.toml, create its referenced secret files, and run:
+
+              quikcast --config /path/to/quikcast.toml
+
+          Linux binaries require glibc 2.35 or newer. See the repository README for setup.
+          Verify downloaded archives using SHA256SUMS.
+
+          Workflow: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID
+          EOF
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+              --title "Quikcast $REF_NAME (${GITHUB_SHA:0:7})" \
+              --notes-file release-notes.md --draft --latest=false
+          fi
+          gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
+          if [ "$REF_TYPE" = branch ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            # A slower older push must not replace a newer push as latest.
+            branch_head=$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
+            latest=false
+            if [ "$branch_head" = "$GITHUB_SHA" ]; then
+              latest=true
+            fi
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest="$latest"
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          fi
