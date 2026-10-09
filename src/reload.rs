@@ -569,6 +569,19 @@ mod tests {
                 .is_ok()
         );
         assert!(initial.access.evaluate(ip, None, None).is_ok());
+        // Removing the explicit path switches back to the embedded snapshot.
+        files.write(&text("[access]\ncountries_allow=['US']"))?;
+        assert_eq!(server.reload_handle().reload().await?, 3);
+        let bundled = server.runtime.config.load_full();
+        assert!(
+            bundled
+                .access
+                .evaluate([8, 8, 8, 8].into(), None, None)
+                .is_ok()
+        );
+        assert!(bundled.access.evaluate(ip, None, None).is_err());
+        // The old snapshot still owns its original database and policy.
+        assert!(initial.access.evaluate(ip, None, None).is_ok());
         Ok(())
     }
     #[tokio::test]

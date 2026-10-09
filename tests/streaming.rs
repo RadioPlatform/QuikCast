@@ -2613,7 +2613,7 @@ async fn access_denial_precedes_resources_and_head_has_no_admission() -> TestRes
     assert_eq!(info["access"]["user_agent_allow_rules"], 1);
     let info = management(&server, "GET", "/api/server").await?.1;
     assert_eq!(info["access"]["user_agent_deny_rules"], 1);
-    assert_eq!(info["geoip_loaded"], false);
+    assert_eq!(info["geoip_loaded"], true);
     assert_eq!(info["mount_access_enabled"], true);
     assert!(
         info["capabilities"]
@@ -2667,6 +2667,30 @@ async fn access_uses_trusted_resolved_address_and_ignores_spoofing() -> TestResu
         server.stop().await?;
     }
     Ok(())
+}
+#[tokio::test]
+async fn access_bundled_country_without_global_table_ipv4_ipv6() -> TestResult {
+    let mut settings = drain_settings();
+    settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+    settings.mounts[0].access = Some(access_policy("countries_allow=['US']")?);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    for (ip, status) in [
+        ("8.8.8.8", "200 OK"),
+        ("2001:4860:4860::8888", "200 OK"),
+        ("81.2.69.160", "403 Forbidden"),
+        ("10.1.2.3", "403 Forbidden"),
+    ] {
+        let response = access_request(
+            &server,
+            "HEAD",
+            "/station.mp3",
+            &format!("X-Forwarded-For: {ip}\r\n"),
+        )
+        .await?;
+        assert!(String::from_utf8_lossy(&response).contains(status), "{ip}");
+    }
+    server.stop().await
 }
 #[tokio::test]
 async fn access_country_global_ua_mount_country_and_private_unknown() -> TestResult {

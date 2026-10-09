@@ -27,6 +27,7 @@ log_filter = "quikcast=info"
 # [access]
 # ip_deny = ["203.0.113.0/24"]
 # user_agent_deny = ["exact:blocked-client"]
+# Omit geoip_database to use the embedded ip-location-db user-country database.
 # geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
 # countries_allow = ["GH", "NG"]
 

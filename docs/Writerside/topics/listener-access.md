@@ -15,7 +15,8 @@ admin_listen = "127.0.0.1:9090"
 # trusted_proxies = ["127.0.0.1/32"]
 
 [access]
-geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
+# Optional override; omit to use the bundled IPv4/IPv6 country database.
+# geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
 ip_deny = ["203.0.113.0/24", "2001:db8:dead::/48"]
 user_agent_deny = ["substring:python-requests", "prefix:curl/"]
 
@@ -66,11 +67,11 @@ User-Agent is client-controlled and spoofable. These rules provide compatibility
 
 ## Country database and lookup behavior
 
-Install an operator-provided MaxMind-compatible country MMDB and configure its path. Quikcast does not download, license, automatically update or watch databases. The operator owns installation and replacement; SIGHUP reopens and verifies the configured file, including an unchanged path. Failure preserves the old reader and policies. IP and UA rules work without a database.
+When `geoip_database` is omitted, Quikcast uses the embedded IPv4/IPv6 `user-country.mmdb` from [ip-location-db](https://github.com/sapics/ip-location-db), distributed under PDDL. No separate installation is needed. See the [bundled database provenance and refresh procedure](../../../assets/geoip/README.md). To override it, configure an operator-provided country MMDB path. Quikcast performs no runtime downloads, automatic updates or file watching. SIGHUP reopens and verifies an explicit file, including an unchanged path; removing the path selects the bundled database again. An invalid explicit file rejects startup/reload without falling back. Failed reloads preserve the old reader and policies.
 
-Any nonempty country list, including mount-only country policy, requires the shared database. Country configuration accepts actual ISO 3166-1 alpha-2 codes, normalizes them to uppercase and deduplicates them. Invalid codes reject startup.
+Global and mount-only country policies share the selected database. Country configuration accepts ISO 3166-1 alpha-2 codes and `XK` (Kosovo), normalizes them to uppercase and deduplicates them. Invalid codes reject startup.
 
-The database is opened once before binding, loaded into an immutable `maxminddb::Reader<Vec<u8>>`, verified for structural integrity, and checked for valid `country.iso_code` records. Unreadable, corrupt, incompatible or country-less databases reject startup even if no country list is active. No per-request filesystem or network I/O occurs. One lazy lookup is shared by global and mount policy. The lookup uses `country.iso_code`; it does not substitute registered country, continent, ASN or city information.
+The bundled database is verified once per process and shared across reloads. Explicit files are opened before binding and on reload. Both are loaded into an immutable in-memory reader, verified for structural integrity, and checked for valid `country.iso_code` or `country_code` records. Unreadable, corrupt, incompatible or country-less databases reject startup even if no country list is active. No per-request filesystem or network I/O occurs. One lazy lookup is shared by global and mount policy. The lookup uses `country.iso_code`, falling back to the ip-location-db `country_code` field when absent; it does not substitute registered country, continent, ASN or city information. For ip-location-db records, legacy `FX` becomes `FR`, `AC`/`TA` become `SH`, and ambiguous legacy `AN` is unknown.
 
 Successful lookup denies a country in the deny list and requires membership in any nonempty allow list. An address absent from the database, or a record without a country, is **unknown**. Private, loopback, link-local, unspecified, multicast, IPv4 broadcast/zero-network/shared-address-space and IPv6 unique-local addresses are classified as **local** without lookup. Both unknown and local results fail country allow lists and pass deny-only country policy. IP rules still apply normally, with no implicit private-address bypass.
 
@@ -96,7 +97,7 @@ Each IP and UA allow/deny list is limited to **256 entries**, independently for 
 
 The existing configuration file ceiling is 128 KiB. The shared MMDB is limited to **128 MiB** and country-schema validation to **2 million network records**. These limits are intended for country databases, not general-purpose firewall datasets.
 
-Authenticated `/api/server` inspection includes the `listener-access-control` capability, sanitized global `access` information, `geoip_loaded`, and `mount_access_enabled`. Mount inspection includes sanitized `access` information: counts of IP and UA allow/deny rules and normalized country lists. IP/UA rule contents and database filesystem paths are omitted. Mount inspection shows its own restrictions; global inspection shows the cumulative prerequisite.
+Authenticated `/api/server` inspection includes the `listener-access-control` capability, sanitized global `access` information, `geoip_loaded` (true for the bundled default as well as explicit files), and `mount_access_enabled`. Mount inspection includes sanitized `access` information: counts of IP and UA allow/deny rules and normalized country lists. IP/UA rule contents and database filesystem paths are omitted. Mount inspection shows its own restrictions; global inspection shows the cumulative prerequisite.
 
 Three fixed counters track denial categories: `listener_access_denied_ip_total`, `listener_access_denied_geo_total`, `listener_access_denied_user_agent_total`. They have no user-controlled labels. Rejections do not increment listener admissions, fallback admissions, active-listener counters or capacity/authentication rejection counters. Existing connection and response-byte accounting still operates normally.
 

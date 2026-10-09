@@ -5,11 +5,15 @@ use crate::{
     error::Error,
 };
 use serde::{Deserialize, Serialize};
-use std::{net::IpAddr, path::PathBuf};
+use std::{
+    net::IpAddr,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 pub(crate) const MAX_RULES: usize = 256;
 pub(crate) const MAX_UA_RULE_BYTES: usize = 256;
-const COUNTRY_CODES: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
+const COUNTRY_CODES: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW";
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -144,7 +148,7 @@ impl Policy {
                 country_code(&v.to_ascii_uppercase()).ok_or_else(|| {
                     invalid(
                         &format!("{scope}.{field}"),
-                        &format!("invalid ISO alpha-2 country {v:?}"),
+                        &format!("invalid country code (ISO alpha-2 or XK) {v:?}"),
                     )
                 })
             }))
@@ -226,102 +230,110 @@ impl Policy {
         Ok(())
     }
 }
+type CountryReader = maxminddb::Reader<Vec<u8>>;
+static BUNDLED_READER: OnceLock<Result<Arc<CountryReader>, String>> = OnceLock::new();
+
+// MaxMind uses country.iso_code; ip-location-db uses country_code.
+fn database_country<'a>(
+    record: &maxminddb::LookupResult<'a, Vec<u8>>,
+) -> Result<Option<&'a str>, maxminddb::MaxMindDbError> {
+    match record.decode_path(&maxminddb::path!["country", "iso_code"])? {
+        Some(code) => Ok(Some(code)),
+        None => Ok(record
+            .decode_path::<&str>(&maxminddb::path!["country_code"])?
+            .and_then(normalize_database_country)),
+    }
+}
+
+// Canonicalize legacy/exceptionally reserved codes present in ip-location-db.
+// AN has multiple successor territories, so it cannot identify one country.
+fn normalize_database_country(code: &str) -> Option<&str> {
+    match code {
+        "FX" => Some("FR"),
+        "AC" | "TA" => Some("SH"),
+        "AN" => None,
+        _ => Some(code),
+    }
+}
+
+fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, String> {
+    let reader = maxminddb::Reader::from_source(bytes).map_err(|e| e.to_string())?;
+    reader.verify().map_err(|e| e.to_string())?;
+    // Validate actual country schema, not only the advertised database type.
+    let mut found = false;
+    for (index, record) in reader
+        .networks(Default::default())
+        .map_err(|e| e.to_string())?
+        .enumerate()
+    {
+        if index >= 2_000_000 {
+            return Err("country validation exceeds 2 million networks".into());
+        }
+        let record = record.map_err(|e| e.to_string())?;
+        if let Some(code) = database_country(&record).map_err(|e| e.to_string())? {
+            if country_code(code).is_none() {
+                return Err(format!(
+                    "invalid country.iso_code or country_code: {code:?}"
+                ));
+            }
+            found = true;
+        }
+    }
+    if !found {
+        return Err("database has no country.iso_code or country_code records".into());
+    }
+    Ok(reader)
+}
+
 pub(crate) struct Access {
     pub(crate) global: Policy,
-    reader: Option<maxminddb::Reader<Vec<u8>>>,
+    reader: Arc<CountryReader>,
 }
 impl Access {
     pub(crate) fn build(config: &Config) -> Result<Self, Error> {
         let global = Policy::build(config.access.as_ref().map(|a| &a.policy), "access")?;
-        let needs_country = global.needs_country()
-            || config.mounts.iter().any(|m| {
-                m.access
-                    .as_ref()
-                    .is_some_and(|p| !p.countries_allow.is_empty() || !p.countries_deny.is_empty())
-            });
-        let reader = config
+        let reader = if let Some(path) = config
             .access
             .as_ref()
             .and_then(|a| a.geoip_database.as_ref())
-            .map(|path| {
-                // Bound the startup allocation; runtime reads only immutable owned bytes.
-                use std::io::Read;
-                let mut bytes = Vec::new();
-                std::fs::File::open(path)
-                    .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
-                    .map_err(|e| {
-                        invalid(
-                            "access.geoip_database",
-                            &format!("cannot read database: {e}"),
-                        )
-                    })?;
-                if bytes.len() > 128 * 1024 * 1024 {
-                    return Err(invalid("access.geoip_database", "database exceeds 128 MiB"));
-                }
-                let reader = maxminddb::Reader::from_source(bytes)
-                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
-                reader
-                    .verify()
-                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
-                // Validate actual country schema, not only the advertised database type.
-                let mut found = false;
-                for (index, record) in reader
-                    .networks(Default::default())
-                    .map_err(|e| invalid("access.geoip_database", &e.to_string()))?
-                    .enumerate()
-                {
-                    if index >= 2_000_000 {
-                        return Err(invalid(
-                            "access.geoip_database",
-                            "country validation exceeds 2 million networks",
-                        ));
-                    }
-                    let record =
-                        record.map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
-                    let code: Option<&str> = record
-                        .decode_path(&maxminddb::path!["country", "iso_code"])
-                        .map_err(|e| invalid("access.geoip_database", &e.to_string()))?;
-                    if let Some(code) = code {
-                        if country_code(code).is_none() {
-                            return Err(invalid(
-                                "access.geoip_database",
-                                "invalid country.iso_code",
-                            ));
-                        }
-                        found = true;
-                    }
-                }
-                if !found {
-                    return Err(invalid(
+        {
+            // Explicit paths always take precedence, and failures reject startup/reload.
+            // Reopen on every reload, even when the path has not changed.
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+                .map_err(|e| {
+                    invalid(
                         "access.geoip_database",
-                        "database has no country.iso_code records",
-                    ));
-                }
-                Ok(reader)
-            })
-            .transpose()?;
-        if needs_country && reader.is_none() {
-            return Err(invalid(
-                "access.geoip_database",
-                "country rules require a usable shared database",
-            ));
-        }
+                        &format!("cannot read database: {e}"),
+                    )
+                })?;
+            if bytes.len() > 128 * 1024 * 1024 {
+                return Err(invalid("access.geoip_database", "database exceeds 128 MiB"));
+            }
+            Arc::new(validate_database(bytes).map_err(|e| invalid("access.geoip_database", &e))?)
+        } else {
+            // Immutable embedded data is verified once and shared across reloads/servers.
+            BUNDLED_READER
+                .get_or_init(|| {
+                    validate_database(include_bytes!("../assets/geoip/user-country.mmdb").to_vec())
+                        .map(Arc::new)
+                })
+                .as_ref()
+                .map_err(|e| invalid("access.geoip_database", e))?
+                .clone()
+        };
         Ok(Self { global, reader })
     }
     pub(crate) fn geoip_loaded(&self) -> bool {
-        self.reader.is_some()
+        true
     }
     fn lookup(&self, ip: IpAddr) -> Country {
         if local(ip) {
             return Country::Local;
         }
-        let Some(reader) = &self.reader else {
-            return Country::Unknown;
-        };
-        match reader
-            .lookup(ip)
-            .and_then(|r| r.decode_path::<&str>(&maxminddb::path!["country", "iso_code"]))
-        {
+        match self.reader.lookup(ip).and_then(|r| database_country(&r)) {
             Ok(Some(code)) => country_code(code)
                 .map(Country::Found)
                 .unwrap_or(Country::LookupError),
@@ -676,11 +688,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn bundled_database_default_country_rules_and_explicit_override() -> TestResult {
+        let default = Access::build(&Config::default())?;
+        assert!(default.geoip_loaded());
+        for ip in ["8.8.8.8", "2001:4860:4860::8888"] {
+            assert_eq!(default.lookup(ip.parse()?), Country::Found(*b"US"));
+        }
+        let mut c = geo_config("countries_allow=['US']")?;
+        c.access.as_mut().ok_or("missing config")?.geoip_database = None;
+        let bundled = Access::build(&c)?;
+        assert!(Arc::ptr_eq(&default.reader, &bundled.reader));
+        assert!(bundled.evaluate("8.8.8.8".parse()?, None, None).is_ok());
+        assert!(
+            bundled
+                .evaluate("81.2.69.160".parse()?, None, None)
+                .is_err()
+        );
+        let explicit = Access::build(&geo_config("countries_allow=['GB']")?)?;
+        assert_eq!(
+            explicit.lookup("81.2.69.160".parse()?),
+            Country::Found(*b"GB")
+        );
+        assert_eq!(explicit.lookup("8.8.8.8".parse()?), Country::Unknown);
+        // A configured ip-location-db file uses the same root country_code schema.
+        c.access.as_mut().ok_or("missing config")?.geoip_database = Some(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/assets/geoip/user-country.mmdb"
+            )
+            .into(),
+        );
+        assert_eq!(
+            Access::build(&c)?.lookup("8.8.8.8".parse()?),
+            Country::Found(*b"US")
+        );
+        assert_eq!(country_code("XK"), Some(*b"XK"));
+        assert_eq!(normalize_database_country("FX"), Some("FR"));
+        assert_eq!(normalize_database_country("AC"), Some("SH"));
+        assert_eq!(normalize_database_country("TA"), Some("SH"));
+        assert_eq!(normalize_database_country("AN"), None);
+        Ok(())
+    }
+    #[test]
     fn missing_corrupt_and_wrong_schema_database() -> TestResult {
         let mut c = geo_config("countries_allow=['GB']")?;
-        let a = c.access.as_mut().ok_or("missing config")?;
-        a.geoip_database = None;
-        assert!(Access::build(&c).is_err());
         c.access.as_mut().ok_or("missing config")?.geoip_database =
             Some("/nonexistent/quikcast.mmdb".into());
         assert!(Access::build(&c).is_err());
@@ -797,12 +848,11 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn mount_policy_validation_and_country_database_required_before_bind() -> TestResult {
+    fn mount_policy_validation_before_bind() -> TestResult {
         for fields in [
             "ip_deny=['999.1.1.1']",
             "user_agent_deny=['regex:.*']",
             "countries_allow=['ZZ']",
-            "countries_allow=['GB']",
         ] {
             let c: Config = toml::from_str(&format!(
                 "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\n{fields}"
@@ -810,7 +860,7 @@ mod tests {
             assert!(crate::server::Server::new(c).is_err());
         }
         let c: Config = toml::from_str(
-            "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\nip_allow=['127.0.0.1']",
+            "[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\nip_allow=['127.0.0.1']\ncountries_allow=['GB']",
         )?;
         assert!(crate::server::Server::new(c).is_ok());
         Ok(())
@@ -860,7 +910,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(Access::build(&Config::default())?.reader.is_none());
+        assert!(Access::build(&Config::default())?.geoip_loaded());
         Ok(())
     }
 }

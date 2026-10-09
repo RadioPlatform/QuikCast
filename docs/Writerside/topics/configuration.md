@@ -169,7 +169,7 @@ HLS playback URLs appear only after an external producer registers streams/rendi
 - Relative `secret_file`, `token_file` and `geoip_database` paths resolve beside the **configuration file**, not beside the executable and not relative to the shell's working directory. Absolute paths remain absolute. `~`, `$HOME`, and `${VARIABLE}` are not expanded inside TOML strings.
 - Omitted root/limits fields use their defaults. Omitted `mounts`/`relays` become empty lists; omitted `trusted_proxies` becomes an empty list. At least one continuous mount or an enabled `[hls]` section is necessary.
 - Omitting `[hls]` disables HLS. Including it requires valid HLS credentials, even if no stream has yet been published.
-- Omitting `[access]` and mount access tables leaves playback unrestricted by listener ACLs. Nonempty mount/global country rules require a shared `[access].geoip_database`.
+- Omitting `[access]` and mount access tables leaves playback unrestricted by listener ACLs. Mount/global country rules use the embedded IPv4/IPv6 database unless `[access].geoip_database` overrides it.
 - Omitting `[management]` leaves native `/api` access fail-closed. Health/metrics on the private binding and the independently authenticated HLS producer API have their own behavior; the admin listener is still created.
 
 ## Top-level settings {id="top-level-settings"}
@@ -385,13 +385,13 @@ See [the dedicated fallback guide](fallback-mounts.md) and [completion review](f
 
 ## Listener access control {id="listener-access-control"}
 
-Listener access configuration restricts public playback using the resolved client IP, request User-Agent and country from an operator-provided MMDB. It is optional: omitting both `[access]` and `[mounts.access]` keeps existing unrestricted listener behavior. An empty table or empty list adds no restriction. Listener access is separate from source, HLS producer and management credentials.
+Listener access configuration restricts public playback using the resolved client IP, request User-Agent and country from the bundled MMDB or an operator-provided override. It is optional: omitting both `[access]` and `[mounts.access]` keeps existing unrestricted listener behavior. An empty table or empty list adds no restriction. Listener access is separate from source, HLS producer and management credentials.
 
 ### Global and mount tables
 
 `[access]` defines the server-wide policy. `[mounts.access]` adds restrictions to the most recently declared `[[mounts]]` entry. Every continuous listener must pass **global policy AND requested-mount policy**. A mount cannot override a global deny, disable the global policy or bypass a global allow requirement.
 
-All six list fields below are available in both tables. Their defaults are **`[]`**. `geoip_database` is available only in the global table and defaults to **omitted**. There is no `enabled`, `override`, `disable_global`, rule-order or boolean-expression setting.
+All six list fields below are available in both tables. Their defaults are **`[]`**. `geoip_database` is available only in the global table and defaults to **omitted (use the bundled database)**. There is no `enabled`, `override`, `disable_global`, rule-order or boolean-expression setting.
 
 Place root settings before named tables. Put each `[mounts.access]` immediately after its owning mount's fields; begin the next mount with another `[[mounts]]`. Once `[mounts.access]` is open, `listener_limit`, `fallback` and source credential fields would be interpreted as access keys and rejected. Do not repeat `[access]` to add another field; merge into the existing table.
 
@@ -473,7 +473,7 @@ A request with `RadioPlayer/1 unsupported-build` is denied despite matching the 
 
 ### `geoip_database`
 
-Default: **omitted**. An operator-installed MaxMind-compatible MMDB with usable `country.iso_code` records. Configure it only in `[access]`; mount tables do not accept a database path.
+Default: **omitted (use the bundled database)**. Quikcast embeds the combined IPv4/IPv6 `user-country.mmdb` from [ip-location-db](https://github.com/sapics/ip-location-db), distributed under PDDL. See [provenance and refresh instructions](../../../assets/geoip/README.md). An explicit path overrides this with an operator-installed MMDB containing usable `country.iso_code` or `country_code` records. Configure it only in `[access]`; mount tables do not accept a database path.
 
 ```toml
 [access]
@@ -482,15 +482,15 @@ geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
 
 A relative path, such as `geoip_database = "geoip/country.mmdb"`, resolves beside the configuration file. With a config at `/etc/quikcast/quikcast.toml`, that example reads `/etc/quikcast/geoip/country.mmdb`. Absolute paths remain absolute. Tilde and environment-variable expansion are not performed.
 
-Any nonempty global or mount country list requires this shared database. IP and UA policies work without one. If a path is configured, Quikcast opens and validates it even if no country restrictions are active. Missing/unreadable files, corrupt MMDB structures, incompatible country data, invalid record country codes, and databases without any usable `country.iso_code` records reject startup before binding.
+Global and mount country lists share the selected database; no path is required to use the bundled copy. IP and UA policies do not require country lookups. If a path is configured, Quikcast opens and validates it even if no country restrictions are active. Missing/unreadable files, corrupt MMDB structures, incompatible country data, invalid record country codes, and databases without any usable `country.iso_code` or `country_code` records reject startup before binding.
 
-The file is limited to **134,217,728 bytes (128 MiB)**. Country-schema validation permits at most **2,000,000 network records**. The file is loaded once into a reusable immutable reader at startup. Admission uses in-memory lookup; it does not reopen files, contact MaxMind, call a GeoIP API or perform DNS queries. Global and mount evaluation share one lazy lookup result when both need it.
+The file is limited to **134,217,728 bytes (128 MiB)**. Country-schema validation permits at most **2,000,000 network records**. Explicit files are loaded into a reusable immutable reader at startup and reopened on reload. The embedded database is verified once per process and shared across reloads. Admission uses in-memory lookup; it does not reopen files, contact MaxMind, call a GeoIP API or perform DNS queries. Global and mount evaluation share one lazy lookup result when both need it.
 
-The operator owns database acquisition, licensing, installation, readability and updates. Quikcast performs no automatic downloads, refreshes or file watching. Prepare a replacement file and send SIGHUP to load and verify it; replacing the file alone leaves its already-loaded reader unchanged. A failed reload preserves the previous reader and policies. GeoIP is approximate and depends on database coverage, accuracy and freshness; it is not an identity or legal/compliance guarantee.
+The bundled snapshot is refreshed by rebuilding Quikcast with an updated asset. The operator owns acquisition, licensing, installation, readability and updates for explicit database files. Quikcast performs no automatic downloads, refreshes or file watching. Prepare a replacement file and send SIGHUP to load and verify it; replacing the file alone leaves its already-loaded reader unchanged. A failed reload preserves the previous reader and policies. GeoIP is approximate and depends on database coverage, accuracy and freshness; it is not an identity or legal/compliance guarantee.
 
 ### `countries_deny`
 
-Default: **`[]`**. At most **249** entries per policy. Each value must be an actual ISO 3166-1 alpha-2 country code. Lowercase configuration is accepted and normalized to uppercase: `"gh"` becomes `"GH"`. Malformed and unrecognized codes reject startup; examples include `"USA"`, `"1A"` and `"ZZ"`.
+Default: **`[]`**. At most **249** entries per policy. Each value must be an ISO 3166-1 alpha-2 country code or `XK` (Kosovo). Lowercase configuration is accepted and normalized to uppercase: `"gh"` becomes `"GH"`. Malformed and unrecognized codes reject startup; examples include `"USA"`, `"1A"` and `"ZZ"`.
 
 ```toml
 [access]
@@ -502,7 +502,7 @@ A successfully resolved country in this list is denied. A country outside the li
 
 ### `countries_allow`
 
-Default: **`[]`**. At most **249** entries per policy, with the same ISO validation and normalization as `countries_deny`. A nonempty list requires a successfully resolved country present in the list. A different country, absent country or local address fails. Deny wins if the resolved country appears in both country lists.
+Default: **`[]`**. At most **249** entries per policy, with the same country-code validation and normalization as `countries_deny`. A nonempty list requires a successfully resolved country present in the list. A different country, absent country or local address fails. Deny wins if the resolved country appears in both country lists.
 
 ```toml
 [access]
@@ -520,7 +520,7 @@ Country lookup reads `country.iso_code`. It does not substitute `registered_coun
 
 ### Unknown, local and failed lookups
 
-The evaluator distinguishes a found country, an address absent from MMDB or a record without a country, a local address, and an actual runtime lookup failure.
+The evaluator normalizes ip-location-db legacy `FX` to `FR` and `AC`/`TA` to `SH`; ambiguous legacy `AN` is unknown. It distinguishes a found country, an address absent from MMDB or a record without a country, a local address, and an actual runtime lookup failure.
 
 Private, loopback, link-local, unspecified and multicast addresses are classified as local without MMDB lookup. This also includes IPv4 broadcast, the IPv4 zero network, shared address space `100.64.0.0/10`, and IPv6 unique-local addresses. IP rules still match these addresses normally.
 
@@ -563,7 +563,7 @@ listener_limit = 32
 ip_allow = ["10.0.0.0/8", "192.168.0.0/16", "fd00::/8"]
 ```
 
-Create both source credential files before startup; source credentials are still required on mounts whose listeners are restricted. This example assumes the MMDB already exists. No proxy is trusted by default. If a controlled reverse proxy sits in front of the server, set the root `trusted_proxies` list to that infrastructure's actual addresses according to the proxy guide.
+Create both source credential files before startup; source credentials are still required on mounts whose listeners are restricted. This example uses an explicit override and assumes the MMDB already exists; omit `geoip_database` to use the bundled copy. No proxy is trusted by default. If a controlled reverse proxy sits in front of the server, set the root `trusted_proxies` list to that infrastructure's actual addresses according to the proxy guide.
 
 A GET or HEAD for `/main` passes global policy and `/main` policy **before** fallback resolution. If `/backup` supplies its media, `/backup`'s direct-listener policy is not applied to that internal serving step. A direct `/backup` request must pass global policy and `/backup`'s policy. The requested URL owns access policy; the selected serving mount owns media, listener permits and byte accounting. This separation prevents fallback from bypassing `/main` restrictions while preserving backup resource limits.
 
@@ -1321,7 +1321,7 @@ Prepare the replacement secret/token files and update affected clients for the i
 
 ### GeoIP and fallback changes
 
-Replace the MMDB safely on disk, then send SIGHUP. Quikcast opens and verifies the file afresh even when `geoip_database` is textually unchanged. Changing country rules and replacing the database form one transaction. If verification fails, both the old reader and old policies stay active. There is no automatic download, refresh interval or watcher.
+For an explicit database, replace the MMDB safely on disk, then send SIGHUP. Removing `geoip_database` switches back to the bundled snapshot. Refreshing that embedded snapshot requires rebuilding Quikcast. Quikcast opens and verifies the file afresh even when `geoip_database` is textually unchanged. Changing country rules and replacing the database form one transaction. If verification fails, both the old reader and old policies stay active. There is no automatic download, refresh interval or watcher.
 
 A changed `fallback` takes effect for new GET/HEAD admissions. An existing listener served by `/backup-a` remains there when `/main` starts falling back to `/backup-b`. Reload never migrates a listener cursor or source. The whole graph must still have configured canonical targets, no self-edge/cycle and at most eight mounts including the requested primary. A missing target or cycle rejects every candidate change.
 
@@ -1422,7 +1422,7 @@ Check only the claimed mount's `[mounts.source_access]` IP rules and its canonic
 
 ### Access policy or GeoIP rejects startup
 
-Check the policy field named in the startup error, mount-local `source_access` IP rules and bounds, IP/CIDR syntax, UA mode and 1–256-byte value, ISO alpha-2 codes and per-list bounds. Mount country restrictions need the shared global database path; a mount cannot declare its own. Resolve relative paths beside the TOML file and verify readability, MMDB integrity/country schema and fixed database validation limits. A configured unusable database rejects startup even with no active country restrictions. Quikcast does not silently disable the policy or download a replacement.
+Check the policy field named in the startup error, mount-local `source_access` IP rules and bounds, IP/CIDR syntax, UA mode and 1–256-byte value, ISO alpha-2 codes or `XK` (Kosovo) and per-list bounds. Mount country restrictions use the bundled database unless the global database path overrides it; a mount cannot declare its own. Resolve relative paths beside the TOML file and verify readability, MMDB integrity/country schema and fixed database validation limits. A configured unusable database rejects startup even with no active country restrictions. Quikcast does not silently disable the policy or download a replacement.
 
 ### Listener is refused or disconnects
 
