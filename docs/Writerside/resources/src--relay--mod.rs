@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use serde::Serialize;
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -83,6 +83,8 @@ pub(crate) struct RelayInfo {
     pub attempt: u64,
     pub generation: Option<u64>,
     pub connected_at: Option<u64>,
+    pub connected_since: Option<String>,
+    pub backoff_until: Option<String>,
     pub connection_age_ms: Option<u64>,
     pub next_retry_at: Option<u64>,
     pub retry_in_ms: Option<u64>,
@@ -90,6 +92,9 @@ pub(crate) struct RelayInfo {
     pub stopped_reason: Option<&'static str>,
     pub last_error: Option<&'static str>,
     pub last_upstream_status: Option<u16>,
+    pub failovers_total: u64,
+    pub upstream_failures_total: u64,
+    pub cycles_exhausted_total: u64,
     pub attempts_total: u64,
     pub connections_total: u64,
     pub reconnects_total: u64,
@@ -152,6 +157,8 @@ impl Relay {
             attempt: 0,
             generation: None,
             connected_at: None,
+            connected_since: None,
+            backoff_until: None,
             connection_age_ms: None,
             next_retry_at: None,
             retry_in_ms: None,
@@ -163,6 +170,9 @@ impl Relay {
             }),
             last_error: None,
             last_upstream_status: None,
+            failovers_total: 0,
+            upstream_failures_total: 0,
+            cycles_exhausted_total: 0,
             attempts_total: 0,
             connections_total: 0,
             reconnects_total: 0,
@@ -227,6 +237,8 @@ impl Relay {
     pub(crate) fn snapshot(&self) -> Result<RelayInfo, Error> {
         let state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
         let mut info = state.info.clone();
+        info.connected_since = info.connected_at.map(crate::observability::timestamp);
+        info.backoff_until = info.next_retry_at.map(crate::observability::timestamp);
         info.connection_age_ms = state.connected.map(|i| i.elapsed().as_millis() as u64);
         info.retry_in_ms = state
             .retry
@@ -311,6 +323,7 @@ impl Relay {
         Ok(())
     }
     fn stopped(&self, revision: u64, reason: &'static str) -> Result<(), Failure> {
+        tracing::debug!(mount=%self.config.mount, state="stopped", reason, "relay transition");
         self.update(revision, |s| {
             s.info.current_upstream_index = None;
             s.info.current_upstream = None;
@@ -407,6 +420,9 @@ impl Relay {
                 s.info.generation = None;
                 s.info.connected_at = None;
                 s.connected = None;
+                if pending_failover.is_some() {
+                    s.info.failovers_total = s.info.failovers_total.saturating_add(1);
+                }
                 s.info.attempt = s.info.attempt.saturating_add(1);
                 s.info.attempts_total = s.info.attempts_total.saturating_add(1);
             });
@@ -415,11 +431,9 @@ impl Relay {
                 Err(Failure::Cancelled) => continue,
                 Err(_) => return Err(Error::StateUnavailable),
             }
+            tracing::debug!(mount=%self.config.mount, state="connecting", upstream_index=index, origin=%self.upstreams[index].identity, "relay transition");
             if let Some((previous, failure)) = pending_failover.take() {
-                runtime
-                    .metrics
-                    .relay_failovers
-                    .fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&runtime.metrics.relay_failovers, 1);
                 tracing::info!(mount=%self.config.mount, upstream_index=previous, next_upstream_index=index, failure_reason=failure.label(), "relay failing over");
             }
             let scope = AttemptTasks(TaskScope::default());
@@ -475,10 +489,7 @@ impl Relay {
                 let _ = self.stopped(revision, "administrative_stop");
                 continue;
             }
-            runtime
-                .metrics
-                .relay_failures
-                .fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&runtime.metrics.relay_failures, 1);
             let remote = !matches!(
                 failure,
                 Failure::Ownership | Failure::Capacity | Failure::Internal | Failure::Cancelled
@@ -497,6 +508,12 @@ impl Relay {
                 s.info.connected_at = None;
                 s.connected = None;
                 if remote {
+                    if index + 1 == self.upstreams.len() {
+                        s.info.cycles_exhausted_total =
+                            s.info.cycles_exhausted_total.saturating_add(1);
+                    }
+                    s.info.upstream_failures_total =
+                        s.info.upstream_failures_total.saturating_add(1);
                     s.info.last_failure = Some(failure.label());
                     s.info.consecutive_failures = s.info.consecutive_failures.saturating_add(1);
                 }
@@ -507,10 +524,7 @@ impl Relay {
                 Err(_) => return Err(Error::StateUnavailable),
             }
             if remote {
-                runtime
-                    .metrics
-                    .relay_upstream_failures
-                    .fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&runtime.metrics.relay_upstream_failures, 1);
                 tracing::info!(mount=%self.config.mount, upstream_index=index, failure_reason=failure.label(), "relay upstream failed");
                 if index + 1 < self.upstreams.len() {
                     let next = index + 1;
@@ -518,6 +532,7 @@ impl Relay {
                     index = next;
                     continue;
                 }
+                crate::observability::add(&runtime.metrics.relay_cycles_exhausted, 1);
                 tracing::info!(mount=%self.config.mount, upstream_index=index, "relay upstreams exhausted");
                 index = 0;
             }
@@ -568,10 +583,7 @@ impl Relay {
             .mounts
             .get(&self.config.mount)
             .ok_or(Failure::Internal)?;
-        runtime
-            .metrics
-            .relay_attempts
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&runtime.metrics.relay_attempts, 1);
         let response = tokio::select! {biased;
             _=runtime.shutdown.cancelled()=>return Err(Failure::Cancelled),
             _=context.cancel.cancelled()=>return Err(Failure::Cancelled),
@@ -592,15 +604,9 @@ impl Relay {
             .map_err(|_| Failure::Internal)?
             .connections_total
             != 0;
-        runtime
-            .metrics
-            .relay_connections
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&runtime.metrics.relay_connections, 1);
         if reconnect {
-            runtime
-                .metrics
-                .relay_reconnects
-                .fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&runtime.metrics.relay_reconnects, 1);
         }
         self.update(revision, |s| {
             s.info.upstream_usable = mount.metadata().is_ok();
@@ -633,10 +639,7 @@ impl Relay {
             };
             let frame = frame.map_err(|_| Failure::Framing)?;
             let data = frame.into_data().map_err(|_| Failure::Framing)?;
-            runtime
-                .metrics
-                .relay_body_bytes
-                .fetch_add(data.len() as u64, Ordering::Relaxed);
+            crate::observability::add(&runtime.metrics.relay_body_bytes, data.len() as u64);
             self.update(revision, |s| {
                 s.info.response_body_bytes_total = s
                     .info
@@ -670,14 +673,8 @@ impl Relay {
                 s.info.metadata_rejections_total =
                     s.info.metadata_rejections_total.saturating_add(rejected);
             })?;
-            runtime
-                .metrics
-                .relay_audio_bytes
-                .fetch_add(audio as u64, Ordering::Relaxed);
-            runtime
-                .metrics
-                .relay_metadata_rejections
-                .fetch_add(rejected, Ordering::Relaxed);
+            crate::observability::add(&runtime.metrics.relay_audio_bytes, audio as u64);
+            crate::observability::add(&runtime.metrics.relay_metadata_rejections, rejected);
             if audio != 0 {
                 deadline = Instant::now() + Duration::from_millis(self.config.audio_timeout_ms);
             }

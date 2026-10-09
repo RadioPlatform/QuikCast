@@ -106,5 +106,5 @@ impl Drop for UploadCount {
     }
 }
 pub(super) fn count(counter: &AtomicU64) {
-    counter.fetch_add(1, Ordering::Relaxed);
+    crate::observability::add(counter, 1);
 }

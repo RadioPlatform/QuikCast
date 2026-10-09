@@ -20,6 +20,7 @@ use std::{
 
 pub(crate) struct MountSettings {
     pub credential: Credential,
+    pub listener_auth: crate::listener_auth::Policy,
     pub access: Policy,
     pub source_access: SourcePolicy,
     pub fallback: Option<String>,
@@ -33,6 +34,7 @@ pub(crate) struct Snapshot {
     pub trusted_proxies: Vec<Network>,
     pub management: Option<Bearer>,
     pub hls_credential: Option<Arc<Credential>>,
+    pub hls_listener_auth: BTreeMap<String, crate::listener_auth::Policy>,
     pub hls_cors: Option<http::HeaderValue>,
     pub relays: BTreeMap<String, Arc<Relay>>,
     pub relay_transport: Option<Arc<crate::relay::transport::Transport>>,
@@ -75,6 +77,7 @@ impl StaticConfig {
                     secret_file: _,
                     access: _,
                     source_access: _,
+                    listener_auth: _,
                 } = mount;
                 (path.clone(), *listener_limit)
             })
@@ -85,6 +88,7 @@ impl StaticConfig {
                 secret: _,
                 secret_file: _,
                 cors_origin: _,
+                listener_auth: _,
                 max_streams,
                 renditions_per_stream,
                 max_renditions,
@@ -99,6 +103,7 @@ impl StaticConfig {
                 secret: None,
                 secret_file: None,
                 cors_origin: None,
+                listener_auth: Default::default(),
                 max_streams: *max_streams,
                 renditions_per_stream: *renditions_per_stream,
                 max_renditions: *max_renditions,
@@ -163,6 +168,7 @@ impl Snapshot {
                     m.path.clone(),
                     MountSettings {
                         credential: m.credential()?,
+                        listener_auth: crate::listener_auth::Policy::build(&m.listener_auth)?,
                         access: Policy::build(
                             m.access.as_ref(),
                             &format!("mounts[{}].access", m.path),
@@ -173,6 +179,7 @@ impl Snapshot {
                 ))
             })
             .collect::<Result<HashMap<_, _>, Error>>()?;
+        let hls_listener_auth = crate::listener_auth::hls_policies(config.hls.as_ref())?;
         let hls_credential = config
             .hls
             .as_ref()
@@ -237,6 +244,7 @@ impl Snapshot {
                 .as_ref()
                 .map(|m| m.credential())
                 .transpose()?,
+            hls_listener_auth,
             hls_credential,
             hls_cors,
             relays,
@@ -273,9 +281,7 @@ impl ReloadHandle {
             .await
             .map_err(|_| Error::StateUnavailable)?;
         let metrics = &self.runtime.metrics;
-        metrics
-            .config_reload_attempts
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&metrics.config_reload_attempts, 1);
         let runtime = self.runtime.clone();
         // The blocking worker owns the serialization permit. Cancelling a caller
         // cannot leave an unbounded number of detached preparations running.
@@ -302,9 +308,7 @@ impl ReloadHandle {
                 let generation = snapshot.generation;
                 self.runtime.config.store(Arc::new(snapshot));
                 self.runtime.config_changed.notify_one();
-                metrics
-                    .config_reload_successes
-                    .fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&metrics.config_reload_successes, 1);
                 metrics
                     .config_generation
                     .store(generation, Ordering::Relaxed);
@@ -313,9 +317,7 @@ impl ReloadHandle {
             }
             result => {
                 let error = result.err().unwrap_or(Error::ShuttingDown);
-                metrics
-                    .config_reload_failures
-                    .fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&metrics.config_reload_failures, 1);
                 // Do not log parser excerpts, rule strings, paths or credentials.
                 let category = match &error {
                     Error::RestartRequired(field) => *field,
@@ -632,6 +634,60 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         reader.join().map_err(|_| Error::StateUnavailable)?;
         assert_eq!(server.reload_handle().generation(), 17);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn signed_admission_retains_coherent_key_and_ttl_snapshot() -> Result<(), Error> {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+        let files = Files::new()?;
+        let old_key = b"0123456789abcdef0123456789abcdef";
+        let new_key = b"rotated-signing-key-0123456789abcdef";
+        std::fs::write(files.0.join("listener"), old_key)?;
+        let original = text("").replace(&format!("path='/a'\nsecret='{SECRET}'"), &format!("path='/a'\nsecret='{SECRET}'\n[mounts.listener_auth]\ntype='signed_url'\nsecret_file='listener'\nmax_ttl_seconds=100"));
+        files.write(&original)?;
+        let server = Server::from_path(&files.path())?;
+        let admitted = server.runtime.config.load_full(); // Pause request before auth.
+        std::fs::write(files.0.join("listener"), new_key)?;
+        files.write(&original.replace("max_ttl_seconds=100", "max_ttl_seconds=1"))?;
+        server.reload_handle().reload().await?;
+        let current = server.runtime.config.load_full();
+        let now = crate::management::unix_ms() / 1000;
+        let sign = |key: &[u8], expires| -> Result<String, Error> {
+            let mut mac =
+                Hmac::<Sha256>::new_from_slice(key).map_err(|_| Error::StateUnavailable)?;
+            mac.update(format!("/a\n{expires}").as_bytes());
+            Ok(format!(
+                "expires={expires}&sig={}",
+                URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+            ))
+        };
+        let old_query = sign(old_key, now + 50)?;
+        assert!(
+            admitted.mounts["/a"]
+                .listener_auth
+                .verify("/a", &old_query)
+                .is_ok()
+        );
+        assert!(
+            current.mounts["/a"]
+                .listener_auth
+                .verify("/a", &old_query)
+                .is_err()
+        );
+        assert!(
+            current.mounts["/a"]
+                .listener_auth
+                .verify("/a", &sign(new_key, now + 50)?)
+                .is_err()
+        );
+        assert!(
+            current.mounts["/a"]
+                .listener_auth
+                .verify("/a", &sign(new_key, now + 1)?)
+                .is_ok()
+        );
         Ok(())
     }
 }

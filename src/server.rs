@@ -217,6 +217,16 @@ impl BoundServer {
         if let Some(hls) = &self.runtime.hls {
             hls.close();
         }
+        tracing::info!(
+            source_bytes_received = self.runtime.metrics.bytes_ingested.load(Ordering::Relaxed),
+            listener_bytes_sent = self.runtime.metrics.bytes_served.load(Ordering::Relaxed),
+            hls_bytes_sent = self
+                .runtime
+                .metrics
+                .hls_bytes_served
+                .load(Ordering::Relaxed),
+            "server shutdown complete"
+        );
         if let Some(error) = accept_error {
             return Err(error.into());
         }
@@ -247,17 +257,11 @@ fn accept(
     tasks: &mut JoinSet<Result<(), Error>>,
 ) {
     let Ok(connection) = connections.clone().try_acquire_owned() else {
-        runtime
-            .metrics
-            .admission_rejections
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&runtime.metrics.admission_rejections, 1);
         return;
     };
     let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
-        runtime
-            .metrics
-            .admission_rejections
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&runtime.metrics.admission_rejections, 1);
         return;
     };
     let runtime = runtime.clone();
@@ -446,7 +450,7 @@ fn access_response(
         }
         _ => &runtime.metrics.listener_access_denied_geo,
     };
-    counter.fetch_add(1, Ordering::Relaxed);
+    crate::observability::add(counter, 1);
     tracing::debug!(requested_mount = %head.path, ?reason, "listener access rejected");
     Some(finite(
         StatusCode::FORBIDDEN,
@@ -487,11 +491,10 @@ async fn route(
             return response;
         }
         let credential = config.hls_credential.clone();
-        let cors = config.hls_cors.clone();
-        drop(config);
+
         return match (&runtime.hls, credential) {
             (Some(hls), Some(credential)) => {
-                hls.route(request, &head, admin, &progress, credential, cors)
+                hls.route(request, &head, admin, &progress, credential, &config)
                     .await
             }
             _ => error_response(&Error::NotFound, &runtime.metrics),
@@ -561,6 +564,14 @@ async fn route(
     }
     if let Some(response) = access_response(&head, &runtime, Some(&requested.access), &config) {
         return response;
+    }
+    if requested
+        .listener_auth
+        .verify(&head.path, &head.query)
+        .is_err()
+    {
+        crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
+        return signed_auth_denied(&head);
     }
     let icy = head
         .headers
@@ -776,6 +787,22 @@ async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result
     Ok(())
 }
 
+/// Uniform rejection, including body-free HEAD; never includes submitted query fields.
+pub(crate) fn signed_auth_denied(head: &Head) -> Response<HttpBody> {
+    let mut response = finite(
+        StatusCode::FORBIDDEN,
+        if head.method == Method::HEAD {
+            ""
+        } else {
+            "Forbidden\n"
+        },
+    );
+    response
+        .headers_mut()
+        .insert("cache-control", http::HeaderValue::from_static("no-store"));
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,6 +818,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         });
         let server = Server::new(config)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

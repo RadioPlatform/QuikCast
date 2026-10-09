@@ -27,6 +27,9 @@ pub(crate) struct SourceInfo {
     pub generation: u64,
     pub connected_at: u64,
     pub age_ms: u64,
+    pub connected_since: Option<String>,
+    pub generation_age_ms: Option<u64>,
+    pub ring: crate::ring::RingInfo,
     pub connection: ConnectionInfo,
     pub content_type: &'static str,
     pub format: &'static str,
@@ -48,9 +51,20 @@ pub(crate) struct MountInfo {
     pub fallback: Option<String>,
     pub access: crate::access::PolicyInfo,
     pub source_access: crate::source_access::SourcePolicyInfo,
+    pub listener_auth: crate::listener_auth::Info,
     pub source: Option<SourceInfo>,
     pub active_listeners: usize,
     pub listener_limit: Option<usize>,
+    pub effective_listener_limit: usize,
+    pub remaining_listener_capacity: usize,
+    pub source_generations_started_total: u64,
+    pub listeners_accepted_total: u64,
+    pub listeners_accepted_current_generation: u64,
+    pub last_source_disconnect_reason: Option<&'static str>,
+    pub source_disconnects_total: std::collections::BTreeMap<&'static str, u64>,
+    pub listener_disconnects_total: std::collections::BTreeMap<&'static str, u64>,
+    pub slow_consumer_disconnects_total: u64,
+    pub relay: Option<crate::relay::RelayInfo>,
     pub bytes_ingested: u64,
     pub bytes_served: u64,
     pub state: &'static str,
@@ -63,6 +77,7 @@ pub(crate) struct ListenerInfo {
     pub serving_mount: String,
     pub generation: u64,
     pub connected_at: u64,
+    pub connected_since: String,
     pub duration_ms: u64,
     pub connection: ConnectionInfo,
     pub bytes_sent: u64,
@@ -88,6 +103,7 @@ struct ServerInfo {
     mount_access_enabled: bool,
     config_generation: u64,
     config_committed_at: u64,
+    hls_listener_auth: std::collections::BTreeMap<String, crate::listener_auth::Info>,
     capabilities: Vec<&'static str>,
     limits: AdmissionLimits,
 }
@@ -100,6 +116,30 @@ struct AdmissionLimits {
 #[derive(Serialize)]
 struct Stats {
     uptime_ms: u64,
+    started_since: String,
+    state: &'static str,
+    source_disconnects_total: std::collections::BTreeMap<&'static str, u64>,
+    listener_disconnects_total: std::collections::BTreeMap<&'static str, u64>,
+    source_auth_denials_total: u64,
+    source_acl_denials_total: u64,
+    source_conflicts_total: u64,
+    listener_acl_denials_total: u64,
+    listener_signed_auth_denials_total: u64,
+    hls_signed_auth_denials_total: u64,
+    listener_body_bytes_sent_total: u64,
+    listener_media_bytes_sent_total: u64,
+    listener_icy_bytes_sent_total: u64,
+    hls_ingest_bytes_total: u64,
+    hls_body_bytes_sent_total: u64,
+    hls_initializations_accepted_total: u64,
+    hls_segments_accepted_total: u64,
+    hls_publications_total: u64,
+    hls_rejections_total: u64,
+    hls_get_responses_total: u64,
+    hls_head_responses_total: u64,
+    hls_partial_responses_total: u64,
+    hls_not_modified_responses_total: u64,
+    hls_range_rejections_total: u64,
     configured_mounts: usize,
     active_mounts: u64,
     active_sources: u64,
@@ -129,6 +169,9 @@ struct RelaySummary {
     connected: usize,
     backoff: usize,
     stopped: usize,
+    failovers_total: u64,
+    upstream_failures_total: u64,
+    cycles_exhausted_total: u64,
     attempts_total: u64,
     connections_total: u64,
     reconnects_total: u64,
@@ -417,12 +460,14 @@ fn server_endpoint(
         "listener-access-control",
         "source-ip-access-control",
         "atomic-config-reload",
+        "listener-signed-url-auth",
     ];
     if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
     }
     if runtime.hls.is_some() {
         capabilities.extend([
+            "hls-signed-url-auth",
             "hls-mpeg-ts",
             "hls-mpeg-ts-aac",
             "hls-packed-aac",
@@ -452,6 +497,11 @@ fn server_endpoint(
             mount_access_enabled: config.mounts.values().any(|m| m.access.enabled()),
             config_generation: config.generation,
             config_committed_at: config.committed_at,
+            hls_listener_auth: config
+                .hls_listener_auth
+                .iter()
+                .map(|(path, policy)| (path.clone(), policy.info()))
+                .collect(),
             capabilities,
             limits: AdmissionLimits {
                 max_connections: runtime.limits.max_connections,
@@ -477,6 +527,9 @@ fn stats_endpoint(
         .unwrap_or_default();
     let mut relays = RelaySummary {
         configured: config.relays.len(),
+        failovers_total: get(&m.relay_failovers),
+        upstream_failures_total: get(&m.relay_upstream_failures),
+        cycles_exhausted_total: get(&m.relay_cycles_exhausted),
         attempts_total: get(&m.relay_attempts),
         connections_total: get(&m.relay_connections),
         reconnects_total: get(&m.relay_reconnects),
@@ -500,6 +553,38 @@ fn stats_endpoint(
         StatusCode::OK,
         &Stats {
             uptime_ms: uptime,
+            started_since: crate::observability::timestamp(runtime.started_at),
+            state: if runtime.shutdown.is_cancelled() {
+                "shutting_down"
+            } else if runtime.lifecycle.is_draining() {
+                "draining"
+            } else {
+                "accepting"
+            },
+            source_disconnects_total: m.disconnect_totals(true),
+            listener_disconnects_total: m.disconnect_totals(false),
+            source_auth_denials_total: get(&m.source_auth_denials),
+            source_acl_denials_total: get(&m.source_access_denied_ip),
+            source_conflicts_total: get(&m.source_conflicts),
+            listener_acl_denials_total: get(&m.listener_access_denied_ip)
+                .saturating_add(get(&m.listener_access_denied_geo))
+                .saturating_add(get(&m.listener_access_denied_user_agent)),
+            listener_signed_auth_denials_total: get(&m.listener_signed_auth_denied),
+            hls_signed_auth_denials_total: get(&m.hls_signed_auth_denied),
+            listener_body_bytes_sent_total: get(&m.bytes_served),
+            listener_media_bytes_sent_total: get(&m.audio_bytes_served),
+            listener_icy_bytes_sent_total: get(&m.icy_bytes_served),
+            hls_ingest_bytes_total: get(&m.hls_ingest_bytes),
+            hls_body_bytes_sent_total: get(&m.hls_bytes_served),
+            hls_initializations_accepted_total: get(&m.hls_initializations),
+            hls_segments_accepted_total: get(&m.hls_segments),
+            hls_publications_total: get(&m.hls_publications),
+            hls_rejections_total: get(&m.hls_rejections),
+            hls_get_responses_total: get(&m.hls_get_responses),
+            hls_head_responses_total: get(&m.hls_head_responses),
+            hls_partial_responses_total: get(&m.hls_partial_responses),
+            hls_not_modified_responses_total: get(&m.hls_not_modified_responses),
+            hls_range_rejections_total: get(&m.hls_range_rejections),
             configured_mounts: runtime.mounts.len(),
             active_mounts: get(&m.active_sources),
             active_sources: get(&m.active_sources),
@@ -748,9 +833,15 @@ fn mount_snapshot(
         .mounts
         .get(&mount.path)
         .ok_or(Error::StateUnavailable)?;
+    info.listener_auth = settings.listener_auth.info();
     info.access = settings.access.info();
     info.source_access = settings.source_access.info();
     info.fallback = settings.fallback.clone();
+    info.relay = config
+        .relays
+        .get(&mount.path)
+        .map(|r| r.snapshot())
+        .transpose()?;
     Ok(info)
 }
 
@@ -782,6 +873,7 @@ mod tests {
                 listener_limit: Some(3),
                 access: None,
                 source_access: None,
+                listener_auth: Default::default(),
             }],
             ..Config::default()
         })?

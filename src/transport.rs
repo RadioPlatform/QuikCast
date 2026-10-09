@@ -115,21 +115,17 @@ impl WriteProgress {
                 }
             }
         }
-        self.bytes.fetch_add(body as u64, Ordering::Relaxed);
+        crate::observability::add(&self.bytes, body as u64);
         if let Ok(counter) = self.mount_bytes.lock()
             && let Some(counter) = counter.as_ref()
         {
-            counter.fetch_add(body as u64, Ordering::Relaxed);
+            crate::observability::add(counter, body as u64);
         }
         if self.hls.load(Ordering::Relaxed) {
-            self.metrics
-                .hls_bytes_served
-                .fetch_add(body as u64, Ordering::Relaxed);
+            crate::observability::add(&self.metrics.hls_bytes_served, body as u64);
             return;
         }
-        self.metrics
-            .bytes_served
-            .fetch_add(body as u64, Ordering::Relaxed);
+        crate::observability::add(&self.metrics.bytes_served, body as u64);
         // The flush gate permits one body frame at a time. Its producer supplies
         // the frame kind; no audio or metadata protocol parser is duplicated here.
         let counter = if self.gate.metadata.load(Ordering::Acquire) {
@@ -137,7 +133,7 @@ impl WriteProgress {
         } else {
             &self.metrics.audio_bytes_served
         };
-        counter.fetch_add(body as u64, Ordering::Relaxed);
+        crate::observability::add(counter, body as u64);
     }
 }
 

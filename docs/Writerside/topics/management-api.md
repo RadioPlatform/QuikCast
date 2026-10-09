@@ -1051,3 +1051,9 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 ## Source IP access inspection
 
 Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See [Source ingest IP access control](configuration.md#source-ingest-ip-access-control) for policy, proxy resolution and protocol ordering.
+
+## Signed listener URL authentication
+
+See [signed expiring listener URLs](signed-listener-urls.md) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.
+
+See [Operational stats and observability](observability.md) for additive fields, exact byte semantics, reason enums and the complete metric inventory.

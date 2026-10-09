@@ -1,6 +1,6 @@
 # Quikcast configuration guide
 
-Checked against the working-tree implementation on **2026-10-08**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload, ordered sticky relay failover and generalized HLS audio objects added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
+Checked against the working-tree implementation on **2026-10-09**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload, ordered sticky relay failover generalized HLS audio objects and signed listener URLs added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
 
 Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
 
@@ -1458,8 +1458,12 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Relay DNS/driver/address-count bounds, hostname/certificate validation and response framing rules: [relay contract](continuous-relays.md).
 - HLS description/upload/retention rules: [typed HLS contract](milestone-6.md).
 
-No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-HLS access tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, HLS Range support, fMP4/LL-HLS/encryption/disk persistence, or a web administration UI.
+No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, LL-HLS/encryption/disk persistence, or a web administration UI.
 
 Source station/track metadata, HLS rendition descriptions, runtime stop/drain commands, TLS proxy configuration and OS/service-manager limits live in their respective producer/control/deployment interfaces. Do not put invented equivalents into TOML: unknown fields reject startup.
 
 Configuration documentation does not change feature acceptance or validate production capacity. Review actual clients/deployment and current build evidence separately using the [manual validation checklist](manual-validation.md).
+
+## Signed listener URL authentication
+
+See [signed expiring listener URLs](signed-listener-urls.md) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.

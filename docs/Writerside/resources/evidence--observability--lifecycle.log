@@ -1,0 +1,11 @@
+2026-10-09T01:17:02.195696Z  INFO quikcast::mounts: source closed mount=/relay source_id=1 bytes_received=8192 disconnect_reason="source_disconnected" connection_duration_ms=84
+2026-10-09T01:17:02.195805Z  INFO quikcast::relay: relay failing over mount=/relay upstream_index=0 next_upstream_index=1 failure_reason="upstream_eof"
+2026-10-09T01:17:02.275455Z  INFO quikcast::mounts: source closed mount=/radio source_id=1 bytes_received=4096 disconnect_reason="source_disconnected" connection_duration_ms=139
+2026-10-09T01:17:02.275526Z DEBUG quikcast::mounts: listener closed mount=/radio requested_mount=/radio serving_mount=/radio listener_id=9f09c4fe759c4b017793b5e5d16a3a73 source_id=1 bytes_sent=4096 disconnect_reason="source_disconnected" connection_duration_ms=138
+2026-10-09T01:17:02.275522Z DEBUG quikcast::mounts: listener closed mount=/radio requested_mount=/radio serving_mount=/radio listener_id=c077910b18ef4332fc27f1318e79b77d source_id=1 bytes_sent=4096 disconnect_reason="source_disconnected" connection_duration_ms=137
+2026-10-09T01:17:02.275510Z DEBUG quikcast::mounts: listener closed mount=/radio requested_mount=/main serving_mount=/radio listener_id=2b2b35fd84661e65bdd1bfcf75ecb98e source_id=1 bytes_sent=4096 disconnect_reason="source_disconnected" connection_duration_ms=135
+2026-10-09T01:17:02.441015Z DEBUG quikcast::mounts: listener closed mount=/slow requested_mount=/slow serving_mount=/slow listener_id=3ff0bf7bcd2af9dc33d57773097f963a source_id=1 bytes_sent=0 disconnect_reason="slow_consumer" connection_duration_ms=160
+2026-10-09T01:17:03.405917Z  INFO quikcast::mounts: source closed mount=/radio source_id=2 bytes_received=8192 disconnect_reason="source_disconnected" connection_duration_ms=1128
+2026-10-09T01:17:03.406043Z  INFO quikcast::mounts: source closed mount=/relay source_id=2 bytes_received=114688 disconnect_reason="source_disconnected" connection_duration_ms=1209
+2026-10-09T01:17:03.407006Z  INFO quikcast::mounts: source closed mount=/slow source_id=1 bytes_received=14958592 disconnect_reason="shutdown" connection_duration_ms=1126
+2026-10-09T01:17:03.407176Z  INFO quikcast::server: server shutdown complete source_bytes_received=15093760 listener_bytes_sent=12288 hls_bytes_sent=24661

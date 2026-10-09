@@ -6,6 +6,7 @@ pub(crate) const PLAYLIST_CAP: usize = 256 * 1024;
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HlsConfig {
+    pub listener_auth: std::collections::BTreeMap<String, crate::config::ListenerAuthConfig>,
     pub username: String,
     pub secret: Option<String>,
     pub secret_file: Option<PathBuf>,
@@ -23,6 +24,7 @@ impl Default for HlsConfig {
     fn default() -> Self {
         Self {
             username: "hls".into(),
+            listener_auth: Default::default(),
             secret: None,
             secret_file: None,
             max_streams: 16,
@@ -48,6 +50,7 @@ impl HlsConfig {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         }
         .credential()
     }

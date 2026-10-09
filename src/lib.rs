@@ -2,6 +2,7 @@ pub mod config;
 pub mod error;
 pub mod logging;
 pub mod metrics;
+mod observability;
 pub mod server;
 
 mod auth;
@@ -27,3 +28,5 @@ mod access;
 
 mod reload;
 mod source_access;
+
+mod listener_auth;

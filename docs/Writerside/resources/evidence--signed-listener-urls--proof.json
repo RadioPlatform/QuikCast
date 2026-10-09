@@ -1,0 +1,30 @@
+{
+  "date_utc": "2026-10-09T00:35:53Z",
+  "binary_sha256": "542362677b978502859540478b1d0ed0fb7c92933930a43c7210c14d8fe2e00e",
+  "continuous": {
+    "before_expiry_bytes": 4096,
+    "after_expiry_bytes": 4096,
+    "after_rotation_bytes": 4096,
+    "missing_and_expired_status": 403,
+    "rotation_new_key_status": 200,
+    "rotation_old_key_status": 403,
+    "failed_reload_preserved_key": true
+  },
+  "hls": {
+    "format": "fmp4-aac",
+    "media_bytes": 24651,
+    "init_bytes": 765,
+    "master_and_map_query_propagation": true,
+    "range_status": 206,
+    "conditional_status": 304,
+    "unsigned_conditional_status": 403,
+    "expired_child_status": 403,
+    "protected_cache_control": "private, no-store"
+  },
+  "logging": {
+    "query_tokens_absent_at_trace_level": true,
+    "captured_lines": 36,
+    "secret_contents_absent": true
+  },
+  "daemon_exit": 0
+}

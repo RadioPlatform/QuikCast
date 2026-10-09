@@ -1382,3 +1382,374 @@ async fn playlist_conditional_publication_and_range_ignorance() -> Result {
     );
     server.stop().await
 }
+
+#[path = "support/signed.rs"]
+mod signed;
+#[tokio::test]
+async fn signed_hls_all_modes_scope_propagation_range_and_conditional() -> Result {
+    let key = signed::KeyFile::new()?;
+    let mut c = config();
+    for name in ["ts", "aac", "mp3", "fmp4aac", "fmp4flac"] {
+        c.hls
+            .as_mut()
+            .ok_or("hls")?
+            .listener_auth
+            .insert(format!("/hls/{name}"), key.config());
+    }
+    let server = Harness::start(c).await?;
+    for (name, format, codec, mime, ext, init, media) in [
+        ("ts", None, "mp4a.40.2", "video/mp2t", "ts", None, TS),
+        (
+            "aac",
+            Some("packed-aac"),
+            "mp4a.40.2",
+            "audio/aac",
+            "aac",
+            None,
+            AAC,
+        ),
+        (
+            "mp3",
+            Some("packed-mp3"),
+            "mp4a.40.34",
+            "audio/mpeg",
+            "mp3",
+            None,
+            MP3,
+        ),
+        (
+            "fmp4aac",
+            Some("fmp4"),
+            "mp4a.40.2",
+            "audio/mp4",
+            "m4s",
+            Some(AAC_INIT),
+            AAC_MEDIA,
+        ),
+        (
+            "fmp4flac",
+            Some("fmp4"),
+            "fLaC",
+            "audio/mp4",
+            "m4s",
+            Some(FLAC_INIT),
+            FLAC_MEDIA,
+        ),
+    ] {
+        let (path, g, r) = server.rendition(name, format, codec).await?;
+        if let Some(init) = init {
+            assert_eq!(
+                server
+                    .produce(
+                        "PUT",
+                        &format!("{path}/initializations/1"),
+                        Some(g),
+                        Some(r),
+                        mime,
+                        "",
+                        init
+                    )
+                    .await?
+                    .status,
+                201
+            );
+        }
+        let extra = format!(
+            "X-Hls-Duration-Ms: 2000\r\n{}",
+            if init.is_some() {
+                "X-Hls-Initialization: 1\r\n"
+            } else {
+                ""
+            }
+        );
+        assert_eq!(
+            server
+                .produce(
+                    "PUT",
+                    &format!("{path}/segments/0"),
+                    Some(g),
+                    Some(r),
+                    mime,
+                    &extra,
+                    media
+                )
+                .await?
+                .status,
+            201
+        );
+        let mut publication = serde_json::json!({"expected_revision":0,"segments":[{"sequence":0,"duration_ms":2000}],"end":true});
+        if init.is_some() {
+            publication["initialization"] = 1.into();
+        }
+        assert_eq!(
+            server
+                .produce(
+                    "PUT",
+                    &format!("{path}/publication"),
+                    Some(g),
+                    Some(r),
+                    "application/json",
+                    "",
+                    &serde_json::to_vec(&publication)?
+                )
+                .await?
+                .status,
+            200
+        );
+        let master = serde_json::json!({"expected_revision":0,"renditions":["audio"]});
+        assert_eq!(
+            server
+                .produce(
+                    "PUT",
+                    &format!("/internal/v1/hls/streams/{name}/master"),
+                    Some(g),
+                    None,
+                    "application/json",
+                    "",
+                    &serde_json::to_vec(&master)?
+                )
+                .await?
+                .status,
+            200
+        );
+        let q = signed::query(signed::KEY, &format!("/hls/{name}"), signed::now()? + 30)?;
+        let wrong = signed::query(signed::KEY, "/hls/other", signed::now()? + 30)?;
+        let mut objects = vec![(format!("/hls/{name}/audio/{r}-0.{ext}"), media)];
+        if let Some(init) = init {
+            objects.push((format!("/hls/{name}/audio/{r}-init-1.mp4"), init));
+        }
+        for (object, bytes) in &objects {
+            let authorized = format!("{object}?{q}");
+            let full = request(server.public, "GET", &authorized, "", &[]).await?;
+            assert_eq!(full.status, 200);
+            assert_eq!(full.body, *bytes);
+            assert!(full.headers.contains("cache-control: private, no-store"));
+            let tag = full
+                .headers
+                .lines()
+                .find_map(|l| l.strip_prefix("etag: "))
+                .ok_or("etag")?;
+            assert_eq!(
+                request(
+                    server.public,
+                    "GET",
+                    &authorized,
+                    "Range: bytes=0-9\r\n",
+                    &[]
+                )
+                .await?
+                .body,
+                &bytes[..10]
+            );
+            assert_eq!(
+                request(
+                    server.public,
+                    "GET",
+                    &authorized,
+                    "Range: bytes=0-9\r\n",
+                    &[]
+                )
+                .await?
+                .status,
+                206
+            );
+            assert_eq!(
+                request(
+                    server.public,
+                    "GET",
+                    &authorized,
+                    &format!("If-None-Match: {tag}\r\n"),
+                    &[]
+                )
+                .await?
+                .status,
+                304
+            );
+            assert_eq!(
+                request(server.public, "HEAD", &authorized, "", &[])
+                    .await?
+                    .status,
+                200
+            );
+            for method in ["GET", "HEAD"] {
+                for query in ["", &wrong] {
+                    let denied = request(
+                        server.public,
+                        method,
+                        &format!("{object}?{query}"),
+                        &format!("Range: bytes=0-9\r\nIf-None-Match: {tag}\r\n"),
+                        &[],
+                    )
+                    .await?;
+                    assert_eq!(denied.status, 403);
+                    if method == "HEAD" {
+                        assert!(denied.body.is_empty());
+                    }
+                }
+            }
+        }
+        for playlist in [
+            format!("/hls/{name}/master.m3u8"),
+            format!("/hls/{name}/audio/index.m3u8"),
+        ] {
+            assert_eq!(
+                request(server.public, "GET", &playlist, "", &[])
+                    .await?
+                    .status,
+                403
+            );
+            let reply = request(
+                server.public,
+                "GET",
+                &format!("{playlist}?{q}&ignored=never-copy"),
+                "",
+                &[],
+            )
+            .await?;
+            assert_eq!(reply.status, 200);
+            let text = String::from_utf8(reply.body)?;
+            assert!(!text.contains("ignored"));
+            for uri in text
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+            {
+                assert!(uri.ends_with(&q));
+            }
+            if init.is_some() && playlist.ends_with("index.m3u8") {
+                assert!(text.contains(&format!("-init-1.mp4?{q}\"")));
+            }
+            let head = request(server.public, "HEAD", &format!("{playlist}?{q}"), "", &[]).await?;
+            assert_eq!(head.status, 200);
+            assert!(head.body.is_empty());
+        }
+    }
+    let status = server.inspect("/api/server").await?;
+    assert_eq!(
+        status["hls_listener_auth"]["/hls/aac"]["type"],
+        "signed_url"
+    );
+    let serialized = serde_json::to_string(&status)?;
+    assert!(!serialized.contains("secret_file"));
+    assert!(!serialized.contains(std::str::from_utf8(signed::KEY)?));
+    let expired = signed::query(signed::KEY, "/hls/aac", signed::now()? - 1)?;
+    assert_eq!(
+        request(
+            server.public,
+            "GET",
+            &format!("/hls/aac/audio/index.m3u8?{expired}"),
+            "If-None-Match: *\r\n",
+            &[]
+        )
+        .await?
+        .status,
+        403
+    );
+    let metrics = request(server.admin, "GET", "/metrics", "", &[]).await?;
+    assert!(String::from_utf8(metrics.body)?.contains("hls_signed_auth_denied_total 39\n"));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn operational_hls_exact_ingest_store_and_response_bytes() -> Result {
+    let server = Harness::start(config()).await?;
+    let (base, generation, rendition) = server
+        .rendition("operational", Some("fmp4"), "mp4a.40.2")
+        .await?;
+    assert_eq!(
+        server
+            .produce(
+                "PUT",
+                &format!("{base}/initializations/1"),
+                Some(generation),
+                Some(rendition),
+                "audio/mp4",
+                "",
+                AAC_INIT
+            )
+            .await?
+            .status,
+        201
+    );
+    assert_eq!(
+        server
+            .produce(
+                "PUT",
+                &format!("{base}/segments/0"),
+                Some(generation),
+                Some(rendition),
+                "audio/mp4",
+                "X-Hls-Duration-Ms: 2000\r\nX-Hls-Initialization: 1\r\n",
+                AAC_MEDIA
+            )
+            .await?
+            .status,
+        201
+    );
+    let publication = serde_json::to_vec(
+        &serde_json::json!({"expected_revision":0,"initialization":1,"segments":[{"sequence":0,"duration_ms":2000}],"end":true}),
+    )?;
+    assert_eq!(
+        server
+            .produce(
+                "PUT",
+                &format!("{base}/publication"),
+                Some(generation),
+                Some(rendition),
+                "application/json",
+                "",
+                &publication
+            )
+            .await?
+            .status,
+        200
+    );
+    let stats = server.inspect("/api/stats").await?;
+    let size = (AAC_INIT.len() + AAC_MEDIA.len()) as u64;
+    assert_eq!(stats["hls_ingest_bytes_total"], size);
+    assert_eq!(stats["hls"]["retained_bytes"], size);
+    assert_eq!(stats["hls"]["object_count"], 2);
+    assert_eq!(stats["hls_initializations_accepted_total"], 1);
+    assert_eq!(stats["hls_segments_accepted_total"], 1);
+    let info = server
+        .inspect("/api/hls/operational/renditions/audio")
+        .await?;
+    assert_eq!(info["playlist_version"], 7);
+    assert_eq!(info["playlist_revision"], 1);
+    assert!(
+        info["last_ingest_since"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z'))
+    );
+    let path = format!("/hls/operational/audio/{rendition}-0.m4s");
+    let full = request(server.public, "GET", &path, "", &[]).await?;
+    assert_eq!(full.body, AAC_MEDIA);
+    let tag = full
+        .headers
+        .lines()
+        .find_map(|s| s.strip_prefix("etag: "))
+        .ok_or("etag")?;
+    let range = request(server.public, "GET", &path, "Range: bytes=3-12\r\n", &[]).await?;
+    assert_eq!(range.status, 206);
+    assert_eq!(range.body, AAC_MEDIA[3..13]);
+    for (method, headers, status) in [
+        ("HEAD", "".to_owned(), 200),
+        ("GET", format!("If-None-Match: {tag}\r\n"), 304),
+        ("GET", "Range: bytes=999999-\r\n".to_owned(), 416),
+    ] {
+        let response = request(server.public, method, &path, &headers, &[]).await?;
+        assert_eq!(response.status, status);
+        assert!(response.body.is_empty());
+    }
+    let stats = server.inspect("/api/stats").await?;
+    assert_eq!(
+        stats["hls_body_bytes_sent_total"],
+        (AAC_MEDIA.len() + 10) as u64
+    );
+    assert_eq!(stats["hls_get_responses_total"], 4);
+    assert_eq!(stats["hls_head_responses_total"], 1);
+    assert_eq!(stats["hls_partial_responses_total"], 1);
+    assert_eq!(stats["hls_not_modified_responses_total"], 1);
+    assert_eq!(stats["hls_range_rejections_total"], 1);
+    assert_eq!(stats["hls_ingest_bytes_total"], size);
+    server.stop().await
+}

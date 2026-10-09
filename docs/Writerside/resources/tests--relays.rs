@@ -136,6 +136,7 @@ fn config(url: String) -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         })
         .collect();
     c.relays = vec![RelayConfig {
@@ -677,6 +678,7 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
         listener_limit: None,
         access: None,
         source_access: None,
+        listener_auth: Default::default(),
     });
     let server = Harness::start(settings).await?;
     upstream.accepted().await?;
@@ -798,6 +800,14 @@ async fn failover_runtime_generation_sticky_backup_later_candidate_and_reconnect
     b.accepted().await?;
     let second = selected(&server, 1).await?;
     assert_ne!(first["generation"], second["generation"]);
+    assert!(
+        second["connected_since"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z'))
+    );
+    assert_eq!(second["failovers_total"], 1);
+    assert_eq!(second["upstream_failures_total"], 1);
+    assert_eq!(second["last_failure"], "upstream_eof");
     let mut tail = Vec::new();
     timeout(Duration::from_secs(2), old.read_to_end(&mut tail)).await??;
     assert!(tail.is_empty());
@@ -905,6 +915,17 @@ async fn failover_exhausted_cycle_backs_off_then_restarts_primary() -> Result {
     let second = server.state("backoff").await?;
     assert_eq!(second["attempt_cycle"], 2);
     assert_eq!(second["attempts_total"], 6);
+    assert_eq!(second["cycles_exhausted_total"], 2);
+    assert_eq!(second["upstream_failures_total"], 6);
+    assert!(
+        second["backoff_until"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z'))
+    );
+    assert_eq!(
+        relay_metric(&server, "relay_cycles_exhausted_total").await?,
+        2
+    );
     assert_eq!(second["retry_delay_ms"], 1000);
     assert_eq!(relay_metric(&server, "relay_failovers_total").await?, 4);
     assert_eq!(

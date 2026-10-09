@@ -30,10 +30,7 @@ pub(crate) fn admit(
     let mount = runtime.mounts.get(&head.path).ok_or(Error::NotFound)?;
     let settings = config.mounts.get(&head.path).ok_or(Error::NotFound)?;
     if let Err(reason) = settings.source_access.evaluate(head.connection.client_ip) {
-        runtime
-            .metrics
-            .source_access_denied_ip
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::observability::add(&runtime.metrics.source_access_denied_ip, 1);
         tracing::debug!(mount = %head.path, ?reason, "source access rejected");
         return Err(Error::SourceAccessDenied);
     }
@@ -41,9 +38,11 @@ pub(crate) fn admit(
     let authenticated = settings.credential.accepts(head.headers.get(AUTHORIZATION));
     runtime.metrics.auth_duration(start.elapsed());
     if !authenticated {
+        crate::observability::add(&runtime.metrics.source_auth_denials, 1);
         return Err(Error::Unauthorized);
     }
     if config.relays.contains_key(&head.path) {
+        crate::observability::add(&runtime.metrics.source_conflicts, 1);
         return Err(Error::DuplicateSource);
     }
     let content_type = head.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -53,7 +52,11 @@ pub(crate) fn admit(
     let mut metadata = SourceMetadata::from_headers(&head.headers)?;
     metadata.media = media;
     metadata.connection = head.connection.clone();
-    mount.claim(metadata)
+    mount.claim(metadata).inspect_err(|error| {
+        if matches!(error, Error::DuplicateSource) {
+            crate::observability::add(&runtime.metrics.source_conflicts, 1);
+        }
+    })
 }
 
 fn publish(lease: &mut SourceLease, data: &[u8], runtime: &Runtime) -> Result<(), Error> {

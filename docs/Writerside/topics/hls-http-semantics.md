@@ -74,3 +74,7 @@ curl -H 'Range: bytes=0-99' http://127.0.0.1:8000/hls/radio/audio/GENERATION-100
 curl -H 'Range: bytes=-100' http://127.0.0.1:8000/hls/radio/audio/GENERATION-100.m4s
 curl -H 'If-None-Match: "GENERATION-100"' http://127.0.0.1:8000/hls/radio/audio/GENERATION-100.m4s
 ```
+
+## Signed listener URL authentication
+
+See [signed expiring listener URLs](signed-listener-urls.md) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.

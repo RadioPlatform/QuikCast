@@ -118,6 +118,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         }
     }
     #[test]

@@ -9,11 +9,14 @@ use std::{
 // Atomics and a bounded Prometheus snapshot suffice for this slice; no exporter task/queue.
 #[derive(Default)]
 pub struct Metrics {
+    clock: ProcessClock,
     pub(crate) config_reload_attempts: AtomicU64,
     pub(crate) config_reload_successes: AtomicU64,
     pub(crate) config_reload_failures: AtomicU64,
     pub(crate) config_generation: AtomicU64,
     pub(crate) source_access_denied_ip: AtomicU64,
+    pub(crate) listener_signed_auth_denied: AtomicU64,
+    pub(crate) hls_signed_auth_denied: AtomicU64,
     pub(crate) listener_access_denied_ip: AtomicU64,
     pub(crate) listener_access_denied_geo: AtomicU64,
     pub(crate) listener_access_denied_user_agent: AtomicU64,
@@ -53,11 +56,30 @@ pub struct Metrics {
     pub(crate) log_dropped: AtomicU64,
     pub(crate) admission_rejections: AtomicU64,
     pub(crate) drain_rejections: AtomicU64,
+    pub(crate) relay_cycles_exhausted: AtomicU64,
+    pub(crate) source_auth_denials: AtomicU64,
+    pub(crate) source_conflicts: AtomicU64,
+    pub(crate) hls_ingest_bytes: AtomicU64,
+    pub(crate) hls_initializations: AtomicU64,
+    pub(crate) hls_objects: AtomicU64,
+    pub(crate) hls_stored_bytes: AtomicU64,
+    pub(crate) hls_get_responses: AtomicU64,
+    pub(crate) hls_head_responses: AtomicU64,
+    pub(crate) hls_partial_responses: AtomicU64,
+    pub(crate) hls_not_modified_responses: AtomicU64,
+    pub(crate) hls_range_rejections: AtomicU64,
     listener_reasons: [AtomicU64; 9],
     source_reasons: [AtomicU64; 9],
     auth_buckets: [AtomicU64; 7],
     auth_count: AtomicU64,
     auth_sum_us: AtomicU64,
+}
+
+struct ProcessClock(std::time::Instant);
+impl Default for ProcessClock {
+    fn default() -> Self {
+        Self(std::time::Instant::now())
+    }
 }
 
 impl Metrics {
@@ -66,15 +88,15 @@ impl Metrics {
         if matches!(error, Error::SourceAccessDenied) {
             return;
         }
-        self.errors.fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&self.errors, 1);
         if matches!(error, Error::ServerDraining) {
-            self.drain_rejections.fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&self.drain_rejections, 1);
         }
         if matches!(error, Error::Unauthorized) {
-            self.authentication_failures.fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&self.authentication_failures, 1);
         }
         if matches!(error, Error::HlsConflict) {
-            self.hls_conflicts.fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&self.hls_conflicts, 1);
         }
         if matches!(
             error,
@@ -84,16 +106,16 @@ impl Metrics {
                 | Error::DuplicateSource
                 | Error::Unauthorized
         ) {
-            self.admission_rejections.fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&self.admission_rejections, 1);
         }
     }
     pub(crate) fn listener_closed(&self, reason: DisconnectReason) {
         self.active_listeners.fetch_sub(1, Ordering::Relaxed);
-        self.listener_reasons[reason as usize].fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&self.listener_reasons[reason as usize], 1);
     }
     pub(crate) fn source_closed(&self, reason: DisconnectReason) {
         self.active_sources.fetch_sub(1, Ordering::Relaxed);
-        self.source_reasons[reason as usize].fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&self.source_reasons[reason as usize], 1);
     }
     pub(crate) fn auth_duration(&self, duration: Duration) {
         let us = u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
@@ -102,20 +124,91 @@ impl Metrics {
             .enumerate()
         {
             if us <= *upper {
-                self.auth_buckets[index].fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&self.auth_buckets[index], 1);
                 break;
             }
         }
-        self.auth_count.fetch_add(1, Ordering::Relaxed);
-        self.auth_sum_us.fetch_add(us, Ordering::Relaxed);
+        crate::observability::add(&self.auth_count, 1);
+        crate::observability::add(&self.auth_sum_us, us);
     }
     pub(crate) fn slow_consumers(&self) -> u64 {
         self.listener_reasons[DisconnectReason::SlowConsumer as usize].load(Ordering::Relaxed)
     }
+    pub(crate) fn disconnect_totals(
+        &self,
+        source: bool,
+    ) -> std::collections::BTreeMap<&'static str, u64> {
+        let reasons = if source {
+            &self.source_reasons
+        } else {
+            &self.listener_reasons
+        };
+        DisconnectReason::ALL
+            .into_iter()
+            .map(|r| (r.label(), reasons[r as usize].load(Ordering::Relaxed)))
+            .collect()
+    }
     pub fn render(&self, ready: bool) -> String {
         let get = |value: &AtomicU64| value.load(Ordering::Relaxed);
-        let mut out = String::with_capacity(4096);
+        let mut out = String::with_capacity(8192);
+        let _ = writeln!(
+            out,
+            "# HELP uptime_seconds Monotonic runtime uptime in seconds.\n# TYPE uptime_seconds gauge\nuptime_seconds {}",
+            self.clock.0.elapsed().as_secs_f64()
+        );
         for (name, value, kind) in [
+            (
+                "relay_cycles_exhausted_total",
+                get(&self.relay_cycles_exhausted),
+                "counter",
+            ),
+            (
+                "source_auth_denials_total",
+                get(&self.source_auth_denials),
+                "counter",
+            ),
+            (
+                "source_conflicts_total",
+                get(&self.source_conflicts),
+                "counter",
+            ),
+            (
+                "hls_ingest_bytes_total",
+                get(&self.hls_ingest_bytes),
+                "counter",
+            ),
+            (
+                "hls_initializations_accepted_total",
+                get(&self.hls_initializations),
+                "counter",
+            ),
+            ("hls_stored_objects", get(&self.hls_objects), "gauge"),
+            ("hls_stored_bytes", get(&self.hls_stored_bytes), "gauge"),
+            (
+                "hls_get_responses_total",
+                get(&self.hls_get_responses),
+                "counter",
+            ),
+            (
+                "hls_head_responses_total",
+                get(&self.hls_head_responses),
+                "counter",
+            ),
+            (
+                "hls_partial_responses_total",
+                get(&self.hls_partial_responses),
+                "counter",
+            ),
+            (
+                "hls_not_modified_responses_total",
+                get(&self.hls_not_modified_responses),
+                "counter",
+            ),
+            (
+                "hls_range_rejections_total",
+                get(&self.hls_range_rejections),
+                "counter",
+            ),
             (
                 "config_reload_attempts_total",
                 get(&self.config_reload_attempts),
@@ -135,6 +228,16 @@ impl Metrics {
             (
                 "source_access_denied_ip_total",
                 get(&self.source_access_denied_ip),
+                "counter",
+            ),
+            (
+                "listener_signed_auth_denied_total",
+                get(&self.listener_signed_auth_denied),
+                "counter",
+            ),
+            (
+                "hls_signed_auth_denied_total",
+                get(&self.hls_signed_auth_denied),
                 "counter",
             ),
             (
@@ -271,13 +374,20 @@ impl Metrics {
                 "counter",
             ),
         ] {
-            let _ = writeln!(out, "# TYPE {name} {kind}\n{name} {value}");
+            let help = name.replace('_', " ");
+            let _ = writeln!(
+                out,
+                "# HELP {name} Runtime {help}.\n# TYPE {name} {kind}\n{name} {value}"
+            );
         }
         for (name, reasons) in [
             ("listeners_disconnected_total", &self.listener_reasons),
             ("source_disconnects_total", &self.source_reasons),
         ] {
-            let _ = writeln!(out, "# TYPE {name} counter");
+            let _ = writeln!(
+                out,
+                "# HELP {name} Closed lifecycle events by bounded reason.\n# TYPE {name} counter"
+            );
             for reason in DisconnectReason::ALL {
                 let _ = writeln!(
                     out,
@@ -287,13 +397,16 @@ impl Metrics {
                 );
             }
         }
-        let _ = writeln!(out, "# TYPE source_auth_duration_seconds histogram");
-        let mut cumulative = 0;
+        let _ = writeln!(
+            out,
+            "# HELP source_auth_duration_seconds Source credential evaluation duration.\n# TYPE source_auth_duration_seconds histogram"
+        );
+        let mut cumulative = 0_u64;
         for (index, label) in ["0.0001", "0.0005", "0.001", "0.005", "0.01", "0.05", "0.1"]
             .iter()
             .enumerate()
         {
-            cumulative += get(&self.auth_buckets[index]);
+            cumulative = cumulative.saturating_add(get(&self.auth_buckets[index]));
             let _ = writeln!(
                 out,
                 "source_auth_duration_seconds_bucket{{le=\"{label}\"}} {cumulative}"
@@ -307,5 +420,31 @@ impl Metrics {
             get(&self.auth_sum_us) as f64 / 1_000_000.0
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fixed_inventory_and_bounded_reason_labels_survive_saturation() {
+        let metrics = Metrics::default();
+        metrics.auth_buckets[0].store(u64::MAX, Ordering::Relaxed);
+        metrics.auth_buckets[1].store(1, Ordering::Relaxed);
+        let text = metrics.render(true);
+        assert!(
+            text.contains(
+                "source_auth_duration_seconds_bucket{le=\"0.0005\"} 18446744073709551615"
+            )
+        );
+        for line in text.lines().filter(|line| line.contains('{')) {
+            assert!(line.contains("{reason=") || line.contains("{le="));
+        }
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("# TYPE "))
+                .count(),
+            60
+        );
     }
 }

@@ -8,6 +8,7 @@ pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
+pub use crate::listener_auth::ListenerAuthConfig;
 pub use crate::relay::config::{RelayConfig, UpstreamConfig};
 pub use crate::source_access::SourceAccessConfig;
 
@@ -88,6 +89,8 @@ impl Default for Limits {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MountConfig {
+    #[serde(default)]
+    pub listener_auth: ListenerAuthConfig,
     pub path: String,
     /// Canonical configured continuous mount used when this mount is unavailable.
     pub fallback: Option<String>,
@@ -121,9 +124,15 @@ impl Config {
         let mut config: Self = toml::from_str(text)?;
         if let Some(parent) = path.parent() {
             for mount in &mut config.mounts {
+                mount.listener_auth.resolve(parent);
                 if let Some(file) = &mut mount.secret_file {
                     *file = parent.join(&*file);
                 }
+            }
+        }
+        if let (Some(parent), Some(hls)) = (path.parent(), &mut config.hls) {
+            for auth in hls.listener_auth.values_mut() {
+                auth.resolve(parent);
             }
         }
         if let (Some(parent), Some(hls)) = (path.parent(), &mut config.hls)
@@ -317,6 +326,7 @@ mod tests {
                 listener_limit: None,
                 access: None,
                 source_access: None,
+                listener_auth: Default::default(),
             }],
             ..Config::default()
         }
@@ -333,6 +343,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         });
         config.validate()?;
         for limit in [0, 41, 256 * 1024 + 1, usize::MAX] {
@@ -369,6 +380,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         });
         assert!(config.validate().is_err());
         config.mounts.pop();

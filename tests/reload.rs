@@ -713,3 +713,71 @@ async fn failover_reload_invalid_append_remove_and_secret_rotation_are_atomic() 
     timeout(Duration::from_secs(3), c_task).await???;
     server.stop().await
 }
+
+#[path = "support/signed.rs"]
+mod signed;
+#[tokio::test]
+async fn signed_secret_same_path_rotation_and_failed_reload_preserve_live_sessions() -> Result {
+    let files = Files::new()?;
+    let key = signed::KeyFile::new()?;
+    std::fs::copy(&key.0, files.0.join("listener"))?;
+    let original = config("[hls]\nsecret_file='hls'\n[hls.listener_auth.\"/hls/private\"]\ntype='signed_url'\nsecret_file='listener'\nmax_ttl_seconds=100").replace("path='/radio'\nsecret_file='source'","path='/radio'\nsecret_file='source'\n[mounts.listener_auth]\ntype='signed_url'\nsecret_file='listener'\nmax_ttl_seconds=100");
+    files.write(&original)?;
+    let server = Harness::start(&files).await?;
+    let mut producer = source(server.public, SECRET).await?;
+    let expires = signed::now()? + 30;
+    let a = signed::query(signed::KEY, "/radio", expires)?;
+    let mut player = TcpStream::connect(server.public).await?;
+    player
+        .write_all(format!("GET /radio?{a} HTTP/1.0\r\n\r\n").as_bytes())
+        .await?;
+    assert_eq!(status(&head(&mut player).await?)?, 200);
+    let rotated = b"rotated-signing-key-0123456789abcdef";
+    std::fs::write(files.0.join("listener"), rotated)?;
+    assert_eq!(server.reload.reload().await?, 2);
+    let b = signed::query(rotated, "/radio", expires)?;
+    for (query, expected) in [(&a, 403), (&b, 200)] {
+        let reply = request(
+            server.public,
+            format!("HEAD /radio?{query} HTTP/1.0\r\n\r\n"),
+        )
+        .await?;
+        assert_eq!(status(&reply)?, expected);
+    }
+    let hls_a = signed::query(signed::KEY, "/hls/private", expires)?;
+    let hls_b = signed::query(rotated, "/hls/private", expires)?;
+    for (query, expected) in [(&hls_a, 403), (&hls_b, 404)] {
+        assert_eq!(
+            status(
+                &request(
+                    server.public,
+                    format!("GET /hls/private/audio/index.m3u8?{query} HTTP/1.0\r\n\r\n")
+                )
+                .await?
+            )?,
+            expected
+        );
+    }
+    for invalid in [Vec::new(), vec![b'x'; 31], vec![b'x'; 4097]] {
+        std::fs::write(files.0.join("listener"), invalid)?;
+        assert!(server.reload.reload().await.is_err());
+        assert_eq!(server.reload.generation(), 2);
+        assert_eq!(
+            status(&request(server.public, format!("HEAD /radio?{b} HTTP/1.0\r\n\r\n")).await?)?,
+            200
+        );
+    }
+    std::fs::remove_file(files.0.join("listener"))?;
+    assert!(server.reload.reload().await.is_err());
+    producer.write_all(&AUDIO[..4096]).await?;
+    let mut audio = [0; 4096];
+    timeout(Duration::from_secs(2), player.read_exact(&mut audio)).await??;
+    assert_eq!(&audio, &AUDIO[..4096]);
+    let info = server.api("GET", "/api/mounts/radio", TOKEN).await?;
+    assert_eq!(info.1["listener_auth"]["type"], "signed_url");
+    assert_eq!(info.1["listener_auth"]["max_ttl_seconds"], 100);
+    assert!(!serde_json::to_string(&info.1)?.contains("secret_file"));
+    drop(player);
+    drop(producer);
+    server.stop().await
+}

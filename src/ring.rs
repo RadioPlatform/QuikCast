@@ -40,6 +40,7 @@ pub(crate) struct Ring {
     capacity_bytes: usize,
     capacity_entries: usize,
     retained: usize,
+    accepted: u64,
     next: u64,
     closed: bool,
     total: u64,
@@ -63,7 +64,26 @@ pub(crate) enum Read {
     Lagged,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct RingInfo {
+    pub chunks: usize,
+    pub retained_bytes: usize,
+    pub oldest_sequence: Option<u64>,
+    pub latest_sequence: Option<u64>,
+}
+
 impl Ring {
+    pub(crate) fn accepted_bytes(&self) -> u64 {
+        self.accepted
+    }
+    pub(crate) fn snapshot(&self) -> RingInfo {
+        RingInfo {
+            chunks: self.entries.len(),
+            retained_bytes: self.retained,
+            oldest_sequence: self.entries.front().map(|e| e.sequence),
+            latest_sequence: self.entries.back().map(|e| e.sequence),
+        }
+    }
     pub(crate) fn new(bytes: usize, entries: usize) -> Result<Self, Error> {
         let mut queue = VecDeque::new();
         queue
@@ -77,6 +97,7 @@ impl Ring {
             capacity_bytes: bytes,
             capacity_entries: entries,
             retained: 0,
+            accepted: 0,
             next: 0,
             closed: false,
             total: 0,
@@ -148,9 +169,8 @@ impl Ring {
                 if self.initialization.is_some() {
                     return Err(Error::MalformedMedia);
                 }
-                metrics
-                    .bytes_ingested
-                    .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                crate::observability::add(&metrics.bytes_ingested, bytes.len() as u64);
+                self.accepted = self.accepted.saturating_add(bytes.len() as u64);
                 self.initialization = Some(bytes);
             }
             crate::media::flac::Unit::Frame(bytes) => {
@@ -205,6 +225,7 @@ impl Ring {
         self.retained += data.len();
         self.next = next;
         self.total = total;
+        self.accepted = self.accepted.saturating_add(data.len() as u64);
         for (index, byte) in data.iter().enumerate() {
             let markers = self
                 .detector
@@ -215,9 +236,7 @@ impl Ring {
                 self.mark(second);
             }
         }
-        metrics
-            .bytes_ingested
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
+        crate::observability::add(&metrics.bytes_ingested, data.len() as u64);
         Ok(())
     }
     pub(crate) fn join(&self, window: usize) -> Cursor {

@@ -25,6 +25,7 @@ struct Admission {
     next: u64,
     active: Option<(Phase, Arc<Generation>)>,
     closed: bool,
+    last_disconnect_reason: Option<DisconnectReason>,
 }
 
 pub(crate) struct Mount {
@@ -38,7 +39,11 @@ pub(crate) struct Mount {
     limits: Limits,
     metrics: Arc<Metrics>,
     records: Mutex<BTreeMap<String, Arc<ListenerRecord>>>,
-    pub(crate) bytes_ingested: AtomicU64,
+    pub(crate) bytes_ingested: Arc<AtomicU64>,
+    generations_started: AtomicU64,
+    listeners_accepted: AtomicU64,
+    source_disconnects: crate::observability::Disconnects,
+    listener_disconnects: crate::observability::Disconnects,
     pub(crate) bytes_served: Arc<AtomicU64>,
 }
 
@@ -53,6 +58,9 @@ pub(crate) struct Generation {
     connected_at: u64,
     start: Instant,
     bytes_received: AtomicU64,
+    mount_received: Arc<AtomicU64>,
+    active_since: Mutex<Option<(u64, Instant)>>,
+    listeners_accepted: AtomicU64,
     codec: AtomicU8,
     audio_properties: Mutex<Option<crate::media::flac::StreamInfo>>,
     _reservation: OwnedSemaphorePermit,
@@ -74,6 +82,7 @@ impl Mount {
                 next: 0,
                 active: None,
                 closed: false,
+                last_disconnect_reason: None,
             }),
             generations: Arc::new(Semaphore::new(2)),
             listeners: Arc::new(Semaphore::new(if limits.listeners_per_mount == 0 {
@@ -84,7 +93,11 @@ impl Mount {
             limits,
             metrics,
             records: Mutex::new(BTreeMap::new()),
-            bytes_ingested: AtomicU64::new(0),
+            bytes_ingested: Arc::new(AtomicU64::new(0)),
+            generations_started: AtomicU64::new(0),
+            listeners_accepted: AtomicU64::new(0),
+            source_disconnects: Default::default(),
+            listener_disconnects: Default::default(),
             bytes_served: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -130,6 +143,9 @@ impl Mount {
             connected_at: crate::management::unix_ms(),
             start: Instant::now(),
             bytes_received: AtomicU64::new(0),
+            mount_received: self.bytes_ingested.clone(),
+            active_since: Mutex::new(None),
+            listeners_accepted: AtomicU64::new(0),
             codec: AtomicU8::new(0),
             audio_properties: Mutex::new(None),
             _reservation: reservation,
@@ -236,10 +252,10 @@ impl Mount {
                 })
                 .map_err(|_| Error::SequenceExhausted)?;
             records.insert(opaque_id, record.clone());
+            crate::observability::add(&self.listeners_accepted, 1);
+            crate::observability::add(&generation.listeners_accepted, 1);
             if requested_mount != self.path {
-                self.metrics
-                    .fallback_listener_admissions
-                    .fetch_add(1, Ordering::Relaxed);
+                crate::observability::add(&self.metrics.fallback_listener_admissions, 1);
                 tracing::info!(requested_mount, serving_mount=%self.path, generation=generation.id,
                     "fallback listener admitted");
             }
@@ -247,6 +263,7 @@ impl Mount {
         self.metrics
             .active_listeners
             .fetch_add(1, Ordering::Relaxed);
+        tracing::debug!(listener_id=%record.id, requested_mount, serving_mount=%self.path, generation=generation.id, "listener admitted");
         Ok(ListenerLease {
             generation,
             cursor,
@@ -276,6 +293,7 @@ impl Mount {
         };
         Ok(crate::management::MountInfo {
             path: self.path.clone(),
+            listener_auth: crate::listener_auth::Info::None,
             fallback: None,
             access: crate::access::Policy::default().info(),
             source_access: crate::source_access::SourcePolicy::default().info(),
@@ -290,6 +308,25 @@ impl Mount {
             } else {
                 Some(self.limits.listeners_per_mount)
             },
+            effective_listener_limit: if self.limits.listeners_per_mount == 0 {
+                self.limits.max_listeners
+            } else {
+                self.limits.listeners_per_mount
+            },
+            remaining_listener_capacity: self.listeners.available_permits(),
+            source_generations_started_total: self.generations_started.load(Ordering::Relaxed),
+            listeners_accepted_total: self.listeners_accepted.load(Ordering::Relaxed),
+            listeners_accepted_current_generation: state
+                .active
+                .as_ref()
+                .map_or(0, |(_, g)| g.listeners_accepted.load(Ordering::Relaxed)),
+            last_source_disconnect_reason: state
+                .last_disconnect_reason
+                .map(DisconnectReason::label),
+            source_disconnects_total: self.source_disconnects.snapshot(),
+            listener_disconnects_total: self.listener_disconnects.snapshot(),
+            slow_consumer_disconnects_total: self.listener_disconnects.snapshot()["slow_consumer"],
+            relay: None,
             bytes_ingested: self.bytes_ingested.load(Ordering::Relaxed),
             bytes_served: self.bytes_served.load(Ordering::Relaxed),
             state: if state.closed {
@@ -401,9 +438,7 @@ impl Mount {
         if title.1 != block {
             title.0 = title.0.checked_add(1).ok_or(Error::SequenceExhausted)?;
             title.1 = block;
-            self.metrics
-                .metadata_updates
-                .fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&self.metrics.metadata_updates, 1);
         }
         Ok(())
     }
@@ -422,6 +457,10 @@ impl Mount {
 }
 
 impl Generation {
+    fn received(&self, bytes: u64) {
+        crate::observability::add(&self.bytes_received, bytes);
+        crate::observability::add(&self.mount_received, bytes);
+    }
     pub(crate) fn administratively_cancelled(&self) -> bool {
         self.administrative.load(Ordering::Acquire)
     }
@@ -437,7 +476,7 @@ impl Generation {
         if title.1 != block {
             title.0 = title.0.checked_add(1).ok_or(Error::SequenceExhausted)?;
             title.1 = block;
-            metrics.metadata_updates.fetch_add(1, Ordering::Relaxed);
+            crate::observability::add(&metrics.metadata_updates, 1);
         }
         Ok(())
     }
@@ -458,9 +497,21 @@ impl Generation {
             .and_then(|s| s.strip_suffix("';"))
             .unwrap_or("")
             .to_owned();
+        let active_since = *self
+            .active_since
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?;
+        let ring = self
+            .ring
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .snapshot();
         Ok(crate::management::SourceInfo {
             generation: self.id,
             connected_at: self.connected_at,
+            connected_since: active_since.map(|(ms, _)| crate::observability::timestamp(ms)),
+            generation_age_ms: active_since.map(|(_, start)| start.elapsed().as_millis() as u64),
+            ring,
             age_ms: self.start.elapsed().as_millis() as u64,
             connection: self.metadata.connection.clone(),
             content_type: self.metadata.media.content_type(),
@@ -508,10 +559,9 @@ impl Generation {
 
     pub(crate) fn append(&self, data: &[u8], metrics: &Arc<Metrics>) -> Result<(), Error> {
         {
-            self.ring
-                .lock()
-                .map_err(|_| Error::StateUnavailable)?
-                .append(data, metrics)?;
+            let mut ring = self.ring.lock().map_err(|_| Error::StateUnavailable)?;
+            ring.append(data, metrics)?;
+            self.received(data.len() as u64);
         }
         self.changed.send_replace(());
         Ok(())
@@ -528,10 +578,11 @@ impl Generation {
         page: crate::media::ogg::Page<'_>,
         metrics: &Arc<Metrics>,
     ) -> Result<(), Error> {
-        self.ring
-            .lock()
-            .map_err(|_| Error::StateUnavailable)?
-            .ogg_page(page, metrics)?;
+        let mut ring = self.ring.lock().map_err(|_| Error::StateUnavailable)?;
+        let before = ring.accepted_bytes();
+        let result = ring.ogg_page(page, metrics);
+        self.received(ring.accepted_bytes().saturating_sub(before));
+        result?;
         self.changed.send_replace(());
         Ok(())
     }
@@ -546,10 +597,11 @@ impl Generation {
                 .lock()
                 .map_err(|_| Error::StateUnavailable)? = Some(*info);
         }
-        self.ring
-            .lock()
-            .map_err(|_| Error::StateUnavailable)?
-            .flac_unit(unit, metrics)?;
+        let mut ring = self.ring.lock().map_err(|_| Error::StateUnavailable)?;
+        let before = ring.accepted_bytes();
+        let result = ring.flac_unit(unit, metrics);
+        self.received(ring.accepted_bytes().saturating_sub(before));
+        result?;
         self.changed.send_replace(());
         Ok(())
     }
@@ -593,12 +645,6 @@ impl SourceLease {
         metrics: &Arc<Metrics>,
         chunk: usize,
     ) -> Result<(), Error> {
-        self.generation
-            .bytes_received
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
-        self.mount
-            .bytes_ingested
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
         if let Some(flac) = &mut self.flac {
             let generation = &self.generation;
             flac.feed(data, |unit| generation.flac_unit(unit, metrics))
@@ -661,15 +707,19 @@ impl SourceLease {
             }
             _ => return Err(Error::StateUnavailable),
         }
+        *self
+            .generation
+            .active_since
+            .lock()
+            .map_err(|_| Error::StateUnavailable)? =
+            Some((crate::management::unix_ms(), Instant::now()));
+        crate::observability::add(&self.mount.generations_started, 1);
         self.started = true;
         self.mount
             .metrics
             .active_sources
             .fetch_add(1, Ordering::Relaxed);
-        self.mount
-            .metrics
-            .source_connections
-            .fetch_add(1, Ordering::Relaxed);
+        crate::observability::add(&self.mount.metrics.source_connections, 1);
         tracing::info!(mount=%self.mount.path,source_id=self.generation.id,content_type=self.generation.metadata.media.content_type(),codec=self.generation.metadata.media.codec(),"source admitted");
         Ok(())
     }
@@ -678,6 +728,9 @@ impl Drop for SourceLease {
     fn drop(&mut self) {
         // Close this generation only. The conditional release cannot clear a successor.
         if let Ok(mut state) = self.mount.admission.lock() {
+            if self.generation.administrative.load(Ordering::Acquire) {
+                self.reason = DisconnectReason::AdministrativeDisconnect;
+            }
             self.generation.close();
             if state
                 .active
@@ -685,17 +738,22 @@ impl Drop for SourceLease {
                 .is_some_and(|(_, g)| g.id == self.generation.id)
             {
                 state.active = None;
+                if self.started {
+                    state.last_disconnect_reason = Some(self.reason);
+                }
             }
         } else {
+            if self.generation.administrative.load(Ordering::Acquire) {
+                self.reason = DisconnectReason::AdministrativeDisconnect;
+            }
             self.generation.close();
-        }
-        if self.generation.administrative.load(Ordering::Acquire) {
-            self.reason = DisconnectReason::AdministrativeDisconnect;
         }
         if self.started {
             self.mount.metrics.source_closed(self.reason);
+            self.mount.source_disconnects.record(self.reason);
         }
-        tracing::debug!(mount=%self.mount.path,source_id=self.generation.id,
+        tracing::info!(mount=%self.mount.path,source_id=self.generation.id,
+            bytes_received=self.generation.bytes_received.load(Ordering::Relaxed),
             disconnect_reason=self.reason.label(),connection_duration_ms=self.start.elapsed().as_millis(),"source closed");
     }
 }
@@ -740,6 +798,7 @@ impl ListenerRecord {
             serving_mount: mount.to_owned(),
             generation: self.generation,
             connected_at: self.connected_at,
+            connected_since: crate::observability::timestamp(self.connected_at),
             duration_ms: self.start.elapsed().as_millis() as u64,
             connection: self.connection.clone(),
             bytes_sent: self.bytes.load(Ordering::Relaxed),
@@ -763,8 +822,10 @@ impl Drop for ListenerLease {
             DisconnectReason::from_code(self.reason.load(Ordering::Relaxed))
         };
         self.metrics.listener_closed(reason);
+        self.owner.listener_disconnects.record(reason);
         tracing::debug!(mount=%self.mount,requested_mount=%self.record.requested_mount,
             serving_mount=%self.mount,listener_id=%self.record.id,source_id=self.generation.id,
+            bytes_sent=self.record.bytes.load(Ordering::Relaxed),
             disconnect_reason=reason.label(),connection_duration_ms=self.start.elapsed().as_millis(),"listener closed");
     }
 }
@@ -1273,6 +1334,7 @@ mod fallback_race_tests {
                 listener_limit: None,
                 access: None,
                 source_access: None,
+                listener_auth: Default::default(),
             })
             .collect();
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
@@ -1397,6 +1459,117 @@ mod fallback_race_tests {
                 Ok(())
             })?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod operational_tests {
+    use super::*;
+    #[test]
+    fn exact_payload_reconnect_and_listener_reason_totals() -> Result<(), Error> {
+        let metrics = Arc::new(Metrics::default());
+        let mount = Arc::new(Mount::new(
+            "/radio".into(),
+            Limits {
+                join_bytes: 0,
+                ..Limits::default()
+            },
+            metrics.clone(),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        ));
+        let mut source = mount.claim(SourceMetadata::default())?;
+        assert!(
+            mount
+                .snapshot()?
+                .source
+                .ok_or(Error::NotFound)?
+                .connected_since
+                .is_none()
+        );
+        source.start()?;
+        let first = mount.snapshot()?.source.ok_or(Error::NotFound)?;
+        assert!(
+            first
+                .connected_since
+                .as_deref()
+                .is_some_and(|s| s.ends_with('Z'))
+        );
+        source.publish(&[42; 35], &metrics, 8)?;
+        let global = Arc::new(Semaphore::new(2));
+        let listener = mount.listener(&global)?;
+        let snapshot = mount.snapshot()?;
+        assert_eq!(snapshot.source.ok_or(Error::NotFound)?.bytes_received, 35);
+        assert_eq!(snapshot.bytes_ingested, 35);
+        assert_eq!(metrics.bytes_ingested.load(Ordering::Relaxed), 35);
+        assert_eq!(snapshot.listeners_accepted_total, 1);
+        assert_eq!(snapshot.listeners_accepted_current_generation, 1);
+        assert_eq!(
+            snapshot.active_listeners as u64,
+            metrics.active_listeners.load(Ordering::Relaxed)
+        );
+        listener
+            .reason
+            .store(DisconnectReason::SlowConsumer as u8, Ordering::Relaxed);
+        drop(listener);
+        source.reason = DisconnectReason::SourceTimeout;
+        drop(source);
+        let snapshot = mount.snapshot()?;
+        assert_eq!(
+            snapshot.last_source_disconnect_reason,
+            Some("source_timeout")
+        );
+        assert_eq!(snapshot.source_disconnects_total["source_timeout"], 1);
+        assert_eq!(snapshot.listener_disconnects_total["slow_consumer"], 1);
+        assert_eq!(
+            snapshot.slow_consumer_disconnects_total,
+            metrics.slow_consumers()
+        );
+        let mut source = mount.claim(SourceMetadata::default())?;
+        source.start()?;
+        source.publish(&[7; 11], &metrics, 8)?;
+        let snapshot = mount.snapshot()?;
+        let current = snapshot.source.ok_or(Error::NotFound)?;
+        assert!(current.generation > first.generation);
+        assert_eq!(current.bytes_received, 11);
+        assert_eq!(snapshot.bytes_ingested, 46);
+        assert_eq!(metrics.bytes_ingested.load(Ordering::Relaxed), 46);
+        assert_eq!(snapshot.source_generations_started_total, 2);
+        assert_eq!(snapshot.listeners_accepted_current_generation, 0);
+        assert_eq!(snapshot.listeners_accepted_total, 1);
+        assert_eq!(current.ring.retained_bytes, 11);
+        Ok(())
+    }
+    #[test]
+    fn buffered_and_invalid_ogg_input_is_not_accepted_payload() -> Result<(), Error> {
+        let metrics = Arc::new(Metrics::default());
+        let mount = Arc::new(Mount::new(
+            "/ogg".into(),
+            Limits::default(),
+            metrics.clone(),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        ));
+        let mut source = mount.claim(SourceMetadata {
+            media: crate::media::Media::Ogg,
+            ..SourceMetadata::default()
+        })?;
+        source.start()?;
+        let fixture = include_bytes!("../fixtures/ogg-flac/ffmpeg.ogg");
+        source.publish(&fixture[..10], &metrics, 4096)?;
+        assert_eq!(mount.snapshot()?.bytes_ingested, 0);
+        source.publish(&fixture[10..79], &metrics, 4096)?;
+        assert_eq!(mount.snapshot()?.bytes_ingested, 79);
+        assert_eq!(
+            mount
+                .snapshot()?
+                .source
+                .ok_or(Error::NotFound)?
+                .bytes_received,
+            79
+        );
+        assert_eq!(metrics.bytes_ingested.load(Ordering::Relaxed), 79);
+        assert!(source.publish(&[0; 200], &metrics, 4096).is_err());
+        assert_eq!(mount.snapshot()?.bytes_ingested, 79);
         Ok(())
     }
 }

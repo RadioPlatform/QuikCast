@@ -111,3 +111,7 @@ The milestone adds offline evaluator/startup tests and real HTTP tests for IP/UA
 Local manual validation on 2026-10-08 used disposable loopback instances and curl. Thirteen probes checked localhost deny and HEAD, unrestricted audio streaming, blocked/allowed UA values, allowed GB/denied JP/unknown/private fixture addresses, trusted proxy resolution, deny precedence, mapped forwarded IPv4, and ignored forwarding from an untrusted peer. Every expected status matched; each allowed GET received audio. Allowed continuous streams were deliberately stopped with curl's short timeout, so exit 28 is expected for those probes. Raw records are retained locally in `evidence/listener-access/manual.json`; automated output is in `evidence/listener-access/tests.log`.
 
 Continuous encoders can separately use mount-local IP-only `[mounts.source_access]`; see [Source ingest IP access control](configuration.md#source-ingest-ip-access-control). Listener and source policies remain independent.
+
+## Signed listener URL authentication
+
+See [signed expiring listener URLs](signed-listener-urls.md) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.

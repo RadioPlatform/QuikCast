@@ -71,10 +71,7 @@ impl Drop for Record {
         #[cfg(not(unix))]
         let complete = false;
         if self.truncated || !complete {
-            self.sink
-                .metrics
-                .log_dropped
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::observability::add(&self.sink.metrics.log_dropped, 1);
         }
     }
 }

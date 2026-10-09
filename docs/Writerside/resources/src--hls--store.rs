@@ -84,6 +84,7 @@ pub(super) struct RenditionState {
     discontinuity_sequence: u64,
     retained_bytes: u64,
     last_segment_ingest_at: Option<u64>,
+    last_object_ingest_at: Option<u64>,
     last_playlist_publication_at: Option<u64>,
 }
 pub(super) struct Stream {
@@ -142,6 +143,7 @@ impl Hls {
         metrics: Arc<Metrics>,
         lifecycle: Arc<crate::lifecycle::Lifecycle>,
     ) -> Result<Self, Error> {
+        config.listener_auth.clear();
         config.secret = None;
         config.secret_file = None;
         config.username = String::new();
@@ -378,11 +380,13 @@ impl Hls {
                     discontinuity_sequence: 0,
                     retained_bytes: 0,
                     last_segment_ingest_at: None,
+                    last_object_ingest_at: None,
                     last_playlist_publication_at: None,
                 }),
             }),
         );
         registry.next = generation;
+        tracing::info!(generation, stream_generation=stream.generation, rendition=name, format=?input.format, "HLS rendition registered");
         Ok(generation)
     }
     pub(super) fn accept(
@@ -447,6 +451,10 @@ impl Hls {
         };
         state.packed_properties = properties;
         state.retained_bytes += bytes.len() as u64;
+        crate::observability::add(&self.metrics.hls_stored_bytes, bytes.len() as u64);
+        crate::observability::add(&self.metrics.hls_objects, 1);
+        crate::observability::add(&self.metrics.hls_ingest_bytes, bytes.len() as u64);
+        state.last_object_ingest_at = Some(crate::management::unix_ms());
         state.segments.insert(
             sequence,
             Segment {
@@ -503,8 +511,13 @@ impl Hls {
                 return Err(Error::CapacityExhausted);
             }
         }
+        count(&self.metrics.hls_initializations);
         state.configuration = Some(info.clone());
         state.retained_bytes += bytes.len() as u64;
+        crate::observability::add(&self.metrics.hls_stored_bytes, bytes.len() as u64);
+        crate::observability::add(&self.metrics.hls_objects, 1);
+        crate::observability::add(&self.metrics.hls_ingest_bytes, bytes.len() as u64);
+        state.last_object_ingest_at = Some(crate::management::unix_ms());
         state.initializations.insert(
             id,
             Arc::new(Initialization {
@@ -695,6 +708,14 @@ impl Hls {
         state.ended = input.end;
         state.last_playlist_publication_at = Some(crate::management::unix_ms());
         count(&self.metrics.hls_publications);
+        tracing::debug!(
+            generation = rendition.generation,
+            revision,
+            advertised_segments = state.references.len(),
+            stored_bytes = state.retained_bytes,
+            ended = state.ended,
+            "HLS playlist published"
+        );
         Ok(revision)
     }
     pub(super) fn end_rendition(&self, rendition: &Rendition, revision: u64) -> Result<u64, Error> {
@@ -810,6 +831,11 @@ impl Hls {
             .state
             .lock()
             .map_err(|_| Error::StateUnavailable)?;
+        tracing::debug!(
+            generation = rendition.generation,
+            stored_bytes = state.retained_bytes,
+            "HLS rendition retired"
+        );
         state.deleted = true;
         state.snapshot = None;
         state.references.clear();
@@ -874,6 +900,10 @@ impl Hls {
                     let keep = segment.advertised || segment.expires > now;
                     if !keep {
                         *retained_bytes -= segment.bytes.len() as u64;
+                        self.metrics
+                            .hls_stored_bytes
+                            .fetch_sub(segment.bytes.len() as u64, Ordering::Relaxed);
+                        self.metrics.hls_objects.fetch_sub(1, Ordering::Relaxed);
                     }
                     if !keep && expired_floor.is_none_or(|floor| *sequence > floor) {
                         retired.push(*sequence);
@@ -891,6 +921,10 @@ impl Hls {
                     let keep = Arc::strong_count(init) > 1 || init.expires > now;
                     if !keep {
                         *retained_bytes -= init.bytes.len() as u64;
+                        self.metrics
+                            .hls_stored_bytes
+                            .fetch_sub(init.bytes.len() as u64, Ordering::Relaxed);
+                        self.metrics.hls_objects.fetch_sub(1, Ordering::Relaxed);
                         *initialization_floor =
                             Some(initialization_floor.map_or(*id, |floor| floor.max(*id)));
                     }
@@ -941,6 +975,8 @@ impl Hls {
                 let _ = self.delete_stream(stream);
             }
             self.streams.store(self.empty_index.clone());
+            self.metrics.hls_objects.store(0, Ordering::Relaxed);
+            self.metrics.hls_stored_bytes.store(0, Ordering::Relaxed);
         }
     }
 }
@@ -1000,6 +1036,22 @@ mod tests {
         assert_eq!(info.media_sequence, Some(0));
         assert_eq!(info.advertised_segment_count, 1);
         assert_eq!(info.retained_bytes, 21);
+        assert_eq!(hls.operational_summary()?.object_count, 1);
+        assert_eq!(hls.metrics.hls_ingest_bytes.load(Ordering::Relaxed), 21);
+        assert_eq!(hls.metrics.hls_segments.load(Ordering::Relaxed), 1);
+        assert_eq!(info.playlist_version, 3);
+        assert!(info.last_ingest_since.is_some());
+        assert!(info.last_publication_since.is_some());
+        let held = rendition
+            .state
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .segments
+            .get(&0)
+            .ok_or(Error::NotFound)?
+            .bytes
+            .clone();
+
         assert!(info.last_segment_ingest_at.is_some());
         assert!(info.last_playlist_publication_at.is_some());
         assert_eq!(
@@ -1024,6 +1076,11 @@ mod tests {
         );
         hls.sweep_at(Instant::now() + Duration::from_secs(60))?;
         assert_eq!(hls.operational_summary()?.retained_bytes, 0);
+        assert_eq!(hls.operational_summary()?.object_count, 0);
+        assert_eq!(hls.metrics.hls_ingest_bytes.load(Ordering::Relaxed), 21);
+        assert_eq!(held.as_ref(), b"immutable-test-object");
+        assert!(hls.global.used.load(Ordering::Relaxed) > 0);
+
         assert_eq!(
             hls.operational_rendition("station", "aac")?
                 .retained_segment_count,
@@ -1337,6 +1394,8 @@ pub(crate) struct OperationalSummary {
     pub allocation_reserved_bytes: u64,
     pub allocation_budget: usize,
     pub max_uploads: usize,
+    pub object_count: u64,
+    pub remaining_allocation_bytes: usize,
 }
 #[derive(serde::Serialize)]
 pub(crate) struct StreamInfo {
@@ -1371,6 +1430,9 @@ pub(crate) struct RenditionInfo {
     pub allocation_reserved_bytes: usize,
     pub allocation_budget: usize,
     pub last_segment_ingest_at: Option<u64>,
+    pub last_ingest_since: Option<String>,
+    pub last_publication_since: Option<String>,
+    pub playlist_version: u8,
     pub last_playlist_publication_at: Option<u64>,
 }
 impl Rendition {
@@ -1411,6 +1473,13 @@ impl Rendition {
             retained_bytes: state.retained_bytes,
             allocation_reserved_bytes: self.budget.used.load(Ordering::Relaxed),
             allocation_budget: self.budget.limit(),
+            last_ingest_since: state
+                .last_object_ingest_at
+                .map(crate::observability::timestamp),
+            last_publication_since: state
+                .last_playlist_publication_at
+                .map(crate::observability::timestamp),
+            playlist_version: if self.format == Format::Fmp4 { 7 } else { 3 },
             last_segment_ingest_at: state.last_segment_ingest_at,
             last_playlist_publication_at: state.last_playlist_publication_at,
         })
@@ -1479,7 +1548,12 @@ impl Hls {
         Ok(OperationalSummary {
             stream_count: streams.len(),
             rendition_count: streams.iter().map(|s| s.rendition_count).sum(),
-            retained_bytes: streams.iter().map(|s| s.retained_bytes).sum(),
+            retained_bytes: self.metrics.hls_stored_bytes.load(Ordering::Relaxed),
+            object_count: self.metrics.hls_objects.load(Ordering::Relaxed),
+            remaining_allocation_bytes: self
+                .config
+                .allocation_budget
+                .saturating_sub(self.global.used.load(Ordering::Relaxed)),
             allocation_reserved_bytes: self.global.used.load(Ordering::Relaxed) as u64,
             allocation_budget: self.config.allocation_budget,
             max_uploads: self.config.max_uploads,

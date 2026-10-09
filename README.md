@@ -10,6 +10,8 @@ Native FLAC supports bounded initialization caching and frame-aligned late joins
 
 Optional [listener access control](docs/Writerside/topics/listener-access.md) supports bounded global and per-mount IP/CIDR, User-Agent and operator-provided MMDB country restrictions. Global policy also applies to public HLS playback. Continuous encoders may separately use [mount-local source IP ACLs](docs/Writerside/topics/configuration.md#source-ingest-ip-access-control), in addition to their source credentials.
 
+Optional [signed expiring listener URLs](docs/Writerside/topics/signed-listener-urls.md) protect continuous requested mounts and HLS public streams with stateless HMAC-SHA-256 capabilities issued by external applications. Public playback remains the default.
+
 ## Build and run locally
 
 Install the Rust toolchain (`rustc` and `cargo`). Python, Docker and FFmpeg are only used by optional test tooling; the server runs directly as a Rust binary.
@@ -64,3 +66,5 @@ Authenticated operators can start one-way drain with `POST /api/server/drain`: n
 [HLS audio containers and immutable objects](docs/Writerside/topics/hls-audio-containers.md) documents typed formats, initialization uploads, playlist maps, retention, exact-byte serving and FFmpeg validation.
 
 [HLS HTTP semantics](docs/Writerside/topics/hls-http-semantics.md) covers single byte ranges, conditional GET/HEAD, immutable caching, and retention behavior.
+
+Operational counters, snapshots, reset semantics and metrics are documented in [the observability guide](docs/Writerside/topics/observability.md).

@@ -346,6 +346,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         });
         config.relays.push(RelayConfig {
             mount: "/radio".into(),
@@ -413,6 +414,7 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         });
         validate(&config)?;
         config.relays.push(config.relays[0].clone());

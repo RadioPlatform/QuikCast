@@ -1,0 +1,846 @@
+use crate::{
+    config::{Config, HEADER_BYTES, Limits, MAX_HEADERS},
+    error::{DisconnectReason, Error},
+    ingest,
+    listener::{AudioBody, Observation},
+    metrics::Metrics,
+    mounts::Mount,
+    protocol::{self, Framing, Head},
+    transport::{PrefixIo, WriteProgress},
+};
+use bytes::Bytes;
+use http::{
+    Method, Response, StatusCode, Version,
+    header::{CONNECTION, CONTENT_TYPE, WWW_AUTHENTICATE},
+};
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
+use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    net::SocketAddr,
+    sync::{Arc, Mutex, atomic::Ordering},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+    time::{MissedTickBehavior, interval, timeout},
+};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) struct Runtime {
+    pub mounts: HashMap<String, Arc<Mount>>,
+    pub(crate) config: arc_swap::ArcSwap<crate::reload::Snapshot>,
+    pub(crate) static_config: crate::reload::StaticConfig,
+    pub(crate) config_source: Option<crate::reload::Source>,
+    pub(crate) reload_preparations: Arc<Semaphore>,
+    pub(crate) config_changed: tokio::sync::Notify,
+    pub hls: Option<crate::hls::Hls>,
+    pub limits: Limits,
+    pub metrics: Arc<Metrics>,
+    pub shutdown: CancellationToken,
+    pub(crate) lifecycle: Arc<crate::lifecycle::Lifecycle>,
+    listeners: Arc<Semaphore>,
+    pub(crate) started: std::time::Instant,
+    pub(crate) started_at: u64,
+}
+pub use crate::reload::ReloadHandle;
+
+pub struct Server {
+    listen: SocketAddr,
+    admin_listen: SocketAddr,
+    pub(crate) runtime: Arc<Runtime>,
+}
+pub struct BoundServer {
+    public: TcpListener,
+    admin: TcpListener,
+    runtime: Arc<Runtime>,
+}
+
+impl Server {
+    /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
+    pub fn new(config: Config) -> Result<Self, Error> {
+        config.validate()?;
+        let static_config = crate::reload::StaticConfig::new(&config);
+        let metrics = Arc::new(Metrics::default());
+        let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
+        let mut mounts = HashMap::with_capacity(config.mounts.len());
+        for mount in &config.mounts {
+            let configured = Mount::new(
+                mount.path.clone(),
+                {
+                    let mut limits = config.limits.clone();
+                    if let Some(limit) = mount.listener_limit {
+                        limits.listeners_per_mount = limit;
+                    }
+                    limits
+                },
+                metrics.clone(),
+                lifecycle.clone(),
+            );
+            mounts.insert(mount.path.clone(), Arc::new(configured));
+        }
+        let snapshot = crate::reload::Snapshot::prepare(&config, &mounts, None, &static_config)?;
+        let hls = config
+            .hls
+            .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
+            .transpose()?;
+        metrics.config_generation.store(1, Ordering::Relaxed);
+        let runtime = Arc::new(Runtime {
+            config: arc_swap::ArcSwap::from_pointee(snapshot),
+            static_config,
+            config_source: None,
+            reload_preparations: Arc::new(Semaphore::new(1)),
+            config_changed: tokio::sync::Notify::new(),
+            hls,
+            mounts,
+            started: std::time::Instant::now(),
+            started_at: crate::management::unix_ms(),
+            listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
+            limits: config.limits,
+            metrics,
+            shutdown: CancellationToken::new(),
+            lifecycle,
+        });
+        Ok(Self {
+            listen: config.listen,
+            admin_listen: config.admin_listen,
+            runtime,
+        })
+    }
+    /// Load and retain the canonical startup path for subsequent reloads.
+    pub fn from_path(path: &std::path::Path) -> Result<Self, Error> {
+        let path = std::fs::canonicalize(path)?;
+        let log_override = std::env::var("QUIKCAST_LOG").ok();
+        let config = crate::reload::load(&path, log_override.as_deref())?;
+        let mut server = Self::new(config)?;
+        Arc::get_mut(&mut server.runtime)
+            .ok_or(Error::StateUnavailable)?
+            .config_source = Some(crate::reload::Source { path, log_override });
+        Ok(server)
+    }
+    pub fn log_filter(&self) -> &str {
+        self.runtime.static_config.log_filter()
+    }
+    pub fn reload_handle(&self) -> ReloadHandle {
+        ReloadHandle {
+            runtime: self.runtime.clone(),
+        }
+    }
+    pub fn metrics(&self) -> Arc<Metrics> {
+        self.runtime.metrics.clone()
+    }
+    pub async fn bind(self) -> Result<BoundServer, Error> {
+        Ok(BoundServer {
+            public: TcpListener::bind(self.listen).await?,
+            admin: TcpListener::bind(self.admin_listen).await?,
+            runtime: self.runtime,
+        })
+    }
+}
+
+impl BoundServer {
+    pub fn address(&self) -> Result<SocketAddr, Error> {
+        Ok(self.public.local_addr()?)
+    }
+    pub fn admin_address(&self) -> Result<SocketAddr, Error> {
+        Ok(self.admin.local_addr()?)
+    }
+    pub fn metrics(&self) -> Arc<Metrics> {
+        self.runtime.metrics.clone()
+    }
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.runtime.shutdown.clone()
+    }
+
+    pub fn reload_handle(&self) -> ReloadHandle {
+        ReloadHandle {
+            runtime: self.runtime.clone(),
+        }
+    }
+
+    /// The caller owns this future. All connection tasks are bounded and reaped here.
+    pub async fn run(self) -> Result<(), Error> {
+        let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
+        let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
+        let mut tasks = JoinSet::new();
+        let own = [self.public.local_addr()?, self.admin.local_addr()?];
+        tasks.spawn(supervise_relays(self.runtime.clone(), own));
+        let mut accept_error = None;
+        let mut maintenance = interval(Duration::from_secs(1));
+        maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _=self.runtime.shutdown.cancelled()=>break,
+                _=maintenance.tick()=>{if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}},
+                Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
+                result=self.public.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
+                    Err(error)=>{accept_error=Some(error);break;},
+                },
+                result=self.admin.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,true,&self.runtime,&connections,&handshakes,&mut tasks),
+                    Err(error)=>{accept_error=Some(error);break;},
+                },
+            }
+        }
+        // Close listening descriptors immediately, rather than only when run() returns.
+        drop(self.public);
+        drop(self.admin);
+        self.runtime.shutdown.cancel();
+        for mount in self.runtime.mounts.values() {
+            mount.shutdown();
+        }
+        let drain = async {
+            while let Some(result) = tasks.join_next().await {
+                log_completion(result);
+            }
+        };
+        if timeout(
+            Duration::from_millis(self.runtime.limits.shutdown_timeout_ms),
+            drain,
+        )
+        .await
+        .is_err()
+        {
+            tracing::warn!("shutdown deadline reached; aborting remaining supervised connections");
+            tasks.abort_all();
+            while let Some(result) = tasks.join_next().await {
+                log_completion(result);
+            }
+        }
+        if let Some(hls) = &self.runtime.hls {
+            hls.close();
+        }
+        tracing::info!(
+            source_bytes_received = self.runtime.metrics.bytes_ingested.load(Ordering::Relaxed),
+            listener_bytes_sent = self.runtime.metrics.bytes_served.load(Ordering::Relaxed),
+            hls_bytes_sent = self
+                .runtime
+                .metrics
+                .hls_bytes_served
+                .load(Ordering::Relaxed),
+            "server shutdown complete"
+        );
+        if let Some(error) = accept_error {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+}
+
+fn log_completion(result: Result<Result<(), Error>, tokio::task::JoinError>) {
+    match result {
+        Ok(Err(Error::StateUnavailable | Error::SequenceExhausted)) => {
+            tracing::error!("connection encountered an internal state fault")
+        }
+        Ok(Err(error)) => tracing::debug!(%error,"connection ended"),
+        Err(error) if !error.is_cancelled() => {
+            tracing::error!(%error,"supervised connection task failed")
+        }
+        _ => {}
+    }
+}
+
+fn accept(
+    socket: TcpStream,
+    peer: SocketAddr,
+    admin: bool,
+    runtime: &Arc<Runtime>,
+    connections: &Arc<Semaphore>,
+    handshakes: &Arc<Semaphore>,
+    tasks: &mut JoinSet<Result<(), Error>>,
+) {
+    let Ok(connection) = connections.clone().try_acquire_owned() else {
+        crate::observability::add(&runtime.metrics.admission_rejections, 1);
+        return;
+    };
+    let Ok(handshake) = handshakes.clone().try_acquire_owned() else {
+        crate::observability::add(&runtime.metrics.admission_rejections, 1);
+        return;
+    };
+    let runtime = runtime.clone();
+    tasks.spawn(async move {
+        let _connection = connection;
+        tracing::debug!(remote_ip=%peer.ip(),"connection accepted");
+        runtime
+            .metrics
+            .active_connections
+            .fetch_add(1, Ordering::Relaxed);
+        let _active = ConnectionCount(runtime.metrics.clone());
+        handle(socket, admin, runtime, handshake, peer).await
+    });
+}
+
+pub(crate) type HttpBody = UnsyncBoxBody<Bytes, Infallible>;
+pub(crate) fn finite(status: StatusCode, body: impl Into<Bytes>) -> Response<HttpBody> {
+    let mut response = Response::new(Full::new(body.into()).boxed_unsync());
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(CONNECTION, http::HeaderValue::from_static("close"));
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        http::HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+        .headers_mut()
+        .insert("server", http::HeaderValue::from_static("Quikcast"));
+    response
+}
+pub(crate) fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpBody> {
+    metrics.rejected(error);
+    let mut response = finite(error.status(), error.public_message());
+    if matches!(error, Error::Unauthorized) {
+        response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            http::HeaderValue::from_static("Basic realm=\"Quikcast source\""),
+        );
+    }
+    response
+}
+
+pub(crate) async fn write_error<W: tokio::io::AsyncWrite + Unpin>(
+    io: &mut W,
+    error: &Error,
+    deadline: u64,
+) -> Result<(), Error> {
+    let body = error.public_message();
+    let challenge = if matches!(error, Error::Unauthorized) {
+        "WWW-Authenticate: Basic realm=\"Quikcast source\"\r\n"
+    } else {
+        ""
+    };
+    let status = error.status();
+    let response = format!(
+        "HTTP/1.0 {} {}\r\nServer: Quikcast\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{challenge}\r\n{body}",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("Error"),
+        body.len()
+    );
+    timeout(
+        Duration::from_millis(deadline),
+        io.write_all(response.as_bytes()),
+    )
+    .await
+    .map_err(|_| Error::ClientDisconnected)??;
+    Ok(())
+}
+
+async fn handle(
+    mut socket: TcpStream,
+    admin: bool,
+    runtime: Arc<Runtime>,
+    handshake: OwnedSemaphorePermit,
+    peer: SocketAddr,
+) -> Result<(), Error> {
+    socket.set_nodelay(true)?;
+    runtime
+        .metrics
+        .active_handshakes
+        .fetch_add(1, Ordering::Relaxed);
+    let handshaking = HandshakeCount(runtime.metrics.clone());
+    let mut preface = tokio::select! {
+        biased;
+        _=runtime.shutdown.cancelled()=>return Ok(()),
+        result=timeout(Duration::from_millis(runtime.limits.header_timeout_ms),protocol::preface(&mut socket))=>match result {
+            Ok(Ok(preface))=>preface,
+            Ok(Err(Error::ClientDisconnected))=>return Ok(()),
+            Ok(Err(error))=>{runtime.metrics.rejected(&error);write_error(&mut socket,&error,runtime.limits.write_timeout_ms).await?;return Ok(());},
+            Err(_)=>{runtime.metrics.rejected(&Error::HeaderTimeout);write_error(&mut socket,&Error::HeaderTimeout,runtime.limits.write_timeout_ms).await?;return Ok(());},
+        }
+    };
+    drop(handshake);
+    drop(handshaking);
+    let config = runtime.config.load_full();
+    preface.head.connection =
+        crate::client::connection(peer, &preface.head.headers, &config.trusted_proxies);
+    let progress = Arc::new(WriteProgress::new(runtime.metrics.clone()));
+    if !admin
+        && !preface.head.path.starts_with("/internal/")
+        && !preface.head.path.starts_with("/hls/")
+        && (preface.head.method == Method::PUT || preface.head.method.as_str() == "SOURCE")
+        && preface.head.framing == Framing::Raw
+    {
+        drop(preface.replay);
+        return ingest::raw(
+            PrefixIo::new(preface.body, socket, progress),
+            preface.head,
+            runtime,
+            config,
+        )
+        .await;
+    }
+    drop(preface.body);
+    let head = Arc::new(preface.head);
+    let observation: Observation = Arc::new(Mutex::new(None));
+    // One HTTP request per connection. Take the snapshot out of the service so a
+    // long-lived audio response cannot retain an obsolete MMDB/configuration.
+    let request_config = Arc::new(Mutex::new(Some(config)));
+    let service = service_fn({
+        let runtime = runtime.clone();
+        let head = head.clone();
+        let observation = observation.clone();
+        let progress = progress.clone();
+        move |request: hyper::Request<Incoming>| {
+            let config = request_config.lock().ok().and_then(|mut c| c.take());
+            let runtime = runtime.clone();
+            let head = head.clone();
+            let observation = observation.clone();
+            let progress = progress.clone();
+            async move {
+                Ok::<_, Infallible>(match config {
+                    Some(config) => {
+                        route(request, head, admin, runtime, observation, progress, config).await
+                    }
+                    None => error_response(&Error::StateUnavailable, &runtime.metrics),
+                })
+            }
+        }
+    });
+    let io = TokioIo::new(PrefixIo::new(preface.replay, socket, progress.clone()));
+    let mut builder = http1::Builder::new();
+    builder
+        .keep_alive(false)
+        .max_buf_size(HEADER_BYTES)
+        .max_header_size(HEADER_BYTES)
+        .max_headers(MAX_HEADERS)
+        .header_read_timeout(Duration::from_millis(runtime.limits.header_timeout_ms))
+        .timer(TokioTimer::new())
+        .writev(true);
+    let connection = builder.serve_connection(io, service);
+    tokio::pin!(connection);
+    let mut monitor_tick = interval(Duration::from_millis(50));
+    monitor_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _=runtime.shutdown.cancelled()=>{stop_observer(&observation,DisconnectReason::Shutdown);return Ok(());},
+            result=&mut connection=>return result.map_err(Into::into),
+            _=monitor_tick.tick()=>{
+                let monitor=observation.lock().ok().and_then(|value|value.clone());
+                if let Some(monitor)=monitor && let Some(reason)=monitor.check() {monitor.stop(reason);return Ok(());}
+                if progress.stalled(runtime.limits.write_timeout_ms){stop_observer(&observation,DisconnectReason::WriteStall);return Ok(());}
+            }
+        }
+    }
+}
+
+fn access_response(
+    head: &Head,
+    runtime: &Runtime,
+    mount: Option<&crate::access::Policy>,
+    config: &crate::reload::Snapshot,
+) -> Option<Response<HttpBody>> {
+    let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
+    let reason = match head.connection.client_ip {
+        Some(ip) => config.access.evaluate(ip, ua, mount).err()?,
+        None => crate::access::Denial::IpNotAllowed,
+    };
+    use crate::access::Denial;
+    let counter = match reason {
+        Denial::IpDenied | Denial::IpNotAllowed => &runtime.metrics.listener_access_denied_ip,
+        Denial::UserAgentDenied | Denial::UserAgentNotAllowed => {
+            &runtime.metrics.listener_access_denied_user_agent
+        }
+        _ => &runtime.metrics.listener_access_denied_geo,
+    };
+    crate::observability::add(counter, 1);
+    tracing::debug!(requested_mount = %head.path, ?reason, "listener access rejected");
+    Some(finite(
+        StatusCode::FORBIDDEN,
+        if head.method == Method::HEAD {
+            ""
+        } else {
+            "Forbidden\n"
+        },
+    ))
+}
+
+fn stop_observer(observation: &Observation, reason: DisconnectReason) {
+    if let Ok(value) = observation.lock()
+        && let Some(monitor) = value.as_ref()
+    {
+        monitor.stop(reason);
+    }
+}
+
+async fn route(
+    request: hyper::Request<Incoming>,
+    head: Arc<Head>,
+    admin: bool,
+    runtime: Arc<Runtime>,
+    observation: Observation,
+    progress: Arc<WriteProgress>,
+    config: Arc<crate::reload::Snapshot>,
+) -> Response<HttpBody> {
+    if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
+        return crate::management::route(&head, &runtime, &config);
+    }
+    if head.path.starts_with("/hls/") || head.path.starts_with("/internal/") {
+        if !admin
+            && head.path.starts_with("/hls/")
+            && matches!(head.method, Method::GET | Method::HEAD)
+            && let Some(response) = access_response(&head, &runtime, None, &config)
+        {
+            return response;
+        }
+        let credential = config.hls_credential.clone();
+
+        return match (&runtime.hls, credential) {
+            (Some(hls), Some(credential)) => {
+                hls.route(request, &head, admin, &progress, credential, &config)
+                    .await
+            }
+            _ => error_response(&Error::NotFound, &runtime.metrics),
+        };
+    }
+    if admin {
+        if head.method != Method::GET && head.method != Method::HEAD {
+            return method_not_allowed("GET, HEAD");
+        }
+        if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+            return error_response(&Error::MalformedRequest, &runtime.metrics);
+        }
+        let ready = !runtime.shutdown.is_cancelled() && !runtime.lifecycle.is_draining();
+        let mut response = match head.path.as_str() {
+            "/health/live" => finite(StatusCode::OK, "live\n"),
+            "/health/ready" if ready => finite(StatusCode::OK, "ready\n"),
+            "/health/ready"
+                if runtime.lifecycle.is_draining() && !runtime.shutdown.is_cancelled() =>
+            {
+                finite(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Error::ServerDraining.public_message(),
+                )
+            }
+            "/health/ready" => error_response(&Error::ShuttingDown, &runtime.metrics),
+            "/metrics" => {
+                let mut response = finite(StatusCode::OK, runtime.metrics.render(ready));
+                response.headers_mut().insert(
+                    CONTENT_TYPE,
+                    http::HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+                );
+                response
+            }
+            _ => error_response(&Error::NotFound, &runtime.metrics),
+        };
+        if head.method == Method::HEAD {
+            *response.body_mut() = Full::new(Bytes::new()).boxed_unsync();
+        }
+        return response;
+    }
+    if head.method == Method::PUT {
+        return match ingest::framed(request.into_body(), &head, &runtime, config).await {
+            Ok(()) => finite(StatusCode::OK, Bytes::new()),
+            Err(error) => error_response(&error, &runtime.metrics),
+        };
+    }
+    if head.method != Method::GET && head.method != Method::HEAD {
+        return method_not_allowed("GET, HEAD, PUT, SOURCE");
+    }
+    if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+        return error_response(&Error::MalformedRequest, &runtime.metrics);
+    }
+    if head.path == "/admin/metadata" {
+        if head.method != Method::GET {
+            return method_not_allowed("GET");
+        }
+        return metadata_update(&head, &runtime, &config);
+    }
+    let Some(requested) = config.mounts.get(&head.path) else {
+        return error_response(&Error::NotFound, &runtime.metrics);
+    };
+    // GET drain precedence remains authoritative; HEAD remains metadata-only during drain.
+    if head.method == Method::GET
+        && let Err(error) = runtime.lifecycle.admit()
+    {
+        return error_response(&error, &runtime.metrics);
+    }
+    if let Some(response) = access_response(&head, &runtime, Some(&requested.access), &config) {
+        return response;
+    }
+    if requested
+        .listener_auth
+        .verify(&head.path, &head.query)
+        .is_err()
+    {
+        crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
+        return signed_auth_denied(&head);
+    }
+    let icy = head
+        .headers
+        .get("icy-metadata")
+        .is_some_and(|value| value.as_bytes() == b"1");
+    let (body, headers) = if head.method == Method::HEAD {
+        match config.routes.metadata(&head.path) {
+            Ok(headers) => (Full::new(Bytes::new()).boxed_unsync(), headers),
+            Err(error) => return error_response(&error, &runtime.metrics),
+        }
+    } else {
+        let lease = match config.routes.listener(
+            &head.path,
+            &runtime.listeners,
+            head.connection.clone(),
+            progress.bytes.clone(),
+            icy,
+        ) {
+            Ok(lease) => lease,
+            Err(error) => return error_response(&error, &runtime.metrics),
+        };
+        let media = lease.generation.metadata.media;
+        if let Ok(mut counter) = progress.mount_bytes.lock() {
+            *counter = Some(lease.serving_bytes());
+        }
+        let mut headers = lease.generation.metadata.headers.clone();
+        headers.insert(
+            CONTENT_TYPE,
+            http::HeaderValue::from_static(media.content_type()),
+        );
+        progress.listener.store(true, Ordering::Relaxed);
+        let body = AudioBody::new(
+            lease,
+            progress.gate.clone(),
+            &observation,
+            icy && media.supports_icy(),
+        )
+        .boxed_unsync();
+        (body, headers)
+    };
+    let mut response = Response::new(body);
+    // HTTP/1.0 makes the unknown-length body close-delimited, without chunk markers.
+    *response.version_mut() = Version::HTTP_10;
+    *response.headers_mut() = headers;
+    response
+        .headers_mut()
+        .insert(CONNECTION, http::HeaderValue::from_static("close"));
+    response.headers_mut().insert(
+        "cache-control",
+        http::HeaderValue::from_static("no-cache, no-store"),
+    );
+    if icy
+        && response.headers().get(CONTENT_TYPE).is_some_and(|value| {
+            matches!(
+                value.as_bytes(),
+                b"audio/mpeg" | b"audio/aac" | b"audio/aacp"
+            )
+        })
+    {
+        response
+            .headers_mut()
+            .insert("icy-metaint", http::HeaderValue::from_static("16000"));
+    }
+    response
+        .headers_mut()
+        .insert("server", http::HeaderValue::from_static("Quikcast"));
+    response
+}
+
+fn metadata_update(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Response<HttpBody> {
+    let result = (|| {
+        let update = crate::icy::Update::parse(&head.query)?;
+        let mount = runtime.mounts.get(&update.mount).ok_or(Error::NotFound)?;
+        if !config
+            .mounts
+            .get(&update.mount)
+            .ok_or(Error::NotFound)?
+            .credential
+            .accepts(head.headers.get("authorization"))
+        {
+            return Err(Error::Unauthorized);
+        }
+        mount.update_title(update.block)
+    })();
+    match result {
+        Err(error) => error_response(&error, &runtime.metrics),
+        Ok(()) => {
+            let mut response = finite(
+                StatusCode::OK,
+                "<?xml version=\"1.0\"?>\n<iceresponse><message>Metadata update successful</message><return>1</return></iceresponse>\n",
+            );
+            response.headers_mut().insert(
+                CONTENT_TYPE,
+                http::HeaderValue::from_static("text/xml; charset=utf-8"),
+            );
+            response
+        }
+    }
+}
+
+fn method_not_allowed(allow: &'static str) -> Response<HttpBody> {
+    let mut response = finite(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed\n");
+    response
+        .headers_mut()
+        .insert("allow", http::HeaderValue::from_static(allow));
+    response
+}
+
+struct ConnectionCount(Arc<Metrics>);
+impl Drop for ConnectionCount {
+    fn drop(&mut self) {
+        self.0.active_connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+struct HandshakeCount(Arc<Metrics>);
+impl Drop for HandshakeCount {
+    fn drop(&mut self) {
+        self.0.active_handshakes.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+struct RelayWorker {
+    relay: Arc<crate::relay::Relay>,
+    task: Option<tokio::task::JoinHandle<Result<(), Error>>>,
+}
+impl Drop for RelayWorker {
+    fn drop(&mut self) {
+        self.relay.retire();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+/// Reconcile by mount identity, with at most sixteen workers. Retire and join ALL
+/// obsolete workers before creating successors; reservations never overlap.
+async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result<(), Error> {
+    let mut workers: HashMap<String, RelayWorker> = HashMap::new();
+    let mut reap = interval(Duration::from_secs(1));
+    reap.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        let config = runtime.config.load_full();
+        let obsolete: Vec<_> = workers
+            .iter()
+            .filter(|(path, worker)| {
+                config
+                    .relays
+                    .get(*path)
+                    .is_none_or(|r| !Arc::ptr_eq(r, &worker.relay))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in obsolete {
+            if let Some(mut worker) = workers.remove(&path) {
+                worker.relay.retire();
+                if let Some(task) = worker.task.take() {
+                    log_completion(task.await);
+                }
+            }
+        }
+        if runtime.shutdown.is_cancelled() {
+            break;
+        }
+        if config.generation != runtime.config.load().generation {
+            continue;
+        }
+        for (path, relay) in &config.relays {
+            if !workers.contains_key(path) {
+                workers.insert(
+                    path.clone(),
+                    RelayWorker {
+                        relay: relay.clone(),
+                        task: Some(tokio::spawn(
+                            relay.clone().run(
+                                runtime.clone(),
+                                config
+                                    .relay_transport
+                                    .clone()
+                                    .ok_or(Error::StateUnavailable)?,
+                                own,
+                            ),
+                        )),
+                    },
+                );
+            }
+        }
+        for worker in workers.values_mut() {
+            if worker.task.as_ref().is_some_and(|task| task.is_finished())
+                && let Some(task) = worker.task.take()
+            {
+                log_completion(task.await);
+            }
+        }
+        // Never pin obsolete admission data/MMDB across a supervisor wait.
+        drop(config);
+        tokio::select! {
+            biased;
+            _=runtime.shutdown.cancelled()=>break,
+            _=runtime.config_changed.notified()=>{},
+            _=reap.tick()=>{},
+        }
+    }
+    for (_, mut worker) in workers {
+        worker.relay.retire();
+        if let Some(task) = worker.task.take() {
+            log_completion(task.await);
+        }
+    }
+    Ok(())
+}
+
+/// Uniform rejection, including body-free HEAD; never includes submitted query fields.
+pub(crate) fn signed_auth_denied(head: &Head) -> Response<HttpBody> {
+    let mut response = finite(
+        StatusCode::FORBIDDEN,
+        if head.method == Method::HEAD {
+            ""
+        } else {
+            "Forbidden\n"
+        },
+    );
+    response
+        .headers_mut()
+        .insert("cache-control", http::HeaderValue::from_static("no-store"));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn report_connection_future_memory() -> Result<(), Error> {
+        let mut config = Config::default();
+        config.mounts.push(crate::config::MountConfig {
+            path: "/x.mp3".into(),
+            fallback: None,
+            username: "source".into(),
+            secret: Some("0123456789abcdef".into()),
+            secret_file: None,
+            listener_limit: None,
+            access: None,
+            source_access: None,
+            listener_auth: Default::default(),
+        });
+        let server = Server::new(config)?;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let client = TcpStream::connect(listener.local_addr()?).await?;
+        let (socket, _) = listener.accept().await?;
+        let semaphore = Arc::new(Semaphore::new(1));
+        let permit = semaphore
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::CapacityExhausted)?;
+        let future = handle(
+            socket,
+            false,
+            server.runtime,
+            permit,
+            ([127, 0, 0, 1], 1234).into(),
+        );
+        let size = std::mem::size_of_val(&future);
+        println!("connection_future_bytes={size}");
+        assert!(size <= 64 * 1024);
+        drop(future);
+        drop(client);
+        Ok(())
+    }
+}

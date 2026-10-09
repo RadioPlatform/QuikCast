@@ -93,6 +93,7 @@ fn config() -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         },
         MountConfig {
             path: "/other.mp3".into(),
@@ -103,6 +104,7 @@ fn config() -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            listener_auth: Default::default(),
         },
     ];
     config
@@ -2379,12 +2381,27 @@ async fn fallback_http_identity_accounting_primary_return_and_source_loss() -> T
     assert_eq!(primary_info["bytes_served"], 0);
     assert_eq!(backup_info["active_listeners"], 1);
     assert_eq!(backup_info["bytes_served"], 4096);
+    assert_eq!(backup_info["bytes_ingested"], 4096);
+    assert_eq!(backup_info["source"]["bytes_received"], 4096);
+    assert_eq!(backup_info["listeners_accepted_total"], 1);
+    assert_eq!(primary_info["listeners_accepted_total"], 0);
+    let stats = management(&server, "GET", "/api/stats").await?.1;
+    assert_eq!(stats["active_listeners"], 1);
+    assert_eq!(stats["bytes_ingested_total"], 4096);
+    assert_eq!(stats["listener_media_bytes_sent_total"], 4096);
+
     let records = management(&server, "GET", "/api/listeners?mount=%2Fother.mp3")
         .await?
         .1;
     assert_eq!(records["items"][0]["requested_mount"], "/station.mp3");
     assert_eq!(records["items"][0]["serving_mount"], "/other.mp3");
     assert_eq!(records["items"][0]["mount"], "/other.mp3");
+    assert_eq!(records["items"][0]["bytes_sent"], 4096);
+    assert!(
+        records["items"][0]["connected_since"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z'))
+    );
     assert_eq!(
         metric(&server.metrics, "fallback_listener_admissions_total"),
         1
@@ -3256,5 +3273,113 @@ async fn source_access_drain_wins_before_acl_auth_and_continue() -> TestResult {
     assert_eq!(metric(&server.metrics, "source_access_denied_ip_total"), 0);
     assert_eq!(metric(&server.metrics, "drain_rejections_total"), 3);
     assert_eq!(metric(&server.metrics, "active_sources"), 0);
+    server.stop().await
+}
+
+#[path = "support/signed.rs"]
+mod signed;
+#[tokio::test]
+async fn signed_continuous_auth_precedes_fallback_and_preserves_expired_listener() -> TestResult {
+    let key = signed::KeyFile::new()?;
+    let mut c = config();
+    c.limits.source_timeout_ms = 10_000;
+    c.limits.write_timeout_ms = 10_000;
+    c.mounts[0].listener_auth = key.config();
+    c.mounts[0].fallback = Some("/other.mp3".into());
+    c.mounts[1].listener_auth = key.config();
+    let server = TestServer::start(c).await?;
+    let mut encoder = fallback_encoder(&server, "audio/mpeg").await?;
+    let expires = signed::now()? + 1;
+    let q = signed::query(signed::KEY, "/station.mp3", expires)?;
+    let invalid = [
+        String::new(),
+        signed::query(signed::KEY, "/other.mp3", expires)?,
+        signed::query(signed::KEY, "/station.mp3", signed::now()? - 1)?,
+        signed::query(signed::KEY, "/station.mp3", signed::now()? + 1000)?,
+        format!("{q}&sig=x"),
+        format!("{q}&expires=1"),
+    ];
+    for bad in &invalid {
+        for method in ["GET", "HEAD"] {
+            let reply = request(
+                server.address,
+                format!("{method} /station.mp3?{bad} HTTP/1.0\r\n\r\n").as_bytes(),
+            )
+            .await?;
+            assert!(reply.starts_with(b"HTTP/1.0 403"));
+            if method == "HEAD" {
+                assert!(reply.ends_with(b"\r\n\r\n"));
+            }
+        }
+    }
+    assert_eq!(metric(&server.metrics, "listeners_connected_total"), 0);
+    assert_eq!(metric(&server.metrics, "active_listeners"), 0);
+    assert_eq!(
+        metric(&server.metrics, "listener_signed_auth_denied_total"),
+        12
+    );
+    let mut listener = TcpStream::connect(server.address).await?;
+    listener
+        .write_all(format!("GET /%73tation.mp3?{q}&ignored=1 HTTP/1.0\r\n\r\n").as_bytes())
+        .await?;
+    assert!(head(&mut listener).await?.starts_with(b"HTTP/1.0 200"));
+    encoder.write_all(&AUDIO[..4096]).await?;
+    let mut first = [0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut first)).await??;
+    assert_eq!(&first, &AUDIO[..4096]);
+    while signed::now()? <= expires {
+        sleep(Duration::from_millis(50)).await;
+    }
+    encoder.write_all(&AUDIO[..4096]).await?;
+    let mut audio = [0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut audio)).await??;
+    assert_eq!(&audio, &AUDIO[..4096]);
+    let denied = request(
+        server.address,
+        format!("GET /station.mp3?{q} HTTP/1.0\r\n\r\n").as_bytes(),
+    )
+    .await?;
+    assert!(denied.starts_with(b"HTTP/1.0 403"));
+    drop(listener);
+    drop(encoder);
+    server.stop().await
+}
+#[tokio::test]
+async fn public_requested_mount_owns_auth_and_acl_remains_authoritative() -> TestResult {
+    let key = signed::KeyFile::new()?;
+    let mut c = config();
+    c.mounts[0].fallback = Some("/other.mp3".into());
+    c.mounts[1].listener_auth = key.config();
+    let server = TestServer::start(c).await?;
+    let mut encoder = fallback_encoder(&server, "audio/mpeg").await?;
+    encoder.write_all(&AUDIO[..4096]).await?;
+    until(|| metric(&server.metrics, "bytes_ingested_total") >= 4096).await?;
+    let mut stream = TcpStream::connect(server.address).await?;
+    stream
+        .write_all(b"GET /station.mp3 HTTP/1.0\r\n\r\n")
+        .await?;
+    assert!(head(&mut stream).await?.starts_with(b"HTTP/1.0 200"));
+    drop(stream);
+    drop(encoder);
+    server.stop().await?;
+    let mut c = config();
+    c.mounts[0].listener_auth = key.config();
+    c.mounts[0].access = Some(toml::from_str("ip_deny=['127.0.0.1']")?);
+    let server = TestServer::start(c).await?;
+    let q = signed::query(signed::KEY, "/station.mp3", signed::now()? + 30)?;
+    let denied = request(
+        server.address,
+        format!("GET /station.mp3?{q} HTTP/1.0\r\n\r\n").as_bytes(),
+    )
+    .await?;
+    assert!(denied.starts_with(b"HTTP/1.0 403"));
+    assert_eq!(
+        metric(&server.metrics, "listener_signed_auth_denied_total"),
+        0
+    );
+    assert_eq!(
+        metric(&server.metrics, "listener_access_denied_ip_total"),
+        1
+    );
     server.stop().await
 }
