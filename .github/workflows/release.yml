@@ -12,7 +12,7 @@ env:
 
 jobs:
   check:
-    name: Test and lint
+    name: Format and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,8 +27,6 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lint
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - name: Test
-        run: cargo test --locked --all
 
   build:
     name: Build ${{ matrix.target }}

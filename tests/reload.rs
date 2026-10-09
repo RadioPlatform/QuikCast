@@ -470,7 +470,10 @@ async fn real_sighup_reloads_canonical_path_rejects_bad_file_and_keeps_running()
     let mut log = log;
     let collector = std::thread::spawn(move || std::io::copy(&mut stdout, &mut log));
     let mut daemon = Daemon(child, Some(collector));
-    timeout(Duration::from_secs(5), async {
+    // A fresh daemon verifies the embedded MMDB before binding. Debug builds on
+    // shared CI runners can take longer than five seconds; reloads below still
+    // have their own short deadlines because they reuse the verified reader.
+    timeout(Duration::from_secs(30), async {
         loop {
             if let Some(status) = daemon.0.try_wait()? {
                 return Err(format!(
@@ -488,7 +491,13 @@ async fn real_sighup_reloads_canonical_path_rejects_bad_file_and_keeps_running()
         }
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     })
-    .await??;
+    .await
+    .map_err(|_| {
+        format!(
+            "daemon did not become ready within 30 seconds; logs: {}",
+            std::fs::read_to_string(&log_path).unwrap_or_default()
+        )
+    })??;
     // Retargeting the alias cannot redirect the retained canonical startup path.
     std::fs::remove_file(&link)?;
     std::fs::write(files.0.join("other.toml"), "malformed")?;
