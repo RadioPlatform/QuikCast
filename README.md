@@ -43,4 +43,4 @@ The downloaded binary includes the operator UI and country database. No Rust, Py
 - [Management API](docs/Writerside/topics/management-api.md) — inspect streams and manage connections.
 - [Monitoring](docs/Writerside/topics/observability.md) — health checks, metrics and logs.
 
-For source builds and development details, see the [engineering documentation](docs/Writerside/topics/engineering.md). Automatic builds and releases are described in the [release workflow notes](.github/README.md).
+For source builds and development details, see the [engineering documentation](docs/Writerside/topics/engineering.md).
