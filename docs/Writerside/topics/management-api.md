@@ -2,6 +2,8 @@
 
 The unversioned `/api` surface runs on `admin_listen`, which must bind loopback. Forward it through a private proxy when remote administration is needed. Continuous audio, source authentication, metadata updates, public HLS, HLS ingest, health, and metrics retain their existing independent routes and credentials.
 
+`GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token. The former `/admin/metadata` path is no longer served by Quikcast; update encoder metadata URLs and any exact proxy location accordingly.
+
 ## Configuration and authentication
 
 ```toml
@@ -120,7 +122,7 @@ Continuous admission has an early check before generation/listener reservations 
 
 **HLS option A:** after producer authentication, every non-GET producer request checks admission before upload permits, body budgets, or mutations. New stream/rendition creation, segment uploads, publication, master changes, end, and delete are all rejected with HTTP 503. Requests already admitted before drain may finish, including uploading and accepting a segment afterward. Subsequent requests from that same producer are rejected. Producer GET inspection and all public HLS playback remain available. Published playlists stay immutable, and existing retention/expiry rules continue. No active-producer-session exception is introduced.
 
-Drain does not cancel connections, close rings, retire HLS, schedule a shutdown timer, or wait for zero activity. SIGTERM/Ctrl+C/the shutdown token still owns the existing graceful close/join/deadline behavior. During shutdown, server state is `shutting_down`, which takes precedence over drain state. See [the drain lifecycle review](drain-lifecycle-review.md) for implementation and test details.
+Drain does not cancel connections, close rings, retire HLS, schedule a shutdown timer, or wait for zero activity. SIGTERM/Ctrl+C/the shutdown token still owns the existing graceful close/join/deadline behavior. During shutdown, server state is `shutting_down`, which takes precedence over drain state.
 
 **Example request**
 

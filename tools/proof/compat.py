@@ -113,7 +113,7 @@ def run(args):
         metadata_source = reference.Source(harness, "metadata-source")
         try:
             for name, query in [("metadata-set", "song=Artist+-+Title"), ("metadata-clear", "song=")]:
-                harness.get(name, "/admin/metadata?mount=%2Fstation.mp3&mode=updinfo&" + query,
+                harness.get(name, "/api/metadata?mount=%2Fstation.mp3&mode=updinfo&" + query,
                             reference.AUTH, seconds=0.5)
                 harness.get(name + "-icy", "/station.mp3", icy=True, seconds=2, target=80000)
                 expected_title = "StreamTitle='Artist - Title';" if name == "metadata-set" else "StreamTitle='';"

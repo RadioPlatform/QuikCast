@@ -141,7 +141,7 @@ Public GET serves exact committed bytes; HEAD returns the same Content-Type/leng
 
 HLS producer IP ACLs remain **absent**. All new uploads require the same existing HLS Basic credential; continuous `source_access` does not authorize/restrict internal HLS uploads. SIGHUP credential/CORS changes affect future requests without discarding objects, generations or publications. Static HLS capacities still require restart.
 
-The subsequent [HLS HTTP semantics milestone](hls-http-semantics.md) extends the existing validators with single GET ranges, conditional lists/weak comparison, 304 precedence, immutable media caching and exposed range headers. HEAD ignores Range according to RFC 9110; playlist Range is also ignored.
+The [HLS playback guide](hls-http-semantics.md) extends the existing validators with single GET ranges, conditional lists/weak comparison, 304 precedence, immutable media caching and exposed range headers. HEAD ignores Range according to RFC 9110; playlist Range is also ignored.
 
 ## Inspection, capabilities and operational checks
 
@@ -149,8 +149,4 @@ Native Bearer-authenticated `/api/hls/STREAM/renditions/RENDITION` adds `format`
 
 Capabilities retain `hls-mpeg-ts` and add `hls-mpeg-ts-aac`, `hls-packed-aac`, `hls-packed-mp3`, `hls-fmp4-aac`, `hls-fmp4-flac`. Existing counters remain: segment counters count media, while request/rejection/allocation accounting includes initialization operations. Debug acceptance events carry bounded rendition/container/codec/kind/length fields, never payloads or credentials. No dynamic metric labels were added.
 
-Reproduce fixtures with `python3 tools/proof/hls_audio_fixtures.py`, then build with locked dependencies and run `python3 tools/proof/hls_audio_smoke.py`. FFmpeg is a test/producer dependency, never a daemon dependency. The harness authenticates actual ingest, verifies every GET byte hash and HEAD header, then decodes each served master playlist with nonseekable FFmpeg HTTP options. Producer fixtures avoid FFmpeg's empty FLAC terminal fragment and unprobeable one-frame MP3 tail; Quikcast continues rejecting malformed/empty objects.
-
-Actual validation results and compatibility limits are recorded in `evidence/generalized-hls-audio/report.json`. Whole-object playback uses `-seekable 0 -http_seekable 0 -http_persistent 0`. VLC and native/browser playback have not been qualified by that harness. FLAC-in-fMP4 acceptance must not be advertised as universal HLS player support. Test required clients with their actual codec/container and request behavior.
-
-Implementation and tests: <resource src="src--hls--format.rs"/>, <resource src="src--hls--mp4.rs"/>, <resource src="src--hls--packed.rs"/>, <resource src="src--hls--store.rs"/> and <resource src="tests--hls_audio.rs"/>.
+Player support varies by codec and container. Check playback with the players used by your listeners.

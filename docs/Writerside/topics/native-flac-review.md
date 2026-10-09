@@ -66,7 +66,7 @@ review stops at the requested milestone; no next feature or optimization begins.
    Each listener gets its own shared initialization reference followed by a safe
    cursor. Responses use `audio/flac`, existing HTTP/1.0 close-delimited delivery,
    and `Cache-Control: no-cache, no-store`. ICY negotiation never interleaves bytes
-   into FLAC and never advertises `icy-metaint`. `/admin/metadata` continues to
+   into FLAC and never advertises `icy-metaint`. `/api/metadata` continues to
    update external track state independently. SEEKTABLE bytes are retained but
    never used for seeking; these streams remain live and non-seekable.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh the repository-file snapshots bundled with the Writerside help."""
+"""Refresh the example configuration download included in the public help."""
 import html
 import json
 import shutil
@@ -12,6 +12,8 @@ MANIFEST = MODULE / 'resources-manifest.json'
 
 
 def bundle(relative):
+    if relative != 'config/quikcast.example.toml':
+        raise ValueError('Public documentation resources are limited to the example configuration')
     source = ROOT / relative
     name = relative.replace('/', '--')
     destination = MODULE / 'resources' / name
@@ -39,9 +41,7 @@ def refresh():
     for name, relative in manifest.items():
         if bundle(relative) != name:
             raise ValueError(f'Resource name mismatch: {name}')
-    shutil.copy2(ROOT / 'evidence/milestone-3/memory.png',
-                 MODULE / 'images/milestone-3-memory.png')
-    print(f'Refreshed {len(manifest)} Writerside resource snapshots and the memory chart.')
+    print(f'Refreshed {len(manifest)} public Writerside resources.')
 
 
 if __name__ == '__main__':

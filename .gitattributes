@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep Python tooling versioned without counting it in GitHub language statistics.
+*.py linguist-vendored

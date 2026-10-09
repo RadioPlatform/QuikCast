@@ -119,7 +119,7 @@ max_backoff_ms = 1000
                     raise RuntimeError("Oversized source handshake")
             if not response.startswith(b"HTTP/1.0 200"):
                 raise RuntimeError("Source handshake rejected")
-            http(origin_public, "/admin/metadata?mode=updinfo&mount=%2Forigin.mp3&song=Relay+smoke+track", basic=f"source:{source_secret}")
+            http(origin_public, "/api/metadata?mode=updinfo&mount=%2Forigin.mp3&song=Relay+smoke+track", basic=f"source:{source_secret}")
             def produce():
                 try:
                     while not stop.is_set():

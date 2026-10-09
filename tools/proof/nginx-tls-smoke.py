@@ -228,7 +228,7 @@ http {{
             verify("encoded MP3 bytes preserved through proxy", bytes(body) in audio * (len(body) // len(audio) + 3), True)
             listeners = api("/api/listeners?mount=%2Fencoder")
             verify("proxied listener identity cannot be spoofed", listeners["items"][0]["connection"]["client_ip"], "127.0.0.1")
-            metadata = "/admin/metadata?mode=updinfo&mount=%2Fencoder&song=TLS+fixture+track"
+            metadata = "/api/metadata?mode=updinfo&mount=%2Fencoder&song=TLS+fixture+track"
             verify("source metadata update", http(public, metadata, headers={"Authorization": auth})[0], 200)
             icy = connect_tls()
             icy.sendall(b"GET /encoder HTTP/1.0\r\nHost: localhost\r\nIcy-Metadata: 1\r\n\r\n")

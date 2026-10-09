@@ -54,4 +54,4 @@ Authenticated mount snapshots include `fallback`, either its configured target o
 
 `fallback_listener_admissions_total` is a fixed unlabeled counter in Prometheus and `/api/stats`, incremented once after successful fallback commit. Failed attempts, HEAD and direct-primary admissions do not increment it. One structured INFO event records requested mount, serving mount and generation per fallback admission; audio chunks add no routing logs. Listener close logs preserve both identities.
 
-See the [completion review](fallback-mounts-review.md) for the admission boundary and tests. Live listener migration/failback, source takeover/priorities, health-based source failover and HLS fallback are separate future work.
+Live listener migration, automatic failback, source takeover, source priorities, health-based source failover and HLS fallback are not supported.

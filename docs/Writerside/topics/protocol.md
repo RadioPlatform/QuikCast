@@ -44,6 +44,8 @@ Title updates can appear after older metadata in the retained burst. The first n
 
 Using global source credentials to update `/other.mp3`, which has its own credential, returned 401. The mount-specific credential succeeded. A metadata request without Authorization returned 401. Malformed/cross-mount requests never became permission to affect other source state.
 
+Quikcast now exposes this operation as `/api/metadata` on the streaming listener. The Icecast reference captures above retain their original `/admin/metadata` path. Encoders must use Quikcast's new path for out-of-band title updates.
+
 ## External client observations
 
 FFmpeg 8.1.2's Icecast output used PUT, Expect: 100-continue, and an EOF-delimited body in both runs, exited successfully, and produced HTTP 200 listener streams. Its MP3 muxer added a 45-byte ID3 tag, so the whole listener body does not match the bare source-tone file. This mismatch is expected container metadata, not evidence of audio corruption; the remaining captured payload is checked separately in the matrix generator.

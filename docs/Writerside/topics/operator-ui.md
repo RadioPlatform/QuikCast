@@ -89,28 +89,11 @@ An unchanged effective UI configuration reuses its session store. Any effective 
 
 The frontend polls every three seconds after completion of the previous update. Only one update/action is active at a time; requests have an eight-second timeout. Hidden pages stop polling. Failed updates clear previous values and show an error. A 401 clears private state and returns to `/ui`; pagehide also clears private content to avoid restored browser-cache display. Logout removes visible operational state. No history, charts, WebSockets or SSE are added.
 
-## Build and validation
+## Interface
 
-The public status page uses a centered layout with explicit server health, source/listener counts, readable uptime and a public stream table. An empty allowlist displays “No streams are shared publicly”; server health is separate from stream availability.
+The public status page displays server health, source and listener counts, uptime and public streams. An empty public stream list displays “No streams are shared publicly”. The private console includes source, listener, relay and HLS information, plus connection controls.
 
-The maintainable frontend consists of ordinary static HTML, CSS and JavaScript. UIkit 3.25.26 supplies the design language through a pinned, vendored MIT-licensed CSS distribution (`ui/vendor/`). Tables, navigation, buttons, forms and confirmations use UIkit classes with a compact local theme. The private console has a sidebar on desktop and wrapped navigation on mobile. Its overview groups live source/listener/relay/HLS counts above traffic, delivery and access counters, with readable uptime and refresh information. UIkit JavaScript and icons are not loaded; native controls and existing application logic handle behavior. The CSS is served from `/ui/uikit.min.css` under the same enabled/disabled and security policy as other assets. Those files are already the static build output; there is no transpilation or bundling step. Rust `include_bytes!` embeds six files and makes missing assets a compile error. All assets use `no-store` caching because paths are not fingerprinted. Updating embedded files requires rebuilding/restarting the binary.
-
-Cargo alone builds the deployable binary. For frontend development checks, Node/npm are required only on the developer machine:
-
-```sh
-npm --prefix ui ci --ignore-scripts
-npm --prefix ui run format:check
-npm --prefix ui run lint
-npm --prefix ui test
-npm --prefix ui run build
-cargo fmt --all --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all
-```
-
-After `npm ci`, `npm run vendor` refreshes the committed CSS and license from the pinned package; `npm run build` verifies the CSS matches that package. No npm installation is needed to build or run the Rust binary.
-
-The build verifier rejects empty/missing assets and external HTTP references. Frontend tests verify non-overlapping polling, hidden-page behavior, failure clearing, session expiry handling and the self-hosted rendering contract. Rust tests exercise disabled routes, exact public schema allowlists, config errors, login/cookie/CSRF/logout, session bounds/expiry, safe reload/rotation, lifecycle actions and live streaming. HLS regression coverage also polls UI status while testing all supported containers.
+The interface is included in the binary. Updating it requires installing a newer binary and restarting Quikcast.
 
 ## Scope
 

@@ -364,6 +364,7 @@ async fn handle(
     if !admin
         && !preface.head.path.starts_with("/internal/")
         && !preface.head.path.starts_with("/hls/")
+        && preface.head.path != "/api/metadata"
         && (preface.head.method == Method::PUT || preface.head.method.as_str() == "SOURCE")
         && preface.head.framing == Framing::Raw
     {
@@ -482,6 +483,17 @@ async fn route(
     if head.path == "/ui" || head.path.starts_with("/ui/") {
         return crate::ui::route(request, &head, &runtime).await;
     }
+    // Source-authenticated metadata lives on the streaming listener, separately
+    // from the management-token API on the administration listener.
+    if !admin && head.path == "/api/metadata" {
+        if head.method != Method::GET {
+            return method_not_allowed("GET");
+        }
+        if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+            return error_response(&Error::MalformedRequest, &runtime.metrics);
+        }
+        return metadata_update(&head, &runtime, &config);
+    }
     if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
         return crate::management::route(&head, &runtime, &config);
     }
@@ -549,12 +561,6 @@ async fn route(
     }
     if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
         return error_response(&Error::MalformedRequest, &runtime.metrics);
-    }
-    if head.path == "/admin/metadata" {
-        if head.method != Method::GET {
-            return method_not_allowed("GET");
-        }
-        return metadata_update(&head, &runtime, &config);
     }
     let Some(requested) = config.mounts.get(&head.path) else {
         return error_response(&Error::NotFound, &runtime.metrics);

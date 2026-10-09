@@ -187,4 +187,3 @@ Summary (<resource src="evidence--milestone-3--thp-off-default-1000--summary.jso
 ![Raw RSS, payload backing and container charges](milestone-3-memory.png)
 
 The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.
-

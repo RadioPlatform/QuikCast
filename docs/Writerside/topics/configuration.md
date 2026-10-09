@@ -1,6 +1,6 @@
 # Quikcast configuration guide
 
-Checked against the working-tree implementation on **2026-10-09**. This guide describes the current configuration schema, including native FLAC limits, continuous fallback mounts, listener access control, source ingest IP ACLs, atomic configuration reload, ordered sticky relay failover generalized HLS audio objects and signed listener URLs added after the original feature-freeze document. Historical review documents describe the code at their own review dates; the current Rust configuration structs and validators are the authority for accepted settings.
+This guide covers server setup, streams, credentials, access restrictions, relays, HLS and configuration reloads.
 
 Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
 
@@ -121,7 +121,7 @@ listener_limit = 32
 
 [[relays]]
 mount = "/radio.mp3"
-url = "http://152.53.111.31:8000/lofi"
+url = "http://upstream.example:8000/lofi"
 enabled = true
 connect_timeout_ms = 10000
 header_timeout_ms = 5000
@@ -304,9 +304,9 @@ listener_limit = 0
 
 Only one encoder/source generation owns a mount at a time. A second authenticated encoder is rejected; there is no takeover or priority field. Source termination ends its listeners; a fresh source is a new generation and players must reconnect. At most two retained generations are allowed per mount, counting active/closing generations referenced by listeners. Reconnect can reject temporarily if previous generation resources still occupy this bound.
 
-Direct continuous sources accept `audio/mpeg` (MP3), `audio/aac` and `audio/aacp` (AAC ADTS), `audio/ogg` and `application/ogg` (supported Vorbis/Opus/Ogg FLAC mappings), and `audio/flac` (native FLAC). This is a bounded parser/mapping contract, not support for arbitrary Ogg codecs or arbitrary FLAC packaging. MIME aliases such as `audio/x-flac` are not configured. See the [native FLAC](native-flac-review.md) and [Ogg FLAC](ogg-flac-review.md) reviews for mapping/frame restrictions and evidence.
+Direct continuous sources accept `audio/mpeg` (MP3), `audio/aac` and `audio/aacp` (AAC ADTS), `audio/ogg` and `application/ogg` (supported Vorbis/Opus/Ogg FLAC mappings), and `audio/flac` (native FLAC). This is a bounded parser/mapping contract, not support for arbitrary Ogg codecs or arbitrary FLAC packaging. MIME aliases such as `audio/x-flac` are not configured.
 
-MP3/AAC listeners can negotiate ICY track metadata. Ogg and native FLAC have no inserted ICY byte blocks. Station headers come from the source/upstream, and source-authenticated `/admin/metadata` updates generation track state. These are not TOML station fields.
+MP3/AAC listeners can negotiate ICY track metadata. Ogg and native FLAC have no inserted ICY byte blocks. Station headers come from the source/upstream, and source-authenticated `/api/metadata` updates generation track state. These are not TOML station fields.
 
 ## Fallback mounts: configuration and behavior {id="fallback-mount-configuration"}
 
@@ -381,7 +381,7 @@ Authenticated mount inspection exposes `fallback` as the configured target or nu
 
 Prometheus and `/api/stats` expose the fixed unlabeled `fallback_listener_admissions_total`, incremented once per successful fallback listener admission. Failed attempts, HEAD and direct-primary requests do not increment it. A structured admission log records requested mount, serving mount and generation.
 
-See [the dedicated fallback guide](fallback-mounts.md) and [completion review](fallback-mounts-review.md) for implementation evidence and concurrency coverage.
+See [the fallback guide](fallback-mounts.md) for configuration and playback behavior.
 
 ## Listener access control {id="listener-access-control"}
 
@@ -579,7 +579,7 @@ Drain preserves existing routing precedence: GET on a configured continuous moun
 
 Global policy also applies to public HLS GET/HEAD playlists and segments. Per-continuous-mount policy never applies to unrelated HLS streams. HLS OPTIONS/CORS behavior remains unchanged; already published HLS playback remains available during drain when global policy passes. There is no HLS-specific access table.
 
-Listener ACLs do not apply to source ingest, `/admin/metadata`, native management, private HLS producer operations or internal relay connections. Each keeps its existing authentication/trust model. A relay's downstream public listeners do evaluate the requested mount's ACL normally.
+Listener ACLs do not apply to source ingest, `/api/metadata`, native management, private HLS producer operations or internal relay connections. Each keeps its existing authentication/trust model. A relay's downstream public listeners do evaluate the requested mount's ACL normally.
 
 ### Deduplication, bounds and inspection
 
@@ -593,7 +593,6 @@ Three fixed unlabeled counters are available through private `/metrics`: `listen
 
 Debug-level structured rejection logs contain the bounded requested path and typed reason. This feature does not log client IP, full UA or country values, and it does not log successful decisions. The normal `quikcast=info` filter suppresses this detail. Debug output uses the existing bounded nonblocking sink; it is diagnostics, not a durable audit trail.
 
-For the milestone's offline fixture tests and local validation evidence, see the [listener access guide](listener-access.md).
 
 ## Source ingest IP access control {id="source-ingest-ip-access-control"}
 
@@ -706,7 +705,7 @@ Here listeners must pass the country policy; the encoder must match its explicit
 
 Internal relay producers bypass the inbound encoder gate and keep their existing ownership model. The upstream server's address is not evaluated against `source_access`, and even an all-address deny cannot prevent an internal relay from claiming its configured mount. An inbound encoder that passes the ACL still encounters the existing relay-exclusive ownership rejection where applicable.
 
-`/admin/metadata`, native management, public HLS playback, private HLS producer operations and outbound HTTP are outside this source ACL. Metadata updates retain source-credential authorization independently of the caller's eligibility to connect as an encoder. HLS retains its separate authentication and listener-policy behavior.
+`/api/metadata`, native management, public HLS playback, private HLS producer operations and outbound HTTP are outside this source ACL. Metadata updates retain source-credential authorization independently of the caller's eligibility to connect as an encoder. HLS retains its separate authentication and listener-policy behavior.
 
 ### Management, counters, logs and reload
 
@@ -762,7 +761,7 @@ cargo build --locked
 
 Stop an existing instance on these ports before starting this example. Keep daemon stdout in its terminal or a draining collector, as described under `log_filter`.
 
-In another terminal, run the same externally encoded MP3 path used for local validation:
+In another terminal, run an externally encoded MP3 stream:
 
 ```sh
 QUIKCAST_SOURCE_PASSWORD=$(cat secrets/source-acl/radio-source)
@@ -870,12 +869,6 @@ Repeated denied attempts increase this counter while successful source-admission
 - **Allowed proxy clients still receive 403:** confirm the actual proxy peer is explicitly trusted and forwards a valid client chain. Inspect the canonical connection address on a controlled admitted source. Do not add a broad trust CIDR merely to make the test pass.
 
 
-### Source ACL validation evidence
-
-Local validation on 2026-10-08 exercised an actual FFmpeg MP3 encoder against isolated loopback instances. An allowed source streamed audio to a listener; localhost deny and an allow-list miss produced 403 and left the mount source-less. Eighteen manual probes also covered PUT, legacy SOURCE, framed Expect requests, trusted allowed/denied forwarding, mapped IPv4 denial and ignored untrusted spoofing. Blocked Expect requests returned a final 403 before any 100 response. Allowed continuous playback was deliberately stopped with a short curl timeout.
-
-The automated milestone adds 14 tests across startup/evaluator, source-resource, live HTTP and relay coverage. The full regression suite passes 157 tests (102 library, 13 relay, 42 streaming); strict Clippy, formatting and whitespace checks pass. Raw local evidence is retained in `evidence/source-access/manual.json` and `evidence/source-access/tests.log`. These checks establish functional behavior on this local setup; they do not establish production capacity.
-
 ## Continuous resource limits {id="continuous-resource-limits"}
 
 All fields below belong to `[limits]`. Omitted fields use the stated default. Bounds are admission/safety controls; they do not establish achievable throughput or production capacity.
@@ -964,7 +957,7 @@ Default: **65,536 bytes (64 KiB)**. Range **42–262,144 bytes**. Total native F
 
 Default: **1,048,576 bytes (1 MiB)**. Range **16–4,194,304 bytes**. Maximum native FLAC frame staging allowance. The parser separately reserves **16 bytes** for successor-header lookahead. A frame that cannot be resolved within that bound fails locally. This is bytes per unresolved encoded frame, not a PCM/sample/block-size setting.
 
-Native FLAC caches accepted initialization for each generation and starts late listeners at confirmed frame boundaries. It does not rewrite original tags, file duration/MD5 or seek tables for a midstream listener. See the review for required numbered frames, stable properties and checksum/header handling. Larger limits permit larger input envelopes; they do not enable arbitrary format changes, ID3-prefixed input or concatenated native files.
+Native FLAC caches accepted initialization for each generation and starts late listeners at confirmed frame boundaries. It does not rewrite original tags, file duration/MD5 or seek tables for a midstream listener. Larger limits permit larger input envelopes; they do not enable arbitrary format changes, ID3-prefixed input or concatenated native files.
 
 Ogg FLAC uses the shared Ogg initialization/page machinery and fixed mapping/packet bounds, including a 64 KiB initialization ceiling. Raising native FLAC limits does not enlarge those Ogg limits.
 
@@ -1168,7 +1161,7 @@ Public URL shapes are `/hls/STREAM/master.m3u8`, `/hls/STREAM/RENDITION/index.m3
 
 Uploaded unpublished staging expires after **30 seconds**. Advertised objects cannot expire while advertised. Removed objects stay readable for their own duration plus the longest playlist duration that advertised them. A pruned live window must cover at least three target durations. ENDLIST does not itself delete the final advertised objects; deletion hides playlists and retains promised grace objects. All HLS state is process-local and volatile across restart.
 
-HLS upload inactivity is **10 seconds**, with a **30-second total upload/admission deadline**. These are fixed HLS rules, not `[limits].source_timeout_ms`. JSON/playlist descriptions are capped at **262,144 bytes**. See [the typed HLS API contract](milestone-6.md) for complete upload/publication/end/delete operations.
+HLS upload inactivity is **10 seconds**, with a **30-second total upload/admission deadline**. These are fixed HLS rules, not `[limits].source_timeout_ms`. JSON/playlist descriptions are capped at **262,144 bytes**. See [the HLS publishing guide](hls-audio-containers.md) for complete upload/publication/end/delete operations.
 
 ## Management, health and metrics {id="management-health-and-metrics"}
 
@@ -1216,7 +1209,7 @@ proxy_read_timeout 1h;
 proxy_send_timeout 1h;
 ```
 
-Expose explicit continuous mount locations and public `/hls/` delivery. Keep private `/api`, `/internal`, `/health` and `/metrics` outside public forwarding. Public `/admin/metadata` is an authenticated **source** metadata operation, distinct from the private native API; only forward it if the encoder's metadata workflow requires it. Do not describe it as an unauthenticated administration console.
+Expose explicit continuous mount locations and public `/hls/` delivery. Keep management `/api` routes, `/internal`, `/health` and `/metrics` outside public forwarding. The exception is `/api/metadata`: it is an authenticated **source** metadata operation on the streaming listener, distinct from the private management API. Only forward this exact path if the encoder's metadata workflow requires it. Do not describe it as an unauthenticated administration console.
 
 Set upload body-size policy deliberately: an endless source is not a small finite file upload. The rehearsal's streaming location used `client_max_body_size 0`. This is an external Nginx setting, not a Quikcast config key.
 
@@ -1313,7 +1306,7 @@ There are no configurable worker-thread counts, separate HLS listener bindings o
 
 Listener IP, UA and country rule changes affect **new admissions**. Existing listeners remain on their admitted serving mount/generation. Source IP changes affect **new source admissions**; a connected encoder continues normally. Client IPs already recorded for those connections are not recomputed when trusted proxies change. No policy reload scans existing sessions to disconnect them.
 
-Source credential-file contents are reread even when `secret_file` is unchanged. A current authenticated source stays connected. After it disconnects, reconnects require the new credential. Legacy `/admin/metadata` requests also authenticate with the newly committed mount credential. HLS producer credentials apply to new producer HTTP requests; an already admitted upload can finish. Stored streams, renditions, segments and playlist revisions remain in memory. Candidate HLS and continuous source secrets must still differ.
+Source credential-file contents are reread even when `secret_file` is unchanged. A current authenticated source stays connected. After it disconnects, reconnects require the new credential. `/api/metadata` requests also authenticate with the newly committed mount credential. HLS producer credentials apply to new producer HTTP requests; an already admitted upload can finish. Stored streams, renditions, segments and playlist revisions remain in memory. Candidate HLS and continuous source secrets must still differ.
 
 Management token rotation replaces the accepted token for future API requests. There is no overlap period or permanent second token. Requests admitted with an older snapshot may complete. Disabling `[management]` leaves the API unauthenticated by nobody: requests receive 401. Health and metrics retain their existing unauthenticated administrative behavior.
 
@@ -1346,7 +1339,6 @@ Administrative `/metrics` exposes fixed names without path, IP, rule or secret l
 - `config_reload_failures_total`
 - `config_generation`
 
-The implementation and transaction tests are bundled as <resource src="src--reload.rs"/> and <resource src="tests--reload.rs"/>.
 
 The info log reports `configuration reload committed` with its generation. Rejection logs report `configuration reload rejected; active configuration retained` with a sanitized reason: `toml`, `file_read`, `access_or_geoip`, `validation_or_preparation`, `shutdown`, or a restart-required field/group such as `listen`, `limits`, `mounts.listener_limit` or `hls enablement/capacities/budgets`. It deliberately omits raw parser diagnostics and file contents. Existing readiness stays based on drain/shutdown rather than the validity of the latest file on disk. Successful reload does not reset counters or in-memory HLS assets.
 
@@ -1456,13 +1448,13 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Two retained continuous generations per configured mount.
 - Relay outbound headers: **16 KiB / 64 fields**; ICY remote block at most **4,080 bytes**, remote metadata interval **1–16,777,216**.
 - Relay DNS/driver/address-count bounds, hostname/certificate validation and response framing rules: [relay contract](continuous-relays.md).
-- HLS description/upload/retention rules: [typed HLS contract](milestone-6.md).
+- HLS description/upload/retention rules: [HLS publishing guide](hls-audio-containers.md).
 
 No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, LL-HLS/encryption/disk persistence, or a web administration UI.
 
 Source station/track metadata, HLS rendition descriptions, runtime stop/drain commands, TLS proxy configuration and OS/service-manager limits live in their respective producer/control/deployment interfaces. Do not put invented equivalents into TOML: unknown fields reject startup.
 
-Configuration documentation does not change feature acceptance or validate production capacity. Review actual clients/deployment and current build evidence separately using the [manual validation checklist](manual-validation.md).
+Check your encoder, players and proxy configuration before making a stream available to listeners.
 
 ## Signed listener URL authentication
 

@@ -12,7 +12,7 @@ The latest generation-local title is sampled at each interval. Intermediate rapi
 
 ## Metadata endpoint
 
-The public source/listener binding accepts only `GET /admin/metadata?mount=...&mode=updinfo&song=...` for this route. It also accepts `artist` plus `title`, or `title` alone, when `song` is absent. An explicitly present `song` wins, including empty `song` to clear. Values use form-query `+`/percent decoding followed by strict UTF-8. No charset conversion occurs; absent charset and explicit `UTF-8` are accepted. Unknown fields are ignored within the query bounds; they are not advertised as emitted metadata.
+The public source/listener binding accepts only `GET /api/metadata?mount=...&mode=updinfo&song=...` for this route. It also accepts `artist` plus `title`, or `title` alone, when `song` is absent. An explicitly present `song` wins, including empty `song` to clear. Values use form-query `+`/percent decoding followed by strict UTF-8. No charset conversion occurs; absent charset and explicit `UTF-8` are accepted. Unknown fields are ignored within the query bounds; they are not advertised as emitted metadata.
 
 Each mount's existing machine Basic credential authorizes only its own updates. Authentication is checked before accessing active generation state; an authorized inactive mount returns 404. Synchronous admission-lock plus title-lock commit prevents reconnect from redirecting an in-flight update to a different generation. No client-selectable generation ID or asynchronous update task exists. Reconnect initializes the successor to empty title; old listeners and cleanup retain only their original generation.
 

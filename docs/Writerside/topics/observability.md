@@ -1,9 +1,7 @@
 # Operational stats and observability
 
 Quikcast exposes bounded runtime operations through authenticated management JSON,
-private Prometheus metrics and structured lifecycle logs. This milestone changes no
-media delivery, retention, failover or admission policy. No event history, analytics,
-periodic per-stream timer, request-time file access or global media counter lock is added.
+private Prometheus metrics and structured lifecycle logs.
 
 ## Inspecting the runtime
 
@@ -14,11 +12,6 @@ summaries. `/api/mounts` and `/api/mounts/<path>` provide per-serving-mount deta
 retains bounded pagination; `/api/listeners/<id>` inspects a live listener only.
 `/api/relays/<path>` and `/api/hls/<stream>/renditions/<rendition>` expose adapter state.
 The existing API and routes are preserved; fields added here are additive.
-
-The actual server and mount schemas are captured in
-`evidence/observability/active-snapshot.json`. The machine-readable field inventories
-in `evidence/observability/schemas.json` list every field, including nested snapshots.
-These are evidence examples, not transactionally consistent snapshots or persisted stats.
 
 ### Server schema
 
@@ -261,28 +254,10 @@ hls_partial_responses_total, hls_not_modified_responses_total, hls_range_rejecti
 All families now emit HELP text. Existing names/types/reason labels remain stable.
 The HLS served byte metric is narrowed to successful object/playlist bodies.
 
-## Validation
-
-The full Rust suite includes exact source reconnect and buffered/rejected Ogg
-accounting, listener/fallback count/bytes ownership, relay failover/exhaustion totals,
-HLS initialization/segment ingest, stored-object eviction with held responses,
-full/range/no-body response byte counts, fixed label inventory, timestamps and
-saturating counters. Existing codec, ICY, ACL/proxy, signed-auth, HLS, reload,
-drain/shutdown and concurrent tests remain included.
-
-Run the bounded real-daemon proof with `python3 -B tools/proof/observability-smoke.py`.
-It saves an active management/metrics snapshot, subsequent lifecycle stats, bounded
-redacted lifecycle logs and a proof summary under `evidence/observability`.
-The proof uses throwaway loopback sources/relay origins and validates direct/fallback
-listeners, source reconnect, relay failover, HLS ingest/range/HEAD/304/416, ACL/auth
-failures, successful and failed SIGHUP, slow consumer and updates during drain.
-No production credentials or signed URLs are saved. This is functional validation,
-without throughput measurement or capacity qualification.
+## Operational limits
 
 Known limits: snapshots are not globally transactional; transport errors are not
 perfectly classifiable; allocator reservation is not RSS; existing connection
 identity privacy rules remain unchanged; no per-HLS-object serving history or
 per-mount denial history is kept. A final response may outlive removal from a store
 and retain backing memory while the store gauge has already decreased.
-
-See [the completion review](observability-review.md) for validation totals and downloadable schema/evidence snapshots.

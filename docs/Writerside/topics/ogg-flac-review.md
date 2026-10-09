@@ -88,7 +88,7 @@ No further codec, relay, optimization or platform milestone is started.
    expose accepted STREAMINFO properties and update across chains. No FLAC API
    subtree is added. Capabilities add **`ogg-flac`**; existing **`flac`** continues
    to identify native support. Metrics continue using existing fixed counters
-   and labels. `/admin/metadata` changes external track state without rewriting
+   and labels. `/api/metadata` changes external track state without rewriting
    Ogg comments, pictures, STREAMINFO or seek tables.
 
 10. **BUTT evidence and remaining gap.** The installed application plist reports

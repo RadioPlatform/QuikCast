@@ -27,6 +27,7 @@ log_filter = "quikcast=info"
 # [access]
 # ip_deny = ["203.0.113.0/24"]
 # user_agent_deny = ["exact:blocked-client"]
+# Omit geoip_database to use the embedded ip-location-db user-country database.
 # geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
 # countries_allow = ["GH", "NG"]
 
@@ -69,16 +70,17 @@ listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited l
 # allocation_budget = 536870912
 # cors_origin = "https://player.example" # Omit to disable CORS.
 
-# Optional continuous relay, dedicated to a configured mount above.
-# Encoder claims on that mount reject even while the relay is stopped.
 # Optional IP-only encoder restriction for the preceding mount; credentials still apply.
 # [mounts.source_access]
 # ip_allow = ["127.0.0.1", "::1"]
 # ip_deny = ["203.0.113.0/24"]
 
-[[relays]]
-mount = "/f5"
-url = "http://152.53.111.31:8000/lofi"
+# Optional relay: uncomment to relay an upstream into /radio.mp3.
+# This reserves /radio.mp3 for the relay instead of your encoder.
+# Replace the upstream URL before enabling.
+# [[relays]]
+# mount = "/radio.mp3"
+# url = "https://upstream.example/live"
 # Choose EXACTLY ONE: legacy url, ordered urls, or structured upstreams (1–8).
 # Remove url above before enabling either alternative. Backups are sticky.
 # urls = ["https://primary.example/live", "https://backup.example/live"]
@@ -92,11 +94,11 @@ url = "http://152.53.111.31:8000/lofi"
 # any list/auth edit (even append) restarts that relay from primary.
 # username = "remote-user" # Omit both auth fields for a public upstream.
 # secret_file = "secrets/upstream-password"
-enabled = true
-connect_timeout_ms = 10000
-header_timeout_ms = 5000
-audio_timeout_ms = 10000
-initial_backoff_ms = 1000
-max_backoff_ms = 60000
-stable_connection_ms = 30000
-jitter_percent = 20
+# enabled = true
+# connect_timeout_ms = 10000
+# header_timeout_ms = 5000
+# audio_timeout_ms = 10000
+# initial_backoff_ms = 1000
+# max_backoff_ms = 60000
+# stable_connection_ms = 30000
+# jitter_percent = 20

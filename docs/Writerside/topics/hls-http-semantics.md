@@ -40,7 +40,7 @@ Cache-Control: public, max-age=31536000, immutable
 
 Unsatisfiable, reversed, malformed, overflowing, zero-suffix, comma-separated multiple ranges and duplicate Range fields return **416**, `Content-Range: bytes */FULL_SIZE`, zero Content-Length, and no media body. The response retains validator, cache policy and configured CORS. Unknown range units are ignored (full 200); range unit names are case insensitive. HTTP OWS is accepted around the range set; spaces inside numbers or around the hyphen are invalid. Numeric parsing uses checked native object-length integers and allocates nothing based on requested offsets. Ingest already rejects empty media/init; defensive handling rejects ranges over empty objects without underflow.
 
-Range on playlists is ignored, yielding normal 200 or conditional 304, with no Accept-Ranges advertisement. **HEAD ignores Range**, returning full Content-Length/metadata or conditional 304 and no body. This is the standards exception allowed by the milestone: [RFC 9110 section 14.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2) defines range processing only for GET and requires other methods to ignore it. HEAD does not return 206/416 for a Range field.
+Range on playlists is ignored, yielding normal 200 or conditional 304, with no Accept-Ranges advertisement. **HEAD ignores Range**, returning full Content-Length/metadata or conditional 304 and no body. This follows the HTTP specification: [RFC 9110 section 14.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2) defines range processing only for GET and requires other methods to ignore it. HEAD does not return 206/416 for a Range field.
 
 `If-Range` is unsupported. When it accompanies Range, the server conservatively ignores Range and returns full 200 (or prior conditional 304). Multipart responses, Last-Modified/If-Modified-Since, resumable/Content-Range producer uploads, LL-HLS and EXT-X-BYTERANGE playlist generation are not added.
 
@@ -54,17 +54,7 @@ ACL evaluation precedes object lookup and conditional/range processing. Denied G
 
 Lookup clones the immutable byte reference and releases index locks before response construction. `Bytes::slice` retains charged backing without copying the full object. A captured 200/206 can finish after retention removes its lookup entry; later requests get 404. Existing response-held fMP4 media backing also retains its initialization dependency. No separate range cache, streaming lock, new metrics or INFO-per-range logging is introduced.
 
-## Validation
-
-Run `cargo test --locked --all-targets`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo fmt --check` and `git diff --check`. Integration coverage includes all media modes and both fMP4 initialization variants, closed/open/suffix ranges, exact slices, header metadata, invalid/duplicate fields, weak/list/wildcard revalidation, conditional precedence, playlist revision changes, identical master republication, ACL denial, SIGHUP and retention-held 200/206 bodies. Parser property tests cover arbitrary bounded header input and slice bounds.
-
-Build the daemon, then run:
-
-```sh
-python3 tools/proof/hls_audio_smoke.py --http-semantics --output evidence/hls-http-semantics
-```
-
-This records actual curl HEAD/closed/suffix/304/416 headers and response bytes for every uploaded object and decodes five served HLS audio modes with FFmpeg's default HTTP range probing. FFmpeg sometimes requires `-allowed_extensions ALL`; that is recorded per mode. Curl evidence does not establish browser compatibility. VLC and browser qualification are recorded separately in the completion review.
+## Checking playback
 
 Equivalent operator commands (substitute a real retained object and its returned tag):
 

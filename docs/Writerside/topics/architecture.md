@@ -105,7 +105,7 @@ SIGTERM/SIGINT closes admission and listeners, marks mount admission closed, can
 
 ## ICY and track metadata (milestone 4)
 
-The implemented details are in [milestone 4](milestone-4.md). Support only the narrow `/admin/metadata` compatibility endpoint: mount, mode=updinfo, song, and useful bounded title/artist/album/genre fields. Authenticate against the target mount's source credentials and bind an update to the current source generation. Decode query fields once, reject duplicate control keys and invalid UTF-8, cap lengths, and prevent cross-mount updates. No metadata update may claim or restart a source.
+The implemented details are in [milestone 4](milestone-4.md). Support only the narrow `/api/metadata` compatibility endpoint: mount, mode=updinfo, song, and useful bounded title/artist/album/genre fields. Authenticate against the target mount's source credentials and bind an update to the current source generation. Decode query fields once, reject duplicate control keys and invalid UTF-8, cap lengths, and prevent cross-mount updates. No metadata update may claim or restart a source.
 
 Normalize into typed TrackMetadata. Explicit song controls StreamTitle; otherwise derive from artist/title. Preserve the distinction between omitted fields and explicitly empty fields so clearing can follow reference behavior. The compatibility adapter translates measured wire semantics; internal consumers see immutable normalized state, not query syntax.
 

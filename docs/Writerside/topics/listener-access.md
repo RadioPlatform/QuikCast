@@ -89,7 +89,7 @@ GET and HEAD evaluate the same policy. HEAD returns existing serving/fallback me
 
 **Global listener policy applies to public HLS GET/HEAD playback**, before playlist/segment serving. Per-continuous-mount restrictions never apply to HLS. Existing HLS playback remains available during drain when global policy passes. HLS OPTIONS/CORS handling remains unchanged. This adds no HLS-specific policy model.
 
-Source ingest, `/admin/metadata`, native management, internal HLS producers and internal relay connections retain their existing authentication and trust models. ACLs do not replace management authentication.
+Source ingest, `/api/metadata`, native management, internal HLS producers and internal relay connections retain their existing authentication and trust models. ACLs do not replace management authentication.
 
 ## Bounds and visibility
 
@@ -104,14 +104,6 @@ Three fixed counters track denial categories: `listener_access_denied_ip_total`,
 Typed reasons appear in debug-level structured rejection logs with the bounded requested mount. No IP, UA or country value is logged by this feature, and successful decisions are not logged. Debug detail is opt-in and uses the existing bounded nonblocking logging sink.
 
 SIGHUP applies supported policies, credentials, proxies and MMDB changes atomically to new admissions. Existing listeners/sources remain connected. Bindings, mount membership and capacities require restart. See [configuration reload](configuration.md#atomic-configuration-reload). There are no ACL mutation endpoints, external lookup calls, regex rules or source takeover.
-
-## Validation evidence
-
-The milestone adds offline evaluator/startup tests and real HTTP tests for IP/UA/country composition, trusted proxies, fallback identity/accounting, drain precedence, HEAD, and public HLS playlist/segment serving. The synthetic MMDB fixture is committed under `fixtures/geoip` with its MIT license; production databases are operator-owned.
-
-Local manual validation on 2026-10-08 used disposable loopback instances and curl. Thirteen probes checked localhost deny and HEAD, unrestricted audio streaming, blocked/allowed UA values, allowed GB/denied JP/unknown/private fixture addresses, trusted proxy resolution, deny precedence, mapped forwarded IPv4, and ignored forwarding from an untrusted peer. Every expected status matched; each allowed GET received audio. Allowed continuous streams were deliberately stopped with curl's short timeout, so exit 28 is expected for those probes. Raw records are retained locally in `evidence/listener-access/manual.json`; automated output is in `evidence/listener-access/tests.log`.
-
-Continuous encoders can separately use mount-local IP-only `[mounts.source_access]`; see [Source ingest IP access control](configuration.md#source-ingest-ip-access-control). Listener and source policies remain independent.
 
 ## Signed listener URL authentication
 

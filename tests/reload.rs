@@ -208,7 +208,7 @@ async fn live_sessions_survive_policy_and_all_local_credential_rotation() -> Res
     assert!(String::from_utf8_lossy(&cors).contains("https://new.example"));
     let metadata = |secret| {
         format!(
-            "GET /admin/metadata?mount=%2Fradio&mode=updinfo&song=Rotated HTTP/1.0\r\nAuthorization: Basic {}\r\n\r\n",
+            "GET /api/metadata?mount=%2Fradio&mode=updinfo&song=Rotated HTTP/1.0\r\nAuthorization: Basic {}\r\n\r\n",
             basic("source", secret)
         )
     };

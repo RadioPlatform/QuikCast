@@ -1,21 +1,21 @@
 # Quikcast
 
-Quikcast is a standalone audio streaming server for internet radio and live broadcasts. Connect your encoder, share your stream URL, and let listeners tune in.
+Quikcast is a standalone audio streaming server for internet radio and live broadcasts. It accepts audio from encoders, relays existing streams and serves HLS audio.
 
-## What you can do
+## Features
 
 - Broadcast MP3, AAC, Opus, Vorbis and FLAC audio.
 - Run multiple streams from one server.
 - Relay an existing stream and configure backup streams.
 - Serve HLS audio for compatible players.
-- Restrict access by IP address or country, or share expiring listener links. Country lookup data is included.
+- Restrict playback by IP address or country, or use signed listener URLs. Country lookup data is included.
 - Enable a public status page or a private operator console.
 - Monitor streams and manage connections through the management API.
 
 ## Get started
 
 1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux, macOS and Windows.
-2. Copy the included `config/quikcast.example.toml` to `quikcast.toml`. Configure your stream, listening address and source password file using the [setup and configuration guide](docs/Writerside/topics/configuration.md). Remove example relays you do not need.
+2. Copy the included `config/quikcast.example.toml` to `quikcast.toml`. Configure your stream, listening address and source password file using the [setup and configuration guide](docs/Writerside/topics/configuration.md).
 3. Start Quikcast:
 
    ```sh

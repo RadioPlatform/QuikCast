@@ -102,13 +102,3 @@ SIGHUP rereads all listener keys even when filenames are unchanged. A successful
 Mount list/detail includes `listener_auth` with `type`, maximum TTL, and skew. `/api/server` includes sanitized `hls_listener_auth` scopes and `listener-signed-url-auth` / `hls-signed-url-auth` capabilities. Metrics expose fixed `listener_signed_auth_denied_total` and `hls_signed_auth_denied_total` counters with no token or mount labels. Application request logs use canonical paths, never full request targets or query strings; auth rejections do not log submitted fields. Keep reverse proxy/CDN/application logs from recording query strings too.
 
 Anyone possessing a valid URL can reuse it until expiry. There is no replay prevention, IP/UA binding, identity tracking, or per-token state. Treat URLs as temporary credentials, use HTTPS through external TLS termination, and avoid logging or sharing them. Short TTLs reduce the sharing window; continuous playback validates once, whereas HLS needs a TTL long enough for repeated requests.
-
-Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, and the real-daemon scenario `python3 tools/proof/signed-url-smoke.py` to validate the feature. The proof output records outcomes without reusable signatures or key material.
-
-## Real daemon evidence
-
-The local October 9, 2026 proof received 4096 byte-exact MP3 bytes before expiry, 4096 after expiry, and 4096 after SIGHUP rotation on the same listener. New requests using expired or replaced capabilities returned 403. Failed key reload retained the active key. The fMP4 AAC proof served a 765-byte init and 24651-byte media object, propagated auth through master/media/MAP references, returned valid 206/304 responses, and rejected unsigned conditional and expired child requests with 403. The trace-level log capture contained neither submitted signatures nor key contents; the daemon exited cleanly. This is local HTTP wire/fixture verification, not a production-player or capacity certification.
-
-Proof outcomes: <resource src="evidence--signed-listener-urls--proof.json"/>. Reproducible daemon scenario: <resource src="tools--proof--signed-url-smoke.py"/>. Stateless verifier: <resource src="src--listener_auth.rs"/>.
-
-Final automated validation: **203 passing tests** (121 library tests, 8 HLS audio integration tests, 24 relay integration tests, 6 reload integration tests, and 44 continuous-stream integration tests), including nine added tests. `cargo test --locked`, strict all-target Clippy, `cargo fmt --check`, and `git diff --check` passed. Next recommended work is playback-client interoperability validation against external signers; no additional feature, profiling, per-mount drain, or control-plane integration was started.

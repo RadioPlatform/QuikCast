@@ -57,7 +57,7 @@ If target-player testing establishes a required Range-dependent HLS workflow, re
 2. **Start:** build/run with `--config` or `QUIKCAST_CONFIG`; validation, credential/logging setup and binding fail before serving. Use supported stdout handling.
 3. **Connect an encoder:** authenticated raw PUT, framed PUT or narrow raw SOURCE to a configured mount; duplicate ownership rejects, not replaces.
 4. **Connect listeners:** public GET at the mount; correct MIME/station/cache headers, safe late join and optional MP3/AAC ICY. Inactive/uninitialized media can be unavailable.
-5. **Update track metadata:** source-authenticated `/admin/metadata?mode=updinfo&mount=...&song=...`; clear with empty song. Ogg producers provide comments in-band.
+5. **Update track metadata:** source-authenticated `/api/metadata?mode=updinfo&mount=...&song=...`; clear with empty song. Ogg producers provide comments in-band.
 6. **Observe source/listeners:** authenticated `/api/mounts`, full-path source detail and per-mount paginated listener collection/detail, plus stats/metrics.
 7. **Inspect HLS:** `/api/hls` and stream/rendition inspection show generation, revision, publication/window/lifecycle, retained bytes and reservations. HLS may be disabled.
 8. **Disconnect a listener:** DELETE opaque listener resource; cancellation closes the owned transport and lease cleanup releases permits.

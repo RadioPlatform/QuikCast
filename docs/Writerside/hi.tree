@@ -13,35 +13,5 @@
         <toc-element topic="management-api.md" />
         <toc-element topic="operator-ui.md" />
         <toc-element topic="observability.md" />
-        <toc-element topic="manual-validation.md" />
-    </toc-element>
-    <toc-element toc-title="Scope and planning">
-        <toc-element topic="feature-freeze.md" />
-        <toc-element topic="feature-roadmap.md" />
-    </toc-element>
-    <toc-element toc-title="Engineering">
-        <toc-element topic="architecture.md" />
-        <toc-element topic="engineering.md" />
-        <toc-element topic="protocol.md" />
-    </toc-element>
-    <toc-element toc-title="Completion reviews">
-        <toc-element topic="continuous-relay-review.md" />
-        <toc-element topic="fallback-mounts-review.md" />
-        <toc-element topic="native-management-review.md" />
-        <toc-element topic="operator-ui-review.md" />
-        <toc-element topic="observability-review.md" />
-        <toc-element topic="drain-lifecycle-review.md" />
-        <toc-element topic="native-flac-review.md" />
-        <toc-element topic="ogg-flac-review.md" />
-        <toc-element topic="standalone-completeness-audit.md" />
-    </toc-element>
-    <toc-element toc-title="Milestones">
-        <toc-element topic="review.md" />
-        <toc-element topic="milestone-2.md" />
-        <toc-element topic="milestone-3.md" />
-        <toc-element topic="milestone-3-results.md" />
-        <toc-element topic="milestone-4.md" />
-        <toc-element topic="milestone-5.md" />
-        <toc-element topic="milestone-6.md" />
     </toc-element>
 </instance-profile>

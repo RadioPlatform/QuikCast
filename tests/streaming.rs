@@ -510,7 +510,7 @@ async fn icy_listener(server: &TestServer, negotiation: &str) -> TestResult<TcpS
 }
 
 async fn update_title(server: &TestServer, query: &str, secret: &str) -> TestResult<Vec<u8>> {
-    request(server.address, format!("GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&{query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n", auth(secret)).as_bytes()).await
+    request(server.address, format!("GET /api/metadata?mount=%2Fstation.mp3&mode=updinfo&{query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n", auth(secret)).as_bytes()).await
 }
 
 async fn read_icy_interval(
@@ -558,8 +558,21 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
     )
     .await?;
     assert!(duplicate.starts_with(b"HTTP/1.0 400"));
-    let unauthenticated = request(server.address, b"GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Denied HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    let unauthenticated = request(server.address, b"GET /api/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Denied HTTP/1.1\r\nHost: x\r\n\r\n").await?;
     assert!(unauthenticated.starts_with(b"HTTP/1.1 401"));
+    let old_route = request(server.address, b"GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Old HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    assert!(old_route.starts_with(b"HTTP/1.1 404"));
+    let raw_put = request(
+        server.address,
+        b"PUT /api/metadata HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await?;
+    assert!(raw_put.starts_with(b"HTTP/1.1 405"));
+    for method in ["HEAD", "POST", "PUT"] {
+        let reply = request(server.address, format!("{method} /api/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Denied HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").as_bytes()).await?;
+        assert!(reply.starts_with(b"HTTP/1.1 405"));
+        assert!(String::from_utf8_lossy(&reply).contains("allow: GET\r\n"));
+    }
     assert_eq!(
         read_icy_interval(&mut encoder, &mut reader, &mut plain, 0).await?,
         b"StreamTitle='';\0"
@@ -579,7 +592,7 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
     );
     let denied = update_title(&server, "song=Denied", "wrong-machine-secret").await?;
     assert!(denied.starts_with(b"HTTP/1.1 401"));
-    let cross = request(server.address, format!("GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=Cross HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(SECRET)).as_bytes()).await?;
+    let cross = request(server.address, format!("GET /api/metadata?mount=%2Fother.mp3&mode=updinfo&song=Cross HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(SECRET)).as_bytes()).await?;
     assert!(cross.starts_with(b"HTTP/1.1 401"));
     for query in [
         "song=A%00B",
@@ -2504,7 +2517,7 @@ async fn fallback_serving_limit_and_drain_apply_without_migration() -> TestResul
 async fn fallback_icy_track_belongs_only_to_serving_generation() -> TestResult {
     let server = TestServer::start(fallback_settings()).await?;
     let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
-    let response=request(server.address,format!("GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=Backup+track HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(&format!("{SECRET}-other"))).as_bytes()).await?;
+    let response=request(server.address,format!("GET /api/metadata?mount=%2Fother.mp3&mode=updinfo&song=Backup+track HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",auth(&format!("{SECRET}-other"))).as_bytes()).await?;
     assert!(String::from_utf8_lossy(&response).contains("200"));
     assert!(
         String::from_utf8_lossy(&update_title(&server, "song=Primary+track", SECRET).await?)
@@ -3246,7 +3259,7 @@ async fn source_access_metadata_listener_and_fallback_are_independent() -> TestR
     assert!(head(&mut backup).await?.starts_with(b"HTTP/1.0 200"));
     // Metadata caller's loopback IP would fail backup source allow, but metadata uses credentials.
     let metadata = format!(
-        "GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=ACL HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",
+        "GET /api/metadata?mount=%2Fother.mp3&mode=updinfo&song=ACL HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",
         auth(&format!("{SECRET}-other"))
     );
     assert!(
