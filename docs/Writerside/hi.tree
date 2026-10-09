@@ -11,6 +11,7 @@
         <toc-element topic="listener-access.md" />
         <toc-element topic="signed-listener-urls.md" />
         <toc-element topic="management-api.md" />
+        <toc-element topic="operator-ui.md" />
         <toc-element topic="observability.md" />
         <toc-element topic="manual-validation.md" />
     </toc-element>
@@ -27,6 +28,7 @@
         <toc-element topic="continuous-relay-review.md" />
         <toc-element topic="fallback-mounts-review.md" />
         <toc-element topic="native-management-review.md" />
+        <toc-element topic="operator-ui-review.md" />
         <toc-element topic="observability-review.md" />
         <toc-element topic="drain-lifecycle-review.md" />
         <toc-element topic="native-flac-review.md" />

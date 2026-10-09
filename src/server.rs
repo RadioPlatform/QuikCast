@@ -479,6 +479,9 @@ async fn route(
     progress: Arc<WriteProgress>,
     config: Arc<crate::reload::Snapshot>,
 ) -> Response<HttpBody> {
+    if head.path == "/ui" || head.path.starts_with("/ui/") {
+        return crate::ui::route(request, &head, &runtime).await;
+    }
     if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
         return crate::management::route(&head, &runtime, &config);
     }

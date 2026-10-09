@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Quikcast · Operator console</title>
+    <link rel="stylesheet" href="/ui/uikit.min.css" />
+    <link rel="stylesheet" href="/ui/style.css" />
+    <script src="/ui/app.js" defer></script>
+  </head>
+  <body data-mode="private" class="operator-shell">
+    <header class="uk-navbar-container">
+      <strong>Quikcast<span class="brand-dot">.</span></strong
+      ><span>Operator console</span
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        id="logout"
+        data-mutation
+      >
+        Log out
+      </button>
+    </header>
+    <nav class="console-nav" aria-label="Console">
+      <p class="nav-label">Workspace</p>
+      <button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="Overview"
+      >
+        Overview</button
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="Mounts"
+      >
+        Mounts</button
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="Relays"
+      >
+        Relays</button
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="HLS"
+      >
+        HLS</button
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="Listeners"
+      >
+        Listeners</button
+      ><button
+        class="uk-button uk-button-default uk-button-small"
+        data-page="System"
+      >
+        System
+      </button>
+      <p class="nav-foot">Quikcast operator console</p>
+    </nav>
+    <main class="uk-container uk-container-expand">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Live operations</p>
+          <h1 id="title">Overview</h1>
+        </div>
+        <p id="updated" class="muted uk-text-meta"></p>
+      </div>
+      <div id="error" role="alert"></div>
+      <div id="content" aria-live="polite"></div>
+    </main>
+  </body>
+</html>

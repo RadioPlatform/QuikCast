@@ -12,6 +12,8 @@ Optional [listener access control](docs/Writerside/topics/listener-access.md) su
 
 Optional [signed expiring listener URLs](docs/Writerside/topics/signed-listener-urls.md) protect continuous requested mounts and HLS public streams with stateless HMAC-SHA-256 capabilities issued by external applications. Public playback remains the default.
 
+Optional [embedded operator UI](docs/Writerside/topics/operator-ui.md) provides a compact public status page or private session-authenticated console. It is disabled by default, ships in the server binary, and reuses existing management actions. Configuration remains file-driven.
+
 ## Build and run locally
 
 Install the Rust toolchain (`rustc` and `cargo`). Python, Docker and FFmpeg are only used by optional test tooling; the server runs directly as a Rust binary.

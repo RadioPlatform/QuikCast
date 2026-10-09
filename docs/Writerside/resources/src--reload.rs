@@ -33,6 +33,7 @@ pub(crate) struct Snapshot {
     pub access: Access,
     pub trusted_proxies: Vec<Network>,
     pub management: Option<Bearer>,
+    pub ui: Option<Arc<crate::ui::Console>>,
     pub hls_credential: Option<Arc<Credential>>,
     pub hls_listener_auth: BTreeMap<String, crate::listener_auth::Policy>,
     pub hls_cors: Option<http::HeaderValue>,
@@ -62,6 +63,7 @@ impl StaticConfig {
             relays: _,
             hls,
             management: _,
+            ui: _,
             trusted_proxies: _,
             access: _,
         } = config;
@@ -225,7 +227,9 @@ impl Snapshot {
                 None => Arc::new(crate::relay::transport::Transport::new()?),
             })
         };
+        let ui = crate::ui::Console::prepare(&config.ui, mounts, old.and_then(|s| s.ui.as_ref()))?;
         Ok(Self {
+            ui,
             relay_transport,
             generation: old.map_or(Ok(1), |s| {
                 s.generation.checked_add(1).ok_or(Error::SequenceExhausted)

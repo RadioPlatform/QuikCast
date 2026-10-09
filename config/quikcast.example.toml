@@ -14,6 +14,15 @@ log_filter = "quikcast=info"
 # [management]
 # token_file = "secrets/management-token"
 
+# Optional embedded operator console (disabled by default).
+# [ui]
+# enabled = true
+# mode = "private" # "public" serves only sanitized status without login.
+# username = "admin"
+# password_file = "secrets/ui-password"
+# secure_cookie = true # Use HTTPS termination in production.
+# public_mounts = ["/radio.mp3"] # Explicit public disclosure of mount names.
+
 # Optional global listener restrictions; see the listener-access operator guide.
 # [access]
 # ip_deny = ["203.0.113.0/24"]

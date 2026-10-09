@@ -23,6 +23,7 @@ pub struct Config {
     pub relays: Vec<RelayConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
+    pub ui: UiConfig,
     pub trusted_proxies: Vec<String>,
     pub access: Option<AccessConfig>,
 }
@@ -38,6 +39,7 @@ impl Default for Config {
             relays: Vec::new(),
             hls: None,
             management: None,
+            ui: UiConfig::default(),
             trusted_proxies: Vec::new(),
             access: None,
         }
@@ -143,6 +145,9 @@ impl Config {
         if let (Some(parent), Some(management)) = (path.parent(), &mut config.management)
             && let Some(file) = &mut management.token_file
         {
+            *file = parent.join(&*file);
+        }
+        if let (Some(parent), Some(file)) = (path.parent(), &mut config.ui.password_file) {
             *file = parent.join(&*file);
         }
         if let Some(parent) = path.parent() {
@@ -269,11 +274,19 @@ impl Config {
             }
             if canonical_path(&mount.path)? != mount.path
                 || mount.path == "/"
-                || ["/api", "/admin", "/internal", "/health", "/metrics", "/hls"]
-                    .iter()
-                    .any(|prefix| {
-                        mount.path == *prefix || mount.path.starts_with(&format!("{prefix}/"))
-                    })
+                || [
+                    "/api",
+                    "/admin",
+                    "/internal",
+                    "/health",
+                    "/metrics",
+                    "/hls",
+                    "/ui",
+                ]
+                .iter()
+                .any(|prefix| {
+                    mount.path == *prefix || mount.path.starts_with(&format!("{prefix}/"))
+                })
                 || !seen.insert(&mount.path)
             {
                 return Err(Error::Configuration(
@@ -467,5 +480,36 @@ impl ManagementConfig {
             }
         };
         crate::auth::Bearer::new(&bytes)
+    }
+}
+
+/// Embedded console configuration; credentials are never serialized.
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    pub enabled: bool,
+    pub mode: UiMode,
+    pub username: String,
+    pub password_file: Option<std::path::PathBuf>,
+    pub secure_cookie: bool,
+    /// Explicit disclosure consent for mount identifiers on the public status page.
+    pub public_mounts: Vec<String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiMode {
+    Private,
+    Public,
+}
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: UiMode::Private,
+            username: String::new(),
+            password_file: None,
+            secure_cookie: true,
+            public_mounts: Vec::new(),
+        }
     }
 }

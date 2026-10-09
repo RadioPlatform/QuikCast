@@ -419,7 +419,20 @@ async fn verify_http_object(server: &Harness, path: &str, bytes: &[u8], mime: &s
 }
 #[tokio::test]
 async fn all_audio_modes_preserve_bytes_head_playlist_auth_and_inspection() -> Result {
-    let server = Harness::start(config()).await?;
+    let mut cfg = config();
+    cfg.ui = quikcast::config::UiConfig {
+        enabled: true,
+        mode: quikcast::config::UiMode::Public,
+        ..Default::default()
+    };
+    let server = Harness::start(cfg).await?;
+    // UI polling shares the listener while all HLS containers retain their HTTP semantics.
+    assert_eq!(
+        request(server.public, "GET", "/ui/status", "", &[])
+            .await?
+            .status,
+        200
+    );
     for (name, format, codec, mime, ext, init, media) in [
         ("ts", None, "mp4a.40.2", "video/mp2t", "ts", None, TS),
         (
@@ -460,6 +473,12 @@ async fn all_audio_modes_preserve_bytes_head_playlist_auth_and_inspection() -> R
         ),
     ] {
         let (path, g, r) = server.rendition(name, format, codec).await?;
+        assert_eq!(
+            request(server.public, "GET", "/ui/status", "", &[])
+                .await?
+                .status,
+            200
+        );
         if let Some(init) = init {
             assert_eq!(
                 server

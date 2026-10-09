@@ -1,0 +1,569 @@
+//! Optional presentation adapter. No UI state is allocated when disabled.
+use crate::{
+    config::{UiConfig, UiMode},
+    error::Error,
+    protocol::{Framing, Head},
+    server::{HttpBody, Runtime, finite},
+};
+use http::{HeaderValue, Method, Response, StatusCode};
+use http_body_util::BodyExt;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::Read,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+
+const TTL: Duration = Duration::from_secs(3600);
+const MAX_SESSIONS: usize = 128;
+const COOKIE: &str = "quikcast_ui";
+struct Session {
+    expires: Instant,
+    csrf: String,
+}
+struct Sessions {
+    entries: HashMap<String, Session>,
+    login_window: Instant,
+    attempts: u8,
+}
+pub(crate) struct Console {
+    mode: UiMode,
+    username: String,
+    password: [u8; 32],
+    secure: bool,
+    public_mounts: Vec<String>,
+    sessions: Mutex<Sessions>,
+}
+impl Console {
+    pub(crate) fn prepare(
+        config: &UiConfig,
+        mounts: &HashMap<String, Arc<crate::mounts::Mount>>,
+        old: Option<&Arc<Self>>,
+    ) -> Result<Option<Arc<Self>>, Error> {
+        if !config.enabled {
+            return Ok(None);
+        }
+        if config
+            .public_mounts
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != config.public_mounts.len()
+            || config.public_mounts.len() > mounts.len()
+            || config.public_mounts.iter().any(|p| !mounts.contains_key(p))
+        {
+            return Err(Error::Configuration(
+                "ui.public_mounts must name existing mounts",
+            ));
+        }
+        let mut password = [0; 32];
+        if config.mode == UiMode::Private {
+            if config.username.is_empty()
+                || config.username.len() > 64
+                || config.username.bytes().any(|b| !b.is_ascii_graphic())
+            {
+                return Err(Error::Configuration(
+                    "ui.username must contain 1..64 printable non-space bytes",
+                ));
+            }
+            let path = config
+                .password_file
+                .as_ref()
+                .ok_or(Error::Configuration("private UI requires password_file"))?;
+            let mut bytes = Vec::new();
+            // Use the same single terminal LF/CRLF semantics as other secret files.
+            File::open(path)
+                .map_err(|_| Error::Configuration("cannot read UI password file"))?
+                .take(515)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::Configuration("cannot read UI password file"))?;
+            if bytes.ends_with(b"\n") {
+                bytes.pop();
+                if bytes.ends_with(b"\r") {
+                    bytes.pop();
+                }
+            }
+            if bytes.is_empty() || bytes.len() > 512 || std::str::from_utf8(&bytes).is_err() {
+                return Err(Error::Configuration(
+                    "UI password must contain 1..512 UTF-8 bytes",
+                ));
+            }
+            password = Sha256::digest(&bytes).into();
+        }
+        if let Some(old) = old
+            && old.mode == config.mode
+            && old.username == config.username
+            && bool::from(old.password.ct_eq(&password))
+            && old.secure == config.secure_cookie
+            && old.public_mounts == config.public_mounts
+        {
+            return Ok(Some(old.clone()));
+        }
+        Ok(Some(Arc::new(Self {
+            mode: config.mode,
+            username: config.username.clone(),
+            password,
+            secure: config.secure_cookie,
+            public_mounts: config.public_mounts.clone(),
+            sessions: Mutex::new(Sessions {
+                entries: HashMap::new(),
+                login_window: Instant::now(),
+                attempts: 0,
+            }),
+        })))
+    }
+    fn token() -> Result<String, Error> {
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).map_err(|_| Error::StateUnavailable)?;
+        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    }
+    fn cookie_id<'a>(&self, head: &'a Head) -> Option<&'a str> {
+        let mut found = None;
+        for header in head.headers.get_all("cookie") {
+            for item in header.to_str().ok()?.split(';') {
+                let Some((name, value)) = item.trim().split_once('=') else {
+                    continue;
+                };
+                if name == COOKIE {
+                    if found.is_some()
+                        || value.len() != 64
+                        || !value.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return None;
+                    }
+                    found = Some(value);
+                }
+            }
+        }
+        found
+    }
+    fn session(&self, head: &Head) -> Option<String> {
+        let id = self.cookie_id(head)?;
+        let mut sessions = self.sessions.lock().ok()?;
+        // At most MAX_SESSIONS entries are visited, including on login/logout.
+        sessions.entries.retain(|_, s| s.expires > Instant::now());
+        sessions.entries.get(id).map(|s| s.csrf.clone())
+    }
+    fn establish(&self, head: &Head) -> Result<Response<HttpBody>, Error> {
+        let id = Self::token()?;
+        let csrf = Self::token()?;
+        let mut sessions = self.sessions.lock().map_err(|_| Error::StateUnavailable)?;
+        sessions.entries.retain(|_, s| s.expires > Instant::now());
+        if let Some(previous) = self.cookie_id(head) {
+            sessions.entries.remove(previous);
+        }
+        if sessions.entries.len() >= MAX_SESSIONS {
+            return Ok(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "UI session capacity reached",
+            ));
+        }
+        sessions.entries.insert(
+            id.clone(),
+            Session {
+                csrf,
+                expires: Instant::now() + TTL,
+            },
+        );
+        let mut r = response(StatusCode::NO_CONTENT, "", "text/plain");
+        r.headers_mut()
+            .insert("set-cookie", self.cookie(&id, TTL.as_secs())?);
+        Ok(r)
+    }
+    fn cookie(&self, id: &str, age: u64) -> Result<HeaderValue, Error> {
+        HeaderValue::from_str(&format!(
+            "{COOKIE}={id}; Path=/ui; HttpOnly; SameSite=Strict; Max-Age={age}{}",
+            if self.secure { "; Secure" } else { "" }
+        ))
+        .map_err(|_| Error::StateUnavailable)
+    }
+}
+fn response(
+    status: StatusCode,
+    body: impl Into<bytes::Bytes>,
+    mime: &'static str,
+) -> Response<HttpBody> {
+    let mut r = finite(status, body);
+    for (key, value) in [
+        ("content-type", mime),
+        ("cache-control", "no-store"),
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        ),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        r.headers_mut().insert(key, HeaderValue::from_static(value));
+    }
+    r
+}
+fn error(status: StatusCode, message: &'static str) -> Response<HttpBody> {
+    response(status, message, "text/plain; charset=utf-8")
+}
+fn json<T: serde::Serialize>(data: &T) -> Result<Response<HttpBody>, Error> {
+    Ok(response(
+        StatusCode::OK,
+        serde_json::to_vec(data).map_err(|_| Error::StateUnavailable)?,
+        "application/json",
+    ))
+}
+// A non-simple custom header forces browser CORS preflight. This server grants no
+// CORS access; per-session token additionally protects authenticated mutations.
+fn browser_request(head: &Head) -> bool {
+    head.headers.get("x-quikcast-ui").is_some_and(|v| v == "1")
+        && !head
+            .headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site")
+}
+#[derive(serde::Serialize)]
+struct PublicMount {
+    mount: String,
+    available: bool,
+    codec: Option<&'static str>,
+    content_type: Option<&'static str>,
+    listeners: usize,
+}
+#[derive(serde::Serialize)]
+struct PublicStatus {
+    version: &'static str,
+    state: &'static str,
+    uptime_ms: u64,
+    active_sources: u64,
+    listeners: u64,
+    hls_available: bool,
+    mounts: Vec<PublicMount>,
+}
+fn status(ui: &Console, runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut mounts = Vec::new();
+    for path in &ui.public_mounts {
+        let info = runtime
+            .mounts
+            .get(path)
+            .ok_or(Error::StateUnavailable)?
+            .snapshot()?;
+        mounts.push(PublicMount {
+            mount: path.clone(),
+            available: info.source.as_ref().is_some_and(|s| s.state == "streaming"),
+            codec: info.source.as_ref().and_then(|s| s.codec),
+            content_type: info.source.as_ref().map(|s| s.content_type),
+            listeners: info.active_listeners,
+        });
+    }
+    json(&PublicStatus {
+        version: env!("CARGO_PKG_VERSION"),
+        state: if runtime.shutdown.is_cancelled() {
+            "shutting_down"
+        } else if runtime.lifecycle.is_draining() {
+            "draining"
+        } else {
+            "running"
+        },
+        uptime_ms: runtime.started.elapsed().as_millis() as u64,
+        active_sources: runtime.metrics.active_sources.load(Relaxed),
+        listeners: runtime.metrics.active_listeners.load(Relaxed),
+        hls_available: runtime
+            .hls
+            .as_ref()
+            .map(|h| {
+                h.operational_streams().and_then(|streams| {
+                    for stream in streams {
+                        if h.operational_renditions(&stream.name)?
+                            .iter()
+                            .any(|r| r.advertised_segment_count > 0)
+                        {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                })
+            })
+            .transpose()?
+            .unwrap_or(false),
+        mounts,
+    })
+}
+pub(crate) async fn route(
+    request: hyper::Request<hyper::body::Incoming>,
+    head: &Head,
+    runtime: &Runtime,
+) -> Response<HttpBody> {
+    // Resolve the current snapshot, including for a connection accepted before HUP.
+    let config = runtime.config.load_full();
+    match inner(request, head, runtime, &config).await {
+        Ok(r) => r,
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Unable to load server state",
+        ),
+    }
+}
+async fn inner(
+    request: hyper::Request<hyper::body::Incoming>,
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
+    let Some(ui) = config.ui.as_ref() else {
+        return Ok(error(StatusCode::NOT_FOUND, "Not found"));
+    };
+    if head.expect {
+        return Ok(error(StatusCode::BAD_REQUEST, "Unexpected body"));
+    }
+    if head.path != "/ui/login" && !matches!(head.framing, Framing::Raw | Framing::Length(0)) {
+        return Ok(error(StatusCode::BAD_REQUEST, "Unexpected body"));
+    }
+    let get = head.method == Method::GET;
+    if !head.query.is_empty() && !head.path.starts_with("/ui/api/") {
+        return Ok(error(StatusCode::BAD_REQUEST, "Unexpected query"));
+    }
+    match head.path.as_str() {
+        "/ui/style.css" | "/ui/uikit.min.css" | "/ui/app.js" if get => {
+            let (body, mime) = if head.path == "/ui/uikit.min.css" {
+                (
+                    include_bytes!("../ui/vendor/uikit.min.css").as_slice(),
+                    "text/css; charset=utf-8",
+                )
+            } else if head.path.ends_with(".css") {
+                (
+                    include_bytes!("../ui/style.css").as_slice(),
+                    "text/css; charset=utf-8",
+                )
+            } else {
+                (
+                    include_bytes!("../ui/app.js").as_slice(),
+                    "text/javascript; charset=utf-8",
+                )
+            };
+            return Ok(response(StatusCode::OK, body, mime));
+        }
+        "/ui/status" if get => return status(ui, runtime),
+        "/ui" if get => {
+            let html = if ui.mode == UiMode::Public {
+                include_bytes!("../ui/public.html").as_slice()
+            } else if ui.session(head).is_some() {
+                include_bytes!("../ui/operator.html").as_slice()
+            } else {
+                include_bytes!("../ui/login.html").as_slice()
+            };
+            return Ok(response(StatusCode::OK, html, "text/html; charset=utf-8"));
+        }
+        "/ui/login" if ui.mode == UiMode::Private && head.method == Method::POST => {
+            if !browser_request(head)
+                || head
+                    .headers
+                    .get("content-type")
+                    .is_none_or(|v| v != "application/json")
+            {
+                return Ok(error(
+                    StatusCode::FORBIDDEN,
+                    "Protected login request required",
+                ));
+            }
+            if !matches!(head.framing, Framing::Length(n) if n <= 2048) {
+                return Ok(error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Login body exceeds limit",
+                ));
+            }
+            {
+                let mut sessions = ui.sessions.lock().map_err(|_| Error::StateUnavailable)?;
+                if sessions.login_window.elapsed() >= Duration::from_secs(1) {
+                    sessions.login_window = Instant::now();
+                    sessions.attempts = 0;
+                }
+                if sessions.attempts >= 5 {
+                    return Ok(error(StatusCode::TOO_MANY_REQUESTS, "Retry login shortly"));
+                }
+                sessions.attempts += 1;
+            }
+            let body = match tokio::time::timeout(
+                Duration::from_secs(5),
+                http_body_util::Limited::new(request.into_body(), 2048).collect(),
+            )
+            .await
+            {
+                Ok(Ok(b)) => b.to_bytes(),
+                _ => return Ok(error(StatusCode::BAD_REQUEST, "Unable to read login")),
+            };
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Login {
+                username: String,
+                password: String,
+            }
+            let login: Login = match serde_json::from_slice(&body) {
+                Ok(l) => l,
+                Err(_) => return Ok(error(StatusCode::BAD_REQUEST, "Invalid login request")),
+            };
+            let digest: [u8; 32] = Sha256::digest(login.password.as_bytes()).into();
+            let user: [u8; 32] = Sha256::digest(login.username.as_bytes()).into();
+            let expected_user: [u8; 32] = Sha256::digest(ui.username.as_bytes()).into();
+            if !bool::from(digest.ct_eq(&ui.password) & user.ct_eq(&expected_user)) {
+                return Ok(error(StatusCode::UNAUTHORIZED, "Invalid credentials"));
+            }
+            return ui.establish(head);
+        }
+        _ => {}
+    }
+    if ui.mode != UiMode::Private {
+        return Ok(error(StatusCode::NOT_FOUND, "Not found"));
+    }
+    let Some(csrf) = ui.session(head) else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Session expired"));
+    };
+    if head.path == "/ui/session" && get {
+        return json(&serde_json::json!({"csrf":csrf}));
+    }
+    if !get
+        && (!browser_request(head)
+            || head
+                .headers
+                .get("x-csrf-token")
+                .is_none_or(|v| !bool::from(v.as_bytes().ct_eq(csrf.as_bytes()))))
+    {
+        return Ok(error(StatusCode::FORBIDDEN, "CSRF protection required"));
+    }
+    if head.path == "/ui/logout" && head.method == Method::POST {
+        if let Some(id) = ui.cookie_id(head) {
+            ui.sessions
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?
+                .entries
+                .remove(id);
+        }
+        let mut r = response(StatusCode::NO_CONTENT, "", "text/plain");
+        r.headers_mut().insert("set-cookie", ui.cookie("", 0)?);
+        return Ok(r);
+    }
+    if let Some(path) = head.path.strip_prefix("/ui/api") {
+        // Only presentation reads and the four existing operator actions are allowed.
+        let readable = get
+            && ([
+                "/server",
+                "/stats",
+                "/mounts",
+                "/relays",
+                "/hls",
+                "/listeners",
+            ]
+            .contains(&path)
+                || ["/mounts/", "/hls/"].iter().any(|p| path.starts_with(p)));
+        let actionable = (head.method == Method::POST
+            && (path == "/server/drain" || path.starts_with("/relays/")))
+            || (head.method == Method::DELETE
+                && (path.starts_with("/sources/") || path.starts_with("/listeners/")));
+        if readable || actionable {
+            let adapted = Head {
+                method: head.method.clone(),
+                path: format!("/api{path}"),
+                query: head.query.clone(),
+                headers: http::HeaderMap::new(),
+                framing: Framing::Length(0),
+                expect: false,
+                connection: head.connection.clone(),
+            };
+            let mut r = crate::management::dispatch(&adapted, runtime, config)
+                .unwrap_or_else(crate::management::domain_error);
+            r.headers_mut()
+                .insert("cache-control", HeaderValue::from_static("no-store"));
+            r.headers_mut().insert(
+                "x-content-type-options",
+                HeaderValue::from_static("nosniff"),
+            );
+            return Ok(r);
+        }
+    }
+    Ok(error(StatusCode::NOT_FOUND, "Not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    #[test]
+    fn sessions_are_bounded_expire_and_reject_duplicate_cookies()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config = UiConfig {
+            enabled: true,
+            mode: UiMode::Public,
+            ..UiConfig::default()
+        };
+        let ui = Console::prepare(&config, &HashMap::new(), None)?.ok_or("ui")?;
+        let id = "a".repeat(64);
+        ui.sessions.lock().map_err(|_| "lock")?.entries.insert(
+            id.clone(),
+            Session {
+                expires: Instant::now() + TTL,
+                csrf: "token".into(),
+            },
+        );
+        let head = crate::protocol::parse(
+            format!("GET /ui HTTP/1.1\r\nHost: localhost\r\nCookie: {COOKIE}={id}\r\n\r\n")
+                .as_bytes(),
+        )?;
+        assert_eq!(ui.session(&head).as_deref(), Some("token"));
+        ui.sessions
+            .lock()
+            .map_err(|_| "lock")?
+            .entries
+            .get_mut(&id)
+            .ok_or("session")?
+            .expires = Instant::now();
+        assert!(ui.session(&head).is_none());
+        assert!(ui.sessions.lock().map_err(|_| "lock")?.entries.is_empty());
+        let head = crate::protocol::parse(format!("GET /ui HTTP/1.1\r\nHost: localhost\r\nCookie: {COOKIE}={id}; {COOKIE}={id}\r\n\r\n").as_bytes())?;
+        assert!(ui.cookie_id(&head).is_none());
+        let head = crate::protocol::parse(b"GET /ui HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+        for _ in 0..MAX_SESSIONS {
+            assert_eq!(ui.establish(&head)?.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            ui.establish(&head)?.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            ui.sessions.lock().map_err(|_| "lock")?.entries.len(),
+            MAX_SESSIONS
+        );
+        for session in ui.sessions.lock().map_err(|_| "lock")?.entries.values_mut() {
+            session.expires = Instant::now();
+        }
+        assert_eq!(ui.establish(&head)?.status(), StatusCode::NO_CONTENT);
+        assert_eq!(ui.sessions.lock().map_err(|_| "lock")?.entries.len(), 1);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn public_availability_requires_a_started_source()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config: Config = toml::from_str(
+            "[[mounts]]\npath='/radio'\nsecret='source-secret-0123456789'\n[ui]\nenabled=true\nmode='public'\npublic_mounts=['/radio']\n",
+        )?;
+        let runtime = crate::server::Server::new(config)?.runtime;
+        let config = runtime.config.load_full();
+        let ui = config.ui.as_ref().ok_or("ui")?;
+        let mount = runtime.mounts.get("/radio").ok_or("mount")?;
+        let mut source = mount.claim(crate::protocol::SourceMetadata::default())?;
+        let response = status(ui, &runtime)?;
+        let data: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(data["mounts"][0]["available"], false);
+        source.start()?;
+        let response = status(ui, &runtime)?;
+        let data: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(data["mounts"][0]["available"], true);
+        Ok(())
+    }
+    #[test]
+    fn disabled_ui_needs_no_secrets_and_unknown_modes_fail() -> Result<(), Error> {
+        assert!(Console::prepare(&UiConfig::default(), &HashMap::new(), None)?.is_none());
+        assert!(toml::from_str::<Config>("[ui]\nenabled=true\nmode='unknown'").is_err());
+        Ok(())
+    }
+}

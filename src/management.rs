@@ -227,7 +227,7 @@ fn failure(status: StatusCode, code: &'static str, message: &'static str) -> Res
     }
     response
 }
-fn domain_error(error: Error) -> Response<HttpBody> {
+pub(crate) fn domain_error(error: Error) -> Response<HttpBody> {
     let (code, message) = match error {
         Error::NotFound => ("hls_not_found", "HLS resource not found"),
         Error::MalformedRequest => ("invalid_request", "Invalid request"),
@@ -355,7 +355,7 @@ fn accepted_disconnect() -> Response<HttpBody> {
         .insert("cache-control", http::HeaderValue::from_static("no-store"));
     response
 }
-fn dispatch(
+pub(crate) fn dispatch(
     head: &Head,
     runtime: &Runtime,
     config: &crate::reload::Snapshot,
