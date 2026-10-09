@@ -2,7 +2,8 @@ name: Build and release
 
 on:
   push:
-  workflow_dispatch:
+    tags:
+      - '*'
 
 permissions:
   contents: read
@@ -124,10 +125,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: build-${{ github.run_id }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           # Reruns reuse their release; an already published release is complete.
@@ -138,7 +136,7 @@ jobs:
             fi
           else
             cat > release-notes.md <<EOF
-          Automatic build from $REF_NAME at commit $GITHUB_SHA.
+          Release $RELEASE_TAG at commit $GITHUB_SHA.
 
           Includes Linux x64/ARM64, macOS Intel/Apple Silicon, and Windows x64 binaries.
           The country MMDB and operator UI are embedded; no Python or Node.js runtime is required.
@@ -151,19 +149,9 @@ jobs:
 
           Workflow: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID
           EOF
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-              --title "Quikcast $REF_NAME (${GITHUB_SHA:0:7})" \
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "Quikcast $RELEASE_TAG" \
               --notes-file release-notes.md --draft --latest=false
           fi
           gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
-          if [ "$REF_TYPE" = branch ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
-            # A slower older push must not replace a newer push as latest.
-            branch_head=$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
-            latest=false
-            if [ "$branch_head" = "$GITHUB_SHA" ]; then
-              latest=true
-            fi
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest="$latest"
-          else
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
-          fi
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
