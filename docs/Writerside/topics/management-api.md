@@ -364,7 +364,7 @@ When the configured mount has no source, `source` is null and `active_listeners`
 
 No parameters. 200 returns a `SourceInfo` object or JSON null when disconnected. Unknown mount returns 404 `mount_not_found`.
 
-`SourceInfo`: `generation`, `connected_at`, `age_ms`, `connection`, `content_type`, `format`, `codec`, typed `source_metadata`, typed `track`, `bytes_received`, and `state` (`connecting`, `streaming`, or `disconnecting`). Generation is mount-local and monotonically increasing during this process.
+`SourceInfo`: `generation`, `connected_at`, `age_ms`, `connection`, `content_type`, `format`, `codec`, typed `source_metadata`, typed `track`, `bytes_received`, and `state` (`connecting`, `streaming`, or `disconnecting`). Configured-mount generations are mount-local and monotonically increasing during this process. Dynamic generations use a daemon-wide monotonic sequence, so recreating a dynamic path cannot reuse an earlier generation guard.
 
 `connection` contains `remote_address` (socket IP and port), resolved `client_ip`, and optional `user_agent` (bounded to 256 characters). `format` is `mp3`, `aac-adts`, `ogg-audio`, or `flac`. Ogg `codec` is null until the existing Ogg parser identifies Vorbis, Opus, or FLAC; chained Ogg updates the known codec. MP3/AAC codec follows the admitted content type.
 
@@ -1059,3 +1059,5 @@ Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `
 See [signed expiring listener URLs](signed-listener-urls.md) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.
 
 See [Operational stats and observability](observability.md) for additive fields, exact byte semantics, reason enums and the complete metric inventory.
+
+Continuous mount inspection includes a boolean `dynamic`: configured mounts report `false`; ephemeral source-created mounts report `true`. Dynamic mounts participate in the existing mount, source and listener inspection/disconnect endpoints and disappear after their source and listeners close. Credentials are never included.

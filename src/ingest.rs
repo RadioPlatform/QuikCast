@@ -27,15 +27,25 @@ pub(crate) fn admit(
         return Err(Error::ShuttingDown);
     }
     runtime.lifecycle.admit()?;
-    let mount = runtime.mounts.get(&head.path).ok_or(Error::NotFound)?;
-    let settings = config.mounts.get(&head.path).ok_or(Error::NotFound)?;
-    if let Err(reason) = settings.source_access.evaluate(head.connection.client_ip) {
-        crate::observability::add(&runtime.metrics.source_access_denied_ip, 1);
-        tracing::debug!(mount = %head.path, ?reason, "source access rejected");
-        return Err(Error::SourceAccessDenied);
-    }
+    let settings = config.mounts.get(&head.path);
+    let credential = if let Some(settings) = settings {
+        if let Err(reason) = settings.source_access.evaluate(head.connection.client_ip) {
+            crate::observability::add(&runtime.metrics.source_access_denied_ip, 1);
+            tracing::debug!(mount = %head.path, ?reason, "source access rejected");
+            return Err(Error::SourceAccessDenied);
+        }
+        &settings.credential
+    } else {
+        if !crate::protocol::valid_mount_path(&head.path)? || !config.allow_dynamic_mounts {
+            return Err(Error::NotFound);
+        }
+        config
+            .source_credential
+            .as_ref()
+            .ok_or(Error::Unauthorized)?
+    };
     let start = Instant::now();
-    let authenticated = settings.credential.accepts(head.headers.get(AUTHORIZATION));
+    let authenticated = credential.accepts(head.headers.get(AUTHORIZATION));
     runtime.metrics.auth_duration(start.elapsed());
     if !authenticated {
         crate::observability::add(&runtime.metrics.source_auth_denials, 1);
@@ -50,9 +60,34 @@ pub(crate) fn admit(
         .and_then(crate::media::Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
     let mut metadata = SourceMetadata::from_headers(&head.headers)?;
+    if settings.is_none() {
+        for (name, value) in &config.source_defaults {
+            if !metadata.headers.contains_key(name) {
+                metadata.headers.insert(name.clone(), value.clone());
+            }
+        }
+        if metadata
+            .headers
+            .values()
+            .map(|v| v.as_bytes().len())
+            .sum::<usize>()
+            > 8202
+        {
+            return Err(Error::HeadersTooLarge);
+        }
+    }
     metadata.media = media;
     metadata.connection = head.connection.clone();
-    mount.claim(metadata).inspect_err(|error| {
+    let admission = if settings.is_some() {
+        runtime
+            .mounts
+            .get(&head.path)
+            .ok_or(Error::NotFound)?
+            .claim(metadata)
+    } else {
+        runtime.dynamic_mounts.claim(&head.path, metadata, runtime)
+    };
+    admission.inspect_err(|error| {
         if matches!(error, Error::DuplicateSource) {
             crate::observability::add(&runtime.metrics.source_conflicts, 1);
         }
@@ -230,6 +265,262 @@ mod source_access_tests {
         drop(lease);
         assert!(mount.snapshot()?.source.is_none());
         assert_eq!(runtime.metrics.audio_allocated.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dynamic_tests {
+    use super::*;
+    use crate::{config::Config, protocol::parse, server::Server};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::sync::{Barrier, atomic::Ordering};
+    type ResultTest = Result<(), Box<dyn std::error::Error>>;
+    const SECRET: &str = "global-source-secret-0123456789";
+    fn config() -> Result<Config, toml::de::Error> {
+        toml::from_str(&format!(
+            "[sources]\nallow_dynamic_mounts=true\nusername='global'\nsecret='{SECRET}'\n[sources.defaults]\nname='Default'\ndescription='Description'\ngenre='Genre'\nurl='https://example.com'\npublic=true\n[limits]\nmax_connections=16\nmax_handshakes=4\nmax_listeners=2\nlisteners_per_mount=1\njoin_bytes=0\n[[mounts]]\npath='/static'\nusername='local'\nsecret='local-secret-0123456789'\n[[mounts]]\npath='/inherited'"
+        ))
+    }
+    fn head(path: &str, user: &str, secret: &str, extra: &str) -> Result<Head, Error> {
+        parse(format!("PUT {path} HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic {}\r\n{extra}\r\n", STANDARD.encode(format!("{user}:{secret}"))).as_bytes())
+    }
+    #[test]
+    fn precedence_authentication_paths_and_metadata() -> ResultTest {
+        let server = Server::new(config()?)?;
+        let r = &server.runtime;
+        let c = r.config.load_full();
+        for path in ["/dance", "/static"] {
+            assert!(matches!(
+                admit(&head(path, "global", "wrong", "")?, r, &c),
+                Err(Error::Unauthorized)
+            ));
+        }
+        assert!(r.dynamic_mounts.all()?.is_empty());
+        assert!(matches!(
+            admit(&head("/static", "global", SECRET, "")?, r, &c),
+            Err(Error::Unauthorized)
+        ));
+        let explicit = admit(
+            &head("/static", "local", "local-secret-0123456789", "")?,
+            r,
+            &c,
+        )?;
+        assert!(
+            !r.mount("/static")?
+                .ok_or(Error::NotFound)?
+                .snapshot()?
+                .dynamic
+        );
+        let inherited = admit(&head("/inherited", "global", SECRET, "")?, r, &c)?;
+        assert!(inherited.generation.metadata.headers.is_empty());
+        for path in [
+            "/",
+            "/api",
+            "/api/x",
+            "/admin/x",
+            "/internal/x",
+            "/health",
+            "/metrics",
+            "/hls/x",
+            "/ui/x",
+        ] {
+            assert!(matches!(
+                admit(&head(path, "global", SECRET, "")?, r, &c),
+                Err(Error::NotFound)
+            ));
+        }
+        for path in ["/a//b", "/a/../b", "/bad%2fpath", "/bad%zz"] {
+            assert!(head(path, "global", SECRET, "").is_err());
+        }
+        let source = admit(&head("/dance", "global", SECRET, "")?, r, &c)?;
+        let defaults = &source.generation.metadata.headers;
+        for (field, value) in [
+            ("icy-name", "Default"),
+            ("icy-description", "Description"),
+            ("icy-genre", "Genre"),
+            ("icy-url", "https://example.com"),
+            ("icy-pub", "1"),
+        ] {
+            assert_eq!(
+                defaults.get(field).and_then(|v| v.to_str().ok()),
+                Some(value)
+            );
+        }
+        drop(source);
+        for (input, output, value) in [
+            ("ice-name", "icy-name", "Live"),
+            ("ice-description", "icy-description", "New"),
+            ("ice-genre", "icy-genre", "Dance"),
+            ("ice-url", "icy-url", "https://new.example"),
+            ("ice-public", "icy-pub", "0"),
+        ] {
+            let source = admit(
+                &head(
+                    "/dance",
+                    "global",
+                    SECRET,
+                    &format!("{input}: {value}\r\nlistener_limit: 999\r\n"),
+                )?,
+                r,
+                &c,
+            )?;
+            assert_eq!(
+                source
+                    .generation
+                    .metadata
+                    .headers
+                    .get(output)
+                    .and_then(|v| v.to_str().ok()),
+                Some(value)
+            );
+            if output != "icy-name" {
+                assert_eq!(source.generation.metadata.headers["icy-name"], "Default");
+            }
+            assert_eq!(
+                r.mount("/dance")?
+                    .ok_or(Error::NotFound)?
+                    .snapshot()?
+                    .effective_listener_limit,
+                1
+            );
+        }
+        assert!(r.dynamic_mounts.all()?.is_empty());
+        drop((explicit, inherited));
+        Ok(())
+    }
+    #[test]
+    fn simultaneous_creation_publication_cleanup_and_listener_capacity() -> ResultTest {
+        let server = Server::new(config()?)?;
+        let r = &server.runtime;
+        let barrier = Arc::new(Barrier::new(4));
+        let mut claims = Vec::new();
+        std::thread::scope(|scope| -> Result<(), Error> {
+            let mut tasks = Vec::new();
+            for _ in 0..4 {
+                let barrier = barrier.clone();
+                tasks.push(scope.spawn(move || {
+                    barrier.wait();
+                    admit(&head("/race", "global", SECRET, "")?, r, &r.config.load())
+                }));
+            }
+            for task in tasks {
+                claims.push(task.join().map_err(|_| Error::StateUnavailable)?);
+            }
+            Ok(())
+        })?;
+        assert_eq!(claims.iter().filter(|c| c.is_ok()).count(), 1);
+        assert!(
+            claims
+                .iter()
+                .filter(|c| c.is_err())
+                .all(|c| matches!(c, Err(Error::DuplicateSource)))
+        );
+        let mut source = claims
+            .into_iter()
+            .find_map(Result::ok)
+            .ok_or(Error::NotFound)?;
+        let mount = r.mount("/race")?.ok_or(Error::NotFound)?;
+        let global = Arc::new(tokio::sync::Semaphore::new(1));
+        assert!(matches!(mount.listener(&global), Err(Error::NotFound)));
+        source.start()?;
+        let listener = mount.listener(&global)?;
+        assert!(matches!(
+            mount.listener(&Arc::new(tokio::sync::Semaphore::new(1))),
+            Err(Error::ListenerLimitReached)
+        ));
+        let mut other = admit(&head("/other", "global", SECRET, "")?, r, &r.config.load())?;
+        other.start()?;
+        let other_mount = r.mount("/other")?.ok_or(Error::NotFound)?;
+        assert!(matches!(
+            other_mount.listener(&global),
+            Err(Error::CapacityExhausted)
+        ));
+        source.publish(b"exact audio", &r.metrics, 4096)?;
+        let mut cursor = listener.cursor;
+        match listener.generation.read(&mut cursor)? {
+            crate::ring::Read::Data(data) => assert_eq!(data.as_ref(), b"exact audio"),
+            _ => return Err("missing published audio".into()),
+        }
+        let old_generation = source.generation.id;
+        drop(source);
+        assert!(listener.generation.cancelled.is_cancelled());
+        assert!(r.mount("/race")?.is_some());
+        assert!(matches!(mount.listener(&global), Err(Error::NotFound)));
+        drop(listener);
+        assert!(r.mount("/race")?.is_none());
+        let fresh = admit(&head("/race", "global", SECRET, "")?, r, &r.config.load())?;
+        assert!(fresh.generation.id > old_generation);
+        assert!(!Arc::ptr_eq(
+            &mount,
+            &r.mount("/race")?.ok_or(Error::NotFound)?
+        ));
+        assert_eq!(
+            fresh.generation.snapshot("connecting")?.ring.retained_bytes,
+            0
+        );
+        drop((fresh, other, mount, other_mount));
+        assert_eq!(global.available_permits(), 1);
+        assert!(r.dynamic_mounts.all()?.is_empty());
+        assert_eq!(r.metrics.active_sources.load(Ordering::Relaxed), 0);
+        assert_eq!(r.metrics.active_listeners.load(Ordering::Relaxed), 0);
+        assert_eq!(r.metrics.audio_allocated.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+    #[test]
+    fn merged_metadata_is_bounded_before_runtime_allocation() -> ResultTest {
+        let server = Server::new(config()?)?;
+        let r = &server.runtime;
+        let request = head(
+            "/large",
+            "global",
+            SECRET,
+            &format!("ice-name: {}\r\n", "x".repeat(8192)),
+        )?;
+        assert!(matches!(
+            admit(&request, r, &r.config.load()),
+            Err(Error::HeadersTooLarge)
+        ));
+        assert!(r.dynamic_mounts.all()?.is_empty());
+        assert_eq!(r.metrics.audio_allocated.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+    #[test]
+    fn budget_exhaustion_holds_reservation_until_last_generation_reference() -> ResultTest {
+        let mut c = config()?;
+        let mut low = 0;
+        let mut high = c.limits.retained_audio_budget;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            c.limits.retained_audio_budget = mid;
+            if c.limits
+                .dynamic_capacity(c.mounts.len())
+                .is_ok_and(|n| n >= 1)
+            {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        c.limits.retained_audio_budget = low;
+        let server = Server::new(c)?;
+        let r = &server.runtime;
+        let source = admit(&head("/one", "global", SECRET, "")?, r, &r.config.load())?;
+        let retained = source.generation.clone();
+        assert!(matches!(
+            admit(&head("/two", "global", SECRET, "")?, r, &r.config.load()),
+            Err(Error::CapacityExhausted)
+        ));
+        drop(source);
+        assert!(r.dynamic_mounts.all()?.is_empty());
+        assert!(matches!(
+            admit(&head("/two", "global", SECRET, "")?, r, &r.config.load()),
+            Err(Error::CapacityExhausted)
+        ));
+        drop(retained);
+        let source = admit(&head("/two", "global", SECRET, "")?, r, &r.config.load())?;
+        drop(source);
+        assert!(r.dynamic_mounts.all()?.is_empty());
         Ok(())
     }
 }

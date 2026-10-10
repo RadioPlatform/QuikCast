@@ -48,6 +48,19 @@ source_timeout_ms = 10000
 write_timeout_ms = 10000
 shutdown_timeout_ms = 10000
 
+# Optional dynamic continuous sources (disabled when omitted).
+# Configured mounts take precedence; mounts without either source secret inherit this credential.
+# [sources]
+# allow_dynamic_mounts = true
+# username = "source"
+# secret_file = "/run/secrets/quikcast-source"
+# [sources.defaults]
+# name = "Quikcast Stream"
+# description = ""
+# genre = ""
+# url = ""
+# public = false
+
 [[mounts]]
 path = "/radio.mp3"
 # fallback = "/backup" # Optional: target must also have a configured [[mounts]] entry.

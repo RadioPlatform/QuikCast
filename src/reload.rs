@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(crate) struct MountSettings {
-    pub credential: Credential,
+    pub credential: Arc<Credential>,
     pub listener_auth: crate::listener_auth::Policy,
     pub access: Policy,
     pub source_access: SourcePolicy,
@@ -29,6 +29,9 @@ pub(crate) struct Snapshot {
     pub generation: u64,
     pub committed_at: u64,
     pub mounts: HashMap<String, MountSettings>,
+    pub source_credential: Option<Arc<Credential>>,
+    pub allow_dynamic_mounts: bool,
+    pub source_defaults: http::HeaderMap,
     pub routes: Routes,
     pub access: Access,
     pub trusted_proxies: Vec<Network>,
@@ -60,6 +63,7 @@ impl StaticConfig {
             log_filter,
             limits,
             mounts,
+            sources: _,
             relays: _,
             hls,
             management: _,
@@ -162,6 +166,7 @@ impl Snapshot {
         baseline.check(&StaticConfig::new(config))?;
         // Always reopen the MMDB, even when its configured path has not changed.
         let access = Access::build(config)?;
+        let source_credential = config.sources.credential()?.map(Arc::new);
         let settings = config
             .mounts
             .iter()
@@ -169,7 +174,13 @@ impl Snapshot {
                 Ok((
                     m.path.clone(),
                     MountSettings {
-                        credential: m.credential()?,
+                        credential: if m.secret.is_none() && m.secret_file.is_none() {
+                            source_credential
+                                .clone()
+                                .ok_or(Error::Configuration("missing source credential"))?
+                        } else {
+                            Arc::new(m.credential()?)
+                        },
                         listener_auth: crate::listener_auth::Policy::build(&m.listener_auth)?,
                         access: Policy::build(
                             m.access.as_ref(),
@@ -181,6 +192,7 @@ impl Snapshot {
                 ))
             })
             .collect::<Result<HashMap<_, _>, Error>>()?;
+        let source_defaults = config.sources.defaults.headers()?;
         let hls_listener_auth = crate::listener_auth::hls_policies(config.hls.as_ref())?;
         let hls_credential = config
             .hls
@@ -188,7 +200,10 @@ impl Snapshot {
             .map(|h| h.credential().map(Arc::new))
             .transpose()?;
         if let Some(hls) = &hls_credential
-            && settings.values().any(|m| hls.same_secret(&m.credential))
+            && (settings.values().any(|m| hls.same_secret(&m.credential))
+                || source_credential
+                    .as_ref()
+                    .is_some_and(|s| hls.same_secret(s)))
         {
             return Err(Error::Configuration(
                 "HLS and source scopes require different machine secrets",
@@ -236,6 +251,9 @@ impl Snapshot {
             })?,
             committed_at: crate::management::unix_ms(),
             mounts: settings,
+            source_credential,
+            source_defaults,
+            allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
             routes: Routes::new(&config.mounts, mounts)?,
             access,
             trusted_proxies: config
@@ -387,6 +405,88 @@ mod tests {
             STANDARD.encode(format!("source:{secret}"))
         ))
         .unwrap_or_else(|_| http::HeaderValue::from_static("invalid"))
+    }
+    #[tokio::test]
+    async fn dynamic_only_server_can_disable_creation_without_closing_source()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        let text = format!(
+            "listen='127.0.0.1:0'\nadmin_listen='127.0.0.1:0'\n[sources]\nallow_dynamic_mounts=true\nsecret='{SECRET}'"
+        );
+        files.write(&text)?;
+        let server = Server::from_path(&files.path())?;
+        let request = crate::protocol::parse(format!("SOURCE /dynamic ICE/1.0\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic {}\r\n\r\n", STANDARD.encode(format!("source:{SECRET}"))).as_bytes())?;
+        let mut source =
+            crate::ingest::admit(&request, &server.runtime, &server.runtime.config.load())?;
+        source.start()?;
+        files.write(&text.replace("allow_dynamic_mounts=true", "allow_dynamic_mounts=false"))?;
+        server.reload_handle().reload().await?;
+        assert!(!source.generation.cancelled.is_cancelled());
+        drop(source);
+        assert!(matches!(
+            crate::ingest::admit(&request, &server.runtime, &server.runtime.config.load()),
+            Err(Error::NotFound)
+        ));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn dynamic_enable_disable_rotation_defaults_and_failed_reload()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        files.write(&text(""))?;
+        let server = Server::from_path(&files.path())?;
+        let r = &server.runtime;
+        let request = |secret: &str| {
+            crate::protocol::parse(format!("PUT /dynamic HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic {}\r\n\r\n", STANDARD.encode(format!("source:{secret}"))).as_bytes())
+        };
+        assert!(matches!(
+            crate::ingest::admit(&request(SECRET)?, r, &r.config.load()),
+            Err(Error::NotFound)
+        ));
+        std::fs::write(files.0.join("global"), SECRET)?;
+        let enabled = text(
+            "[sources]\nallow_dynamic_mounts=true\nsecret_file='global'\n[sources.defaults]\nname='Old'",
+        );
+        files.write(&enabled)?;
+        server.reload_handle().reload().await?;
+        let mut source = crate::ingest::admit(&request(SECRET)?, r, &r.config.load())?;
+        source.start()?;
+        std::fs::write(files.0.join("global"), "rotated-global-secret-0123456789")?;
+        files.write(&enabled.replace("name='Old'", "name='New'"))?;
+        server.reload_handle().reload().await?;
+        assert!(!source.generation.cancelled.is_cancelled());
+        assert_eq!(source.generation.metadata.headers["icy-name"], "Old");
+        assert!(matches!(
+            crate::ingest::admit(&request(SECRET)?, r, &r.config.load()),
+            Err(Error::Unauthorized)
+        ));
+        std::fs::remove_file(files.0.join("global"))?;
+        let committed = r.config.load_full();
+        assert!(server.reload_handle().reload().await.is_err());
+        assert!(Arc::ptr_eq(&committed, &r.config.load_full()));
+        drop(source);
+        let source = crate::ingest::admit(
+            &request("rotated-global-secret-0123456789")?,
+            r,
+            &r.config.load(),
+        )?;
+        assert_eq!(source.generation.metadata.headers["icy-name"], "New");
+        std::fs::write(files.0.join("global"), "rotated-global-secret-0123456789")?;
+        files.write(&enabled.replace("allow_dynamic_mounts=true", "allow_dynamic_mounts=false"))?;
+        server.reload_handle().reload().await?;
+        assert!(!source.generation.cancelled.is_cancelled());
+        assert!(r.mount("/dynamic")?.is_some());
+        drop(source);
+        assert!(r.mount("/dynamic")?.is_none());
+        assert!(matches!(
+            crate::ingest::admit(
+                &request("rotated-global-secret-0123456789")?,
+                r,
+                &r.config.load()
+            ),
+            Err(Error::NotFound)
+        ));
+        Ok(())
     }
     #[tokio::test]
     async fn failure_keeps_identical_snapshot_and_media_generation() -> Result<(), Error> {

@@ -202,6 +202,28 @@ pub(crate) fn canonical_path(target: &str) -> Result<String, Error> {
     Ok(out)
 }
 
+/// Shared configured/dynamic mount restrictions after request canonicalization.
+pub(crate) fn valid_mount_path(path: &str) -> Result<bool, Error> {
+    Ok(canonical_path(path)? == path
+        && path != "/"
+        && ![
+            "/api",
+            "/admin",
+            "/internal",
+            "/health",
+            "/metrics",
+            "/hls",
+            "/ui",
+        ]
+        .iter()
+        .any(|prefix| {
+            path == *prefix
+                || path
+                    .strip_prefix(prefix)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        }))
+}
+
 #[derive(Default)]
 pub(crate) struct SourceMetadata {
     pub headers: HeaderMap,

@@ -11,7 +11,7 @@ Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical fil
 3. [TOML rules, paths and defaults](#toml-rules-paths-and-defaults)
 4. [Top-level settings](#top-level-settings)
 5. [Credentials and secret files](#credentials-and-secret-files)
-6. [Continuous mounts](#continuous-mounts)
+6. [Continuous mounts](#continuous-mounts), including [dynamic sources](#dynamic-continuous-source-mounts)
 7. [Fallback mounts: configuration and behavior](#fallback-mount-configuration)
 8. [Listener access control](#listener-access-control)
 9. [Source ingest IP access control](#source-ingest-ip-access-control)
@@ -161,13 +161,13 @@ HLS playback URLs appear only after an external producer registers streams/rendi
 ## TOML rules, paths and defaults {id="toml-rules-paths-and-defaults"}
 
 - `[[mounts]]` and `[[relays]]` are arrays of tables. Repeat the header for every mount/relay.
-- `[limits]`, `[management]`, `[hls]` and `[access]` are single tables. `[mounts.access]` and `[mounts.source_access]` belong to their preceding `[[mounts]]` entry. Do not repeat them as arrays.
+- `[limits]`, `[sources]`, `[management]`, `[hls]` and `[access]` are single tables. `[mounts.access]` and `[mounts.source_access]` belong to their preceding `[[mounts]]` entry. Do not repeat them as arrays.
 - Root keys must be outside those tables. Placing `listen` after `[limits]` makes it a limits key and startup rejects it.
 - Integers are plain byte counts, counts or milliseconds as documented. Strings such as `"4MiB"` and `"10s"` are not accepted. TOML integer separators such as `4_194_304` are valid; `1 MiB = 1,048,576 bytes`.
 - Unknown fields are rejected at every configuration level. Misspellings do not silently fall back to defaults. Duplicate TOML keys are errors.
 - The file is limited to **131,072 bytes (128 KiB)** and must be UTF-8.
 - Relative `secret_file`, `token_file` and `geoip_database` paths resolve beside the **configuration file**, not beside the executable and not relative to the shell's working directory. Absolute paths remain absolute. `~`, `$HOME`, and `${VARIABLE}` are not expanded inside TOML strings.
-- Omitted root/limits fields use their defaults. Omitted `mounts`/`relays` become empty lists; omitted `trusted_proxies` becomes an empty list. At least one continuous mount or an enabled `[hls]` section is necessary.
+- Omitted root/limits fields use their defaults. Omitted `mounts`/`relays` become empty lists; omitted `trusted_proxies` becomes an empty list. At least one configured continuous mount, `[hls]` section, or usable global `[sources]` credential is necessary.
 - Omitting `[hls]` disables HLS. Including it requires valid HLS credentials, even if no stream has yet been published.
 - Omitting `[access]` and mount access tables leaves playback unrestricted by listener ACLs. Mount/global country rules use the embedded IPv4/IPv6 database unless `[access].geoip_database` overrides it.
 - Omitting `[management]` leaves native `/api` access fail-closed. Health/metrics on the private binding and the independently authenticated HLS producer API have their own behavior; the admin listener is still created.
@@ -249,7 +249,7 @@ The illustrative string is not a production secret. Prefer files because shared 
 
 ## Continuous mounts {id="continuous-mounts"}
 
-Each `[[mounts]]` defines one static source/listener path. Configure **1–64** mounts for continuous delivery. **Zero mounts is allowed for an HLS-only server** with `[hls]` enabled. An entirely empty server configuration rejects startup.
+Each `[[mounts]]` defines one static source/listener path. Configure **1–64** mounts for continuous delivery. **Zero mounts is allowed with `[hls]` or usable global `[sources]` credentials**. An entirely empty server configuration rejects startup.
 
 ### `path`
 
@@ -271,7 +271,7 @@ Default: **`"source"`**. The local encoder/metadata Basic username. Bounds are d
 
 ### `secret`, `secret_file`
 
-Exactly one is required. `secret` is the literal password; `secret_file` names the password file loaded at startup and reload. No generated default password exists.
+Exactly one is required unless both are omitted to inherit the complete global `[sources]` credential (including its username). With an explicit mount secret, the mount username still defaults to `"source"`. `secret` is the literal password; `secret_file` names the password file loaded at startup and reload. No generated default password exists.
 
 ### `[mounts.access]`
 
@@ -279,7 +279,7 @@ Default: **omitted**. Optional nested listener policy with IP/CIDR, User-Agent a
 
 ### `[mounts.source_access]`
 
-Default: **omitted**. Optional IP-only restrictions on inbound encoder admission, separate from listener `[mounts.access]`. Supports `ip_allow` and `ip_deny`, 256 entries each; no global source table, UA or country fields. See [Source ingest IP access control](#source-ingest-ip-access-control) for detailed fields, protocol/auth ordering, examples and exclusions.
+Default: **omitted**. Optional IP-only restrictions on inbound encoder admission, separate from listener `[mounts.access]`. Supports `ip_allow` and `ip_deny`, 256 entries each; no global source ACL, UA or country fields. See [Source ingest IP access control](#source-ingest-ip-access-control) for detailed fields, protocol/auth ordering, examples and exclusions.
 
 ### `listener_limit`
 
@@ -307,6 +307,48 @@ Only one encoder/source generation owns a mount at a time. A second authenticate
 Direct continuous sources accept `audio/mpeg` (MP3), `audio/aac` and `audio/aacp` (AAC ADTS), `audio/ogg` and `application/ogg` (supported Vorbis/Opus/Ogg FLAC mappings), and `audio/flac` (native FLAC). This is a bounded parser/mapping contract, not support for arbitrary Ogg codecs or arbitrary FLAC packaging. MIME aliases such as `audio/x-flac` are not configured.
 
 MP3/AAC listeners can negotiate ICY track metadata. Ogg and native FLAC have no inserted ICY byte blocks. Station headers come from the source/upstream, and source-authenticated `/api/metadata` updates generation track state. These are not TOML station fields.
+
+## Dynamic continuous-source mounts {id="dynamic-continuous-source-mounts"}
+
+Dynamic mounts are optional and disabled by default. Omitting `[sources]` preserves existing configured-mount behavior. Enable authenticated encoders to publish directly to undeclared continuous-stream paths:
+
+```toml
+[sources]
+allow_dynamic_mounts = true
+username = "source"
+secret_file = "/run/secrets/quikcast-source"
+
+[sources.defaults]
+name = "Quikcast Stream"
+description = ""
+genre = ""
+url = ""
+public = false
+```
+
+`username` defaults to `"source"`. Use exactly one of `secret` or `secret_file`, following the existing machine credential length, bounded file loading and relative-path rules. Enabling dynamic mounts without usable credentials rejects configuration. Credentials may also be supplied with `allow_dynamic_mounts = false` for configured-mount inheritance. A server with global credentials can have no `[[mounts]]`, including while dynamic creation is disabled.
+
+Configured `[[mounts]]` always take precedence. An explicit mount secret uses that mount's username and credential; omitting both mount secret fields inherits the entire global credential. Configured source ACLs, listener authentication, limits, fallbacks and relay ownership remain authoritative.
+
+An authenticated source connecting to `/dance` creates an ephemeral runtime mount. Listeners then use `GET /dance` and the normal generation, fanout and ICY pipeline. Source loss closes the generation normally. Once the source and listeners are gone, the runtime identity disappears; a later source may recreate it. Nothing is persisted or written to TOML, and daemon restart discards all dynamic identities. Management mount inspection includes `dynamic: true` for these identities and `dynamic: false` for configured mounts; source/listener inspection and disconnect controls use the existing endpoints.
+
+All five defaults are optional and fall back independently. Source `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` override their corresponding defaults; omitted fields retain existing internal behavior. Defaults and merged metadata are bounded and validated as headers. These fields describe the station only: neither defaults nor encoder headers can configure limits, authentication, ACLs, fallback, HLS or relays.
+
+Dynamic streams inherit `[limits].listeners_per_mount`, the global listener ceiling, global `[access]`, ring/join settings, connection/handshake admissions and deadlines. They have no mount-specific source ACL or invented fallback. There is currently no global source ACL. One source owns each mount; concurrent claims return the usual source conflict. Admission authenticates before allocating a mount/generation and rejects invalid admission before `100 Continue`.
+
+The retained-audio budget first covers the existing static reservations and global listener reservations. Remaining capacity reserves two generations per dynamic runtime identity, capped by `max_connections`; exhausted capacity rejects admission. A reservation stays held while an old generation is referenced, even after its registry entry disappears. Enabling dynamic creation requires room for at least one identity; increase the normal retained-audio budget if necessary.
+
+`[sources]` credentials, `allow_dynamic_mounts` and metadata defaults reload atomically on SIGHUP. Failed file loading or validation keeps the previous configuration. Rotation affects future admissions and metadata updates; connected sources retain their generation metadata. Disabling dynamic creation blocks future dynamic source admissions while existing generations and listeners continue normally. Updated metadata defaults apply to future generations.
+
+For BUTT, select Icecast, host `127.0.0.1`, port `8000`, mount `/dance`, username `source`, and the secret-file contents as password. `/dance` needs no `[[mounts]]` entry. An equivalent external FFmpeg encoder can send a pre-encoded MP3 file continuously:
+
+```sh
+# Replace the illustrative password with the configured source credential.
+ffmpeg -re -stream_loop -1 -i music.mp3 -c:a copy -content_type audio/mpeg \
+  -f mp3 'icecast://source:EXAMPLE_GENERATED_PASSWORD@127.0.0.1:8000/dance'
+```
+
+Dynamic mounts support continuous streams only. HLS producers, authentication and storage remain independent; no continuous-to-HLS generation or transcoding is added. Relays remain explicitly configured and their outbound credentials do not inherit `[sources]`.
 
 ## Fallback mounts: configuration and behavior {id="fallback-mount-configuration"}
 
@@ -1262,6 +1304,9 @@ Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with 
 | `access.geoip_database` | Yes | No | Open and verify a fresh reader, including when the path is unchanged. |
 | `[[mounts]]` membership, `mounts.path` | No | Yes | Mount allocation and retained-audio reservations are static; add/remove/rename requires restart. |
 | `mounts.fallback` | Yes | No | Rebuild the entire bounded routing graph over existing mount objects. |
+| `sources.allow_dynamic_mounts` | Yes | No | New dynamic admissions use the switch; connected generations survive disablement. |
+| `sources.username`, `sources.secret`, `sources.secret_file` | Yes | No | New dynamic/inherited admissions and metadata updates use the committed credential. |
+| `sources.defaults` | Yes | No | Future dynamic generations use the committed descriptive defaults. |
 | `mounts.username`, `mounts.secret`, `mounts.secret_file` | Yes | No | New source and legacy metadata authentications use freshly prepared credentials. |
 | `mounts.listener_limit` | No | Yes | Local listener permits and active reservations cannot be replaced safely. |
 | `[mounts.access]` presence and all six policy lists | Yes | No | Requested-mount listener checks use the new snapshot. |
@@ -1450,7 +1495,7 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Relay DNS/driver/address-count bounds, hostname/certificate validation and response framing rules: [relay contract](continuous-relays.md).
 - HLS description/upload/retention rules: [HLS publishing guide](hls-audio-containers.md).
 
-No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, dynamic mount creation, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, LL-HLS/encryption/disk persistence, or a web administration UI.
+No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, LL-HLS/encryption/disk persistence, or a web administration UI.
 
 Source station/track metadata, HLS rendition descriptions, runtime stop/drain commands, TLS proxy configuration and OS/service-manager limits live in their respective producer/control/deployment interfaces. Do not put invented equivalents into TOML: unknown fields reject startup.
 

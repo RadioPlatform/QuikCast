@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
     pub mounts: HashMap<String, Arc<Mount>>,
+    pub dynamic_mounts: Arc<crate::mounts::DynamicMounts>,
     pub(crate) config: arc_swap::ArcSwap<crate::reload::Snapshot>,
     pub(crate) static_config: crate::reload::StaticConfig,
     pub(crate) config_source: Option<crate::reload::Source>,
@@ -47,6 +48,19 @@ pub(crate) struct Runtime {
     listeners: Arc<Semaphore>,
     pub(crate) started: std::time::Instant,
     pub(crate) started_at: u64,
+}
+impl Runtime {
+    pub(crate) fn mount(&self, path: &str) -> Result<Option<Arc<Mount>>, Error> {
+        if let Some(mount) = self.mounts.get(path) {
+            return Ok(Some(mount.clone()));
+        }
+        self.dynamic_mounts.get(path)
+    }
+    pub(crate) fn all_mounts(&self) -> Result<Vec<Arc<Mount>>, Error> {
+        let mut mounts: Vec<_> = self.mounts.values().cloned().collect();
+        mounts.extend(self.dynamic_mounts.all()?);
+        Ok(mounts)
+    }
 }
 pub use crate::reload::ReloadHandle;
 
@@ -84,6 +98,7 @@ impl Server {
             );
             mounts.insert(mount.path.clone(), Arc::new(configured));
         }
+        let dynamic_capacity = config.limits.dynamic_capacity(config.mounts.len())?;
         let snapshot = crate::reload::Snapshot::prepare(&config, &mounts, None, &static_config)?;
         let hls = config
             .hls
@@ -98,6 +113,7 @@ impl Server {
             config_changed: tokio::sync::Notify::new(),
             hls,
             mounts,
+            dynamic_mounts: Arc::new(crate::mounts::DynamicMounts::new(dynamic_capacity)),
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
@@ -193,7 +209,13 @@ impl BoundServer {
         drop(self.public);
         drop(self.admin);
         self.runtime.shutdown.cancel();
-        for mount in self.runtime.mounts.values() {
+        for mount in self
+            .runtime
+            .mounts
+            .values()
+            .cloned()
+            .chain(self.runtime.dynamic_mounts.all().unwrap_or_default())
+        {
             mount.shutdown();
         }
         let drain = async {
@@ -562,8 +584,15 @@ async fn route(
     if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
         return error_response(&Error::MalformedRequest, &runtime.metrics);
     }
-    let Some(requested) = config.mounts.get(&head.path) else {
-        return error_response(&Error::NotFound, &runtime.metrics);
+    let requested = config.mounts.get(&head.path);
+    let dynamic = if requested.is_none() {
+        match runtime.mount(&head.path) {
+            Ok(Some(mount)) => Some(mount),
+            Ok(None) => return error_response(&Error::NotFound, &runtime.metrics),
+            Err(error) => return error_response(&error, &runtime.metrics),
+        }
+    } else {
+        None
     };
     // GET drain precedence remains authoritative; HEAD remains metadata-only during drain.
     if head.method == Method::GET
@@ -571,14 +600,11 @@ async fn route(
     {
         return error_response(&error, &runtime.metrics);
     }
-    if let Some(response) = access_response(&head, &runtime, Some(&requested.access), &config) {
+    if let Some(response) = access_response(&head, &runtime, requested.map(|s| &s.access), &config)
+    {
         return response;
     }
-    if requested
-        .listener_auth
-        .verify(&head.path, &head.query)
-        .is_err()
-    {
+    if requested.is_some_and(|s| s.listener_auth.verify(&head.path, &head.query).is_err()) {
         crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
         return signed_auth_denied(&head);
     }
@@ -587,18 +613,32 @@ async fn route(
         .get("icy-metadata")
         .is_some_and(|value| value.as_bytes() == b"1");
     let (body, headers) = if head.method == Method::HEAD {
-        match config.routes.metadata(&head.path) {
+        match dynamic
+            .as_ref()
+            .map_or_else(|| config.routes.metadata(&head.path), |m| m.metadata())
+        {
             Ok(headers) => (Full::new(Bytes::new()).boxed_unsync(), headers),
             Err(error) => return error_response(&error, &runtime.metrics),
         }
     } else {
-        let lease = match config.routes.listener(
-            &head.path,
-            &runtime.listeners,
-            head.connection.clone(),
-            progress.bytes.clone(),
-            icy,
-        ) {
+        let admission = if let Some(mount) = &dynamic {
+            mount.listener_with_context(
+                &runtime.listeners,
+                head.connection.clone(),
+                progress.bytes.clone(),
+                icy,
+                &head.path,
+            )
+        } else {
+            config.routes.listener(
+                &head.path,
+                &runtime.listeners,
+                head.connection.clone(),
+                progress.bytes.clone(),
+                icy,
+            )
+        };
+        let lease = match admission {
             Ok(lease) => lease,
             Err(error) => return error_response(&error, &runtime.metrics),
         };
@@ -657,14 +697,14 @@ fn metadata_update(
 ) -> Response<HttpBody> {
     let result = (|| {
         let update = crate::icy::Update::parse(&head.query)?;
-        let mount = runtime.mounts.get(&update.mount).ok_or(Error::NotFound)?;
-        if !config
+        let mount = runtime.mount(&update.mount)?.ok_or(Error::NotFound)?;
+        let credential = config
             .mounts
             .get(&update.mount)
-            .ok_or(Error::NotFound)?
-            .credential
-            .accepts(head.headers.get("authorization"))
-        {
+            .map(|s| &s.credential)
+            .or(config.source_credential.as_ref())
+            .ok_or(Error::Unauthorized)?;
+        if !credential.accepts(head.headers.get("authorization")) {
             return Err(Error::Unauthorized);
         }
         mount.update_title(update.block)

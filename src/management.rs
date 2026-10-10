@@ -48,6 +48,7 @@ pub(crate) struct SourceInfo {
 #[derive(Serialize)]
 pub(crate) struct MountInfo {
     pub path: String,
+    pub dynamic: bool,
     pub fallback: Option<String>,
     pub access: crate::access::PolicyInfo,
     pub source_access: crate::source_access::SourcePolicyInfo,
@@ -397,8 +398,8 @@ pub(crate) fn dispatch(
                 "/api/stats" => stats_endpoint(runtime, config),
                 _ => {
                     let mut mounts: Vec<_> = runtime
-                        .mounts
-                        .values()
+                        .all_mounts()?
+                        .iter()
                         .map(|m| mount_snapshot(m, config))
                         .collect::<Result<_, _>>()?;
                     mounts.sort_by(|a, b| a.path.cmp(&b.path));
@@ -418,8 +419,8 @@ pub(crate) fn dispatch(
         if !params.is_empty() {
             return Ok(bad());
         }
-        return Ok(match runtime.mounts.get(path) {
-            Some(m) => json(StatusCode::OK, &mount_snapshot(m, config)?),
+        return Ok(match runtime.mount(path)? {
+            Some(m) => json(StatusCode::OK, &mount_snapshot(&m, config)?),
             None => missing_mount(),
         });
     }
@@ -639,7 +640,7 @@ fn listener_listing(
     let Some(path) = value("mount") else {
         return Ok(invalid());
     };
-    let Some(mount) = runtime.mounts.get(path) else {
+    let Some(mount) = runtime.mount(path)? else {
         return Ok(missing_mount());
     };
     let limit = match value("limit") {
@@ -665,7 +666,7 @@ fn source_endpoint(
     if head.method != Method::GET && head.method != Method::DELETE {
         return Ok(method("GET, DELETE"));
     }
-    let Some(mount) = runtime.mounts.get(path) else {
+    let Some(mount) = runtime.mount(path)? else {
         return Ok(missing_mount());
     };
     if head.method == Method::GET {
@@ -690,7 +691,7 @@ fn source_endpoint(
     let cancelled = if expected.is_some_and(|g| g != target.id) {
         false
     } else if let Some(relay) = config.relays.get(path) {
-        relay.disconnect_source(mount, &target)?
+        relay.disconnect_source(&mount, &target)?
     } else {
         mount.disconnect_source(&target)?
     };
@@ -716,7 +717,7 @@ fn listener_endpoint(
         return Ok(bad());
     }
     if head.method == Method::GET {
-        for mount in runtime.mounts.values() {
+        for mount in runtime.all_mounts()? {
             if let Some(info) = mount.listener_detail(id)? {
                 return Ok(json(StatusCode::OK, &info));
             }
@@ -724,7 +725,7 @@ fn listener_endpoint(
         return Ok(no_listener());
     }
     if head.method == Method::DELETE {
-        for mount in runtime.mounts.values() {
+        for mount in runtime.all_mounts()? {
             if mount.disconnect_listener(id)? {
                 return Ok(accepted_disconnect());
             }
@@ -829,14 +830,12 @@ fn mount_snapshot(
     config: &crate::reload::Snapshot,
 ) -> Result<MountInfo, Error> {
     let mut info = mount.snapshot()?;
-    let settings = config
-        .mounts
-        .get(&mount.path)
-        .ok_or(Error::StateUnavailable)?;
-    info.listener_auth = settings.listener_auth.info();
-    info.access = settings.access.info();
-    info.source_access = settings.source_access.info();
-    info.fallback = settings.fallback.clone();
+    if let Some(settings) = config.mounts.get(&mount.path) {
+        info.listener_auth = settings.listener_auth.info();
+        info.access = settings.access.info();
+        info.source_access = settings.source_access.info();
+        info.fallback = settings.fallback.clone();
+    }
     info.relay = config
         .relays
         .get(&mount.path)

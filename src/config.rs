@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::{collections::HashSet, fs::File, io::Read, net::SocketAddr, path::Path};
 
-use crate::{auth::Credential, error::Error, protocol::canonical_path};
+use crate::{auth::Credential, error::Error};
 
 pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const HEADER_BYTES: usize = 16 * 1024;
@@ -20,6 +20,7 @@ pub struct Config {
     pub log_filter: String,
     pub limits: Limits,
     pub mounts: Vec<MountConfig>,
+    pub sources: SourcesConfig,
     pub relays: Vec<RelayConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
@@ -36,6 +37,7 @@ impl Default for Config {
             log_filter: "quikcast=info".into(),
             limits: Limits::default(),
             mounts: Vec::new(),
+            sources: SourcesConfig::default(),
             relays: Vec::new(),
             hls: None,
             management: None,
@@ -108,6 +110,68 @@ pub struct MountConfig {
     pub source_access: Option<SourceAccessConfig>,
 }
 
+/// Global continuous-source admission; defaults contain descriptive metadata only.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SourcesConfig {
+    pub allow_dynamic_mounts: bool,
+    pub username: Option<String>,
+    pub secret: Option<String>,
+    pub secret_file: Option<std::path::PathBuf>,
+    pub defaults: SourceDefaults,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SourceDefaults {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub genre: Option<String>,
+    pub url: Option<String>,
+    pub public: Option<bool>,
+}
+impl SourcesConfig {
+    pub(crate) fn credential(&self) -> Result<Option<Credential>, Error> {
+        if self.username.is_none() && self.secret.is_none() && self.secret_file.is_none() {
+            if self.allow_dynamic_mounts {
+                return Err(Error::Configuration("dynamic sources require credentials"));
+            }
+            return Ok(None);
+        }
+        load_credential(
+            self.username.as_deref().unwrap_or("source"),
+            &self.secret,
+            &self.secret_file,
+        )
+        .map(Some)
+    }
+}
+impl SourceDefaults {
+    pub(crate) fn headers(&self) -> Result<http::HeaderMap, Error> {
+        let mut headers = http::HeaderMap::new();
+        for (name, value) in [
+            ("ice-name", &self.name),
+            ("ice-description", &self.description),
+            ("ice-genre", &self.genre),
+            ("ice-url", &self.url),
+        ] {
+            if let Some(value) = value {
+                headers.insert(
+                    name,
+                    http::HeaderValue::from_str(value)
+                        .map_err(|_| Error::Configuration("invalid source metadata default"))?,
+                );
+            }
+        }
+        if let Some(public) = self.public {
+            headers.insert(
+                "ice-public",
+                http::HeaderValue::from_static(if public { "1" } else { "0" }),
+            );
+        }
+        Ok(crate::protocol::SourceMetadata::from_headers(&headers)?.headers)
+    }
+}
+
 fn source_username() -> String {
     "source".into()
 }
@@ -125,6 +189,9 @@ impl Config {
             .map_err(|_| Error::Configuration("configuration must be UTF-8"))?;
         let mut config: Self = toml::from_str(text)?;
         if let Some(parent) = path.parent() {
+            if let Some(file) = &mut config.sources.secret_file {
+                *file = parent.join(&*file);
+            }
             for mount in &mut config.mounts {
                 mount.listener_auth.resolve(parent);
                 if let Some(file) = &mut mount.secret_file {
@@ -174,6 +241,8 @@ impl Config {
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let l = &self.limits;
+        let source_credential = self.sources.credential()?;
+        self.sources.defaults.headers()?;
         crate::relay::config::validate(self)?;
         if self.trusted_proxies.len() > 64 {
             return Err(Error::Configuration("too many trusted proxies"));
@@ -184,9 +253,11 @@ impl Config {
         if let Some(hls) = &self.hls {
             hls.validate()?;
         }
-        if (self.mounts.is_empty() && self.hls.is_none()) || self.mounts.len() > 64 {
+        if (self.mounts.is_empty() && self.hls.is_none() && source_credential.is_none())
+            || self.mounts.len() > 64
+        {
             return Err(Error::Configuration(
-                "configure between one and 64 static mounts",
+                "configure up to 64 static mounts and at least one mount, HLS, or global source credentials",
             ));
         }
         if !self.admin_listen.ip().is_loopback() {
@@ -225,41 +296,10 @@ impl Config {
                 "invalid capacity, join window, or deadline",
             ));
         }
-        // Reserve all ring slots plus ingress/metadata and listener-held frames before admission.
-        let generation = l
-            .ring_entries
-            .checked_mul(crate::ring::entry_size())
-            .and_then(|v| v.checked_add(l.ring_bytes))
-            .and_then(|v| {
-                v.checked_add(
-                    CHUNK_BYTES
-                        + 8192
-                        + crate::icy::MAX_BLOCK
-                        + crate::media::MAX_PAGE
-                        + 2 * crate::media::MAX_HEADERS
-                        + l.flac_initialization_bytes
-                        + l.flac_frame_bytes
-                        + crate::media::flac::HEADER_LOOKAHEAD
-                        + 2048,
-                )
-            });
-        let required = generation
-            .and_then(|v| v.checked_mul(2 * self.mounts.len()))
-            .and_then(|v| {
-                l.max_listeners
-                    .checked_mul(
-                        2 * CHUNK_BYTES
-                            + crate::icy::MAX_BLOCK
-                            + crate::media::MAX_HEADERS.max(l.flac_initialization_bytes)
-                            + 4096
-                            // Requested identity is retained alongside the serving path.
-                            + 2048,
-                    )
-                    .and_then(|listeners| v.checked_add(listeners))
-            });
-        if required.is_none_or(|value| value > l.retained_audio_budget) {
+        let capacity = l.dynamic_capacity(self.mounts.len())?;
+        if self.sources.allow_dynamic_mounts && capacity == 0 {
             return Err(Error::Configuration(
-                "retained audio budget cannot cover admission reservations",
+                "audio budget has no dynamic mount capacity",
             ));
         }
         let mut seen = HashSet::new();
@@ -272,28 +312,16 @@ impl Config {
                     "mount listener limit exceeds global limit",
                 ));
             }
-            if canonical_path(&mount.path)? != mount.path
-                || mount.path == "/"
-                || [
-                    "/api",
-                    "/admin",
-                    "/internal",
-                    "/health",
-                    "/metrics",
-                    "/hls",
-                    "/ui",
-                ]
-                .iter()
-                .any(|prefix| {
-                    mount.path == *prefix || mount.path.starts_with(&format!("{prefix}/"))
-                })
-                || !seen.insert(&mount.path)
-            {
+            if !crate::protocol::valid_mount_path(&mount.path)? || !seen.insert(&mount.path) {
                 return Err(Error::Configuration(
                     "mount paths must be canonical, unique, and outside reserved routes",
                 ));
             }
-            if mount.secret.is_some() == mount.secret_file.is_some() {
+            if (mount.secret.is_some() && mount.secret_file.is_some())
+                || (mount.secret.is_none()
+                    && mount.secret_file.is_none()
+                    && source_credential.is_none())
+            {
                 return Err(Error::Configuration(
                     "specify exactly one secret or secret_file per mount",
                 ));
@@ -306,23 +334,31 @@ impl Config {
 
 impl MountConfig {
     pub(crate) fn credential(&self) -> Result<Credential, Error> {
-        let bytes = match (&self.secret, &self.secret_file) {
-            (Some(secret), None) => secret.as_bytes().to_vec(),
-            (None, Some(path)) => {
-                let mut bytes = Vec::new();
-                File::open(path)?.take(515).read_to_end(&mut bytes)?;
-                if bytes.ends_with(b"\n") {
-                    bytes.pop();
-                    if bytes.ends_with(b"\r") {
-                        bytes.pop();
-                    }
-                }
-                bytes
-            }
-            _ => return Err(Error::Configuration("specify one credential secret")),
-        };
-        Credential::new(&self.username, &bytes)
+        load_credential(&self.username, &self.secret, &self.secret_file)
     }
+}
+
+fn load_credential(
+    username: &str,
+    secret: &Option<String>,
+    secret_file: &Option<std::path::PathBuf>,
+) -> Result<Credential, Error> {
+    let bytes = match (secret, secret_file) {
+        (Some(secret), None) => secret.as_bytes().to_vec(),
+        (None, Some(path)) => {
+            let mut bytes = Vec::new();
+            File::open(path)?.take(515).read_to_end(&mut bytes)?;
+            if bytes.ends_with(b"\n") {
+                bytes.pop();
+                if bytes.ends_with(b"\r") {
+                    bytes.pop();
+                }
+            }
+            bytes
+        }
+        _ => return Err(Error::Configuration("specify one credential secret")),
+    };
+    Credential::new(username, &bytes)
 }
 
 #[cfg(test)]
@@ -511,5 +547,158 @@ impl Default for UiConfig {
             secure_cookie: true,
             public_mounts: Vec::new(),
         }
+    }
+}
+
+impl Limits {
+    pub(crate) fn dynamic_capacity(&self, static_mounts: usize) -> Result<usize, Error> {
+        let l = self;
+        // Reserve all ring slots plus ingress/metadata and listener-held frames before admission.
+        let generation = l
+            .ring_entries
+            .checked_mul(crate::ring::entry_size())
+            .and_then(|v| v.checked_add(l.ring_bytes))
+            .and_then(|v| {
+                v.checked_add(
+                    CHUNK_BYTES
+                        + 8192
+                        + crate::icy::MAX_BLOCK
+                        + crate::media::MAX_PAGE
+                        + 2 * crate::media::MAX_HEADERS
+                        + l.flac_initialization_bytes
+                        + l.flac_frame_bytes
+                        + crate::media::flac::HEADER_LOOKAHEAD
+                        + 2048,
+                )
+            });
+        let required = generation
+            .and_then(|v| v.checked_mul(2 * static_mounts))
+            .and_then(|v| {
+                l.max_listeners
+                    .checked_mul(
+                        2 * CHUNK_BYTES
+                            + crate::icy::MAX_BLOCK
+                            + crate::media::MAX_HEADERS.max(l.flac_initialization_bytes)
+                            + 4096
+                            // Requested identity is retained alongside the serving path.
+                            + 2048,
+                    )
+                    .and_then(|listeners| v.checked_add(listeners))
+            });
+        let generation = generation.ok_or(Error::Configuration("audio reservation overflow"))?;
+        let required = required.ok_or(Error::Configuration("audio reservation overflow"))?;
+        let remaining =
+            l.retained_audio_budget
+                .checked_sub(required)
+                .ok_or(Error::Configuration(
+                    "retained audio budget cannot cover admission reservations",
+                ))?;
+        Ok((remaining / generation / 2).min(l.max_connections))
+    }
+}
+
+#[cfg(test)]
+mod sources_tests {
+    use super::*;
+    use crate::server::Server;
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    const STATIC: &str = "[[mounts]]\npath='/static'\nsecret='static-secret-0123456789'\n";
+    #[test]
+    fn omitted_disabled_enabled_inheritance_and_defaults() -> TestResult {
+        for sources in [
+            "",
+            "[sources]\nallow_dynamic_mounts=false\n",
+            "[sources]\nallow_dynamic_mounts=true\nsecret='global-secret-0123456789'\n",
+            "[sources]\nusername='encoder'\nsecret='global-secret-0123456789'\n[sources.defaults]\nname='Radio'\n",
+            "[sources]\nsecret='global-secret-0123456789'\n[sources.defaults]\nname='Radio'\ndescription=''\ngenre='Dance'\nurl='https://example.com'\npublic=false\n",
+        ] {
+            let mut c: Config = toml::from_str(&format!("{sources}{STATIC}"))?;
+            c.limits.max_connections = 64;
+            c.limits.max_handshakes = 16;
+            c.limits.max_listeners = 32;
+            c.limits.listeners_per_mount = 32;
+            Server::new(c)?;
+        }
+        Server::new(toml::from_str(
+            "[sources]\nallow_dynamic_mounts=true\nusername='source'\nsecret='global-secret-0123456789'",
+        )?)?;
+        Server::new(toml::from_str(
+            "[sources]\nsecret='global-secret-0123456789'\n[[mounts]]\npath='/inherited'",
+        )?)?;
+        assert!(Server::new(toml::from_str("[[mounts]]\npath='/missing'")?).is_err());
+        Ok(())
+    }
+    #[test]
+    fn invalid_global_credentials_and_policy_in_defaults_reject() -> TestResult {
+        for extra in [
+            "allow_dynamic_mounts=true",
+            "secret='short'",
+            "username=''\nsecret='global-secret-0123456789'",
+            "username='bad:user'\nsecret='global-secret-0123456789'",
+            "username='only'",
+            "secret='global-secret-0123456789'\nsecret_file='missing'",
+            "secret_file='/nonexistent/quikcast-source-secret'",
+            "[sources.defaults]\nname=\"bad\\nheader\"",
+            "[sources.defaults]\nname='", /* invalid TOML too */
+        ] {
+            let config = toml::from_str::<Config>(&format!("[sources]\n{extra}\n{STATIC}"));
+            assert!(config.is_err() || config.is_ok_and(|c| Server::new(c).is_err()));
+        }
+        for policy in [
+            "listener_limit=1",
+            "source_access={}",
+            "ring_bytes=1",
+            "fallback='/x'",
+            "hls={}",
+        ] {
+            assert!(
+                toml::from_str::<Config>(&format!("[sources.defaults]\n{policy}\n{STATIC}"))
+                    .is_err()
+            );
+        }
+        assert!(
+            Server::new(toml::from_str(&format!(
+                "[sources.defaults]\nname='{}'\n{STATIC}",
+                "x".repeat(8193)
+            ))?)
+            .is_err()
+        );
+        Ok(())
+    }
+    #[test]
+    fn global_source_secret_remains_separate_from_hls_scope() -> TestResult {
+        let c: Config = toml::from_str(
+            "[sources]\nallow_dynamic_mounts=true\nsecret='shared-secret-0123456789'\n[hls]\nsecret='shared-secret-0123456789'",
+        )?;
+        assert!(Server::new(c).is_err());
+        Ok(())
+    }
+    #[test]
+    fn global_secret_file_relative_resolution_and_shared_loading_rules() -> TestResult {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random)?;
+        let path =
+            std::env::temp_dir().join(format!("quikcast-global-{}", u64::from_le_bytes(random)));
+        std::fs::create_dir(&path)?;
+        let result = (|| -> TestResult {
+            std::fs::write(path.join("source"), "global-secret-0123456789\r\n")?;
+            std::fs::write(
+                path.join("config"),
+                "[sources]\nallow_dynamic_mounts=true\nusername='source'\nsecret_file='source'",
+            )?;
+            let c = Config::load(&path.join("config"))?;
+            assert_eq!(
+                c.sources.secret_file.as_deref(),
+                Some(path.join("source").as_path())
+            );
+            Server::new(c)?;
+            std::fs::write(path.join("source"), "")?;
+            assert!(Server::new(Config::load(&path.join("config"))?).is_err());
+            std::fs::remove_file(path.join("source"))?;
+            assert!(Server::new(Config::load(&path.join("config"))?).is_err());
+            Ok(())
+        })();
+        std::fs::remove_dir_all(path)?;
+        result
     }
 }

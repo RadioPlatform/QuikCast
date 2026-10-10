@@ -3420,3 +3420,257 @@ async fn public_requested_mount_owns_auth_and_acl_remains_authoritative() -> Tes
     );
     server.stop().await
 }
+
+fn dynamic_config() -> Config {
+    let mut c = config();
+    c.sources.allow_dynamic_mounts = true;
+    c.sources.secret = Some(SECRET.into());
+    c.sources.defaults.name = Some("Dynamic Default".into());
+    c.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+    });
+    c
+}
+
+#[tokio::test]
+async fn dynamic_streams_raw_legacy_and_framed_share_fanout_and_inspection() -> TestResult {
+    let server = TestServer::start(dynamic_config()).await?;
+    for (method, version, framing) in [
+        ("PUT", "HTTP/1.1", ""),
+        ("SOURCE", "ICE/1.0", ""),
+        ("PUT", "HTTP/1.1", "Transfer-Encoding: chunked\r\n"),
+    ] {
+        let mut encoder = TcpStream::connect(server.address).await?;
+        encoder.write_all(format!("{method} /undeclared {version}\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Type: audio/mpeg\r\nExpect: 100-continue\r\n{framing}\r\n", auth(SECRET)).as_bytes()).await?;
+        assert!(
+            head(&mut encoder)
+                .await?
+                .starts_with(b"HTTP/1.1 100 Continue")
+        );
+        if framing.is_empty() {
+            assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.0 200 OK"));
+        }
+        until(|| metric(&server.metrics, "active_sources") == 1).await?;
+        let conflict = request(
+            server.address,
+            source_head("PUT", "HTTP/1.1", "Expect: 100-continue\r\n")
+                .replace("/station.mp3", "/undeclared")
+                .as_bytes(),
+        )
+        .await?;
+        assert!(conflict.starts_with(b"HTTP/1.0 409"));
+        assert!(!String::from_utf8(conflict)?.contains("100 Continue"));
+        let update = request(server.address, format!("GET /api/metadata?mount=/undeclared&mode=updinfo&song=Dynamic%20Track HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Length: 0\r\n\r\n", auth(SECRET)).as_bytes()).await?;
+        assert!(update.starts_with(b"HTTP/1.1 200"));
+        let (status, source) = management(&server, "GET", "/api/sources/undeclared").await?;
+        assert_eq!(status, 200);
+        assert_eq!(source["track"]["title"], "Dynamic Track");
+        let (status, info) = management(&server, "GET", "/api/mounts/undeclared").await?;
+        assert_eq!(status, 200);
+        assert_eq!(info["dynamic"], true);
+        assert_eq!(info["source"]["source_metadata"]["name"], "Dynamic Default");
+        assert!(!info.to_string().contains(SECRET));
+        assert_eq!(
+            management(&server, "GET", "/api/mounts/station.mp3")
+                .await?
+                .1["dynamic"],
+            false
+        );
+        let (_, mounts) = management(&server, "GET", "/api/mounts").await?;
+        assert!(
+            mounts
+                .as_array()
+                .ok_or("mount array")?
+                .iter()
+                .any(|m| m["path"] == "/undeclared" && m["dynamic"] == true)
+        );
+        let mut listener = TcpStream::connect(server.address).await?;
+        listener
+            .write_all(b"GET /undeclared HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await?;
+        let response = String::from_utf8(head(&mut listener).await?)?;
+        assert!(response.starts_with("HTTP/1.0 200 OK"));
+        assert!(
+            response
+                .to_lowercase()
+                .contains("icy-name: dynamic default")
+        );
+        let (_, listeners) = management(&server, "GET", "/api/listeners?mount=/undeclared").await?;
+        assert_eq!(
+            listeners["items"].as_array().ok_or("listener items")?.len(),
+            1
+        );
+        if framing.is_empty() {
+            encoder.write_all(AUDIO).await?;
+        } else {
+            encoder
+                .write_all(format!("{:x}\r\n", AUDIO.len()).as_bytes())
+                .await?;
+            encoder.write_all(AUDIO).await?;
+            encoder.write_all(b"\r\n").await?;
+        }
+        let mut received = vec![0; AUDIO.len()];
+        timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+        assert_eq!(received, AUDIO);
+        if !framing.is_empty() {
+            encoder.write_all(b"0\r\n\r\n").await?;
+            assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.1 200"));
+        }
+        drop(encoder);
+        let mut end = Vec::new();
+        timeout(Duration::from_secs(2), listener.read_to_end(&mut end)).await??;
+        drop(listener);
+        until(|| {
+            metric(&server.metrics, "active_sources") == 0
+                && metric(&server.metrics, "active_listeners") == 0
+        })
+        .await?;
+        assert_eq!(
+            management(&server, "GET", "/api/mounts/undeclared")
+                .await?
+                .0,
+            404
+        );
+    }
+    assert_eq!(metric(&server.metrics, "source_connections_total"), 3);
+    assert_eq!(
+        metric(&server.metrics, "bytes_ingested_total"),
+        3 * AUDIO.len() as u64
+    );
+    assert_eq!(
+        metric(&server.metrics, "bytes_served_total"),
+        3 * AUDIO.len() as u64
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn dynamic_expect_rejections_precede_body_and_global_listener_acl_applies() -> TestResult {
+    let mut c = dynamic_config();
+    c.access = Some(toml::from_str("ip_deny=['127.0.0.1']")?);
+    let server = TestServer::start(c).await?;
+    for path in [
+        "/unknown",
+        "/bad//path",
+        "/bad%zz",
+        "/api/claimed",
+        "/metrics",
+    ] {
+        for framing in [
+            "",
+            "Content-Length: 10000\r\n",
+            "Transfer-Encoding: chunked\r\n",
+        ] {
+            let reply = request(server.address, format!("PUT {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\nContent-Type: audio/mpeg\r\nExpect: 100-continue\r\n{framing}\r\n", auth("wrong-password")).as_bytes()).await?;
+            let reply = String::from_utf8(reply)?;
+            assert!(!reply.contains("100 Continue"), "{reply}");
+            assert!(!reply.contains("200 OK"), "{reply}");
+        }
+    }
+    assert_eq!(
+        management(&server, "GET", "/api/mounts")
+            .await?
+            .1
+            .as_array()
+            .ok_or("mounts")?
+            .len(),
+        2
+    );
+    let mut encoder = TcpStream::connect(server.address).await?;
+    encoder
+        .write_all(
+            source_head("PUT", "HTTP/1.1", "")
+                .replace("/station.mp3", "/dance")
+                .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.0 200"));
+    let response = request(
+        server.address,
+        b"GET /dance HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(response.starts_with(b"HTTP/1.1 403"));
+    drop(encoder);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn dynamic_disabled_keeps_unknown_rejection_and_static_admission() -> TestResult {
+    let mut c = dynamic_config();
+    c.sources.allow_dynamic_mounts = false;
+    let server = TestServer::start(c).await?;
+    let response = request(
+        server.address,
+        source_head("PUT", "HTTP/1.1", "Expect: 100-continue\r\n")
+            .replace("/station.mp3", "/unknown")
+            .as_bytes(),
+    )
+    .await?;
+    assert!(response.starts_with(b"HTTP/1.0 404"));
+    assert!(!String::from_utf8(response)?.contains("100 Continue"));
+    let encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    drop(encoder);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn dynamic_drain_and_administrative_disconnect_use_normal_lifecycle() -> TestResult {
+    let server = TestServer::start(dynamic_config()).await?;
+    let mut encoder = TcpStream::connect(server.address).await?;
+    encoder
+        .write_all(
+            source_head("PUT", "HTTP/1.1", "")
+                .replace("/station.mp3", "/dynamic")
+                .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.0 200"));
+    let mut listener = TcpStream::connect(server.address).await?;
+    listener
+        .write_all(b"GET /dynamic HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    assert!(head(&mut listener).await?.starts_with(b"HTTP/1.0 200"));
+    assert_eq!(
+        management(&server, "POST", "/api/server/drain").await?.0,
+        200
+    );
+    encoder.write_all(AUDIO).await?;
+    let mut received = vec![0; AUDIO.len()];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, AUDIO);
+    let blocked = request(
+        server.address,
+        source_head("PUT", "HTTP/1.1", "Expect: 100-continue\r\n")
+            .replace("/station.mp3", "/new-dynamic")
+            .as_bytes(),
+    )
+    .await?;
+    assert!(blocked.starts_with(b"HTTP/1.0 503"));
+    assert!(!String::from_utf8(blocked)?.contains("100 Continue"));
+    let blocked = request(
+        server.address,
+        b"GET /dynamic HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(blocked.starts_with(b"HTTP/1.1 503"));
+    assert_eq!(
+        management(&server, "DELETE", "/api/sources/dynamic")
+            .await?
+            .0,
+        204
+    );
+    let mut end = Vec::new();
+    timeout(Duration::from_secs(2), listener.read_to_end(&mut end)).await??;
+    until(|| {
+        metric(&server.metrics, "active_sources") == 0
+            && metric(&server.metrics, "active_listeners") == 0
+    })
+    .await?;
+    assert_eq!(
+        management(&server, "GET", "/api/mounts/dynamic").await?.0,
+        404
+    );
+    server.stop().await
+}

@@ -30,6 +30,8 @@ struct Admission {
 
 pub(crate) struct Mount {
     pub path: String,
+    dynamic: Option<std::sync::Weak<DynamicMounts>>,
+    dynamic_budget: Option<Arc<OwnedSemaphorePermit>>,
     lifecycle: Arc<crate::lifecycle::Lifecycle>,
     #[cfg(test)]
     admission_pause: Mutex<Option<AdmissionPause>>,
@@ -45,6 +47,68 @@ pub(crate) struct Mount {
     source_disconnects: crate::observability::Disconnects,
     listener_disconnects: crate::observability::Disconnects,
     pub(crate) bytes_served: Arc<AtomicU64>,
+}
+
+/// Short registry operations serialize identity creation/cleanup. Streaming never holds it.
+/// Every identity reserves two generation slots from the leftover validated audio budget.
+pub(crate) struct DynamicMounts {
+    mounts: Mutex<BTreeMap<String, Arc<Mount>>>,
+    capacity: Arc<Semaphore>,
+    next_generation: AtomicU64,
+}
+impl DynamicMounts {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            mounts: Mutex::new(BTreeMap::new()),
+            capacity: Arc::new(Semaphore::new(capacity)),
+            next_generation: AtomicU64::new(0),
+        }
+    }
+    pub(crate) fn get(&self, path: &str) -> Result<Option<Arc<Mount>>, Error> {
+        Ok(self
+            .mounts
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .get(path)
+            .cloned())
+    }
+    pub(crate) fn all(&self) -> Result<Vec<Arc<Mount>>, Error> {
+        Ok(self
+            .mounts
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .values()
+            .cloned()
+            .collect())
+    }
+    pub(crate) fn claim(
+        self: &Arc<Self>,
+        path: &str,
+        metadata: SourceMetadata,
+        runtime: &crate::server::Runtime,
+    ) -> Result<SourceLease, Error> {
+        let mut mounts = self.mounts.lock().map_err(|_| Error::StateUnavailable)?;
+        if let Some(mount) = mounts.get(path) {
+            return mount.claim(metadata);
+        }
+        let reservation = self
+            .capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::CapacityExhausted)?;
+        let mut mount = Mount::new(
+            path.to_owned(),
+            runtime.limits.clone(),
+            runtime.metrics.clone(),
+            runtime.lifecycle.clone(),
+        );
+        mount.dynamic = Some(Arc::downgrade(self));
+        mount.dynamic_budget = Some(Arc::new(reservation));
+        let mount = Arc::new(mount);
+        let lease = mount.claim(metadata)?;
+        mounts.insert(path.to_owned(), mount);
+        Ok(lease)
+    }
 }
 
 pub(crate) struct Generation {
@@ -64,6 +128,7 @@ pub(crate) struct Generation {
     codec: AtomicU8,
     audio_properties: Mutex<Option<crate::media::flac::StreamInfo>>,
     _reservation: OwnedSemaphorePermit,
+    _dynamic_budget: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 impl Mount {
@@ -75,6 +140,8 @@ impl Mount {
     ) -> Self {
         Self {
             path,
+            dynamic: None,
+            dynamic_budget: None,
             lifecycle,
             #[cfg(test)]
             admission_pause: Mutex::new(None),
@@ -101,6 +168,23 @@ impl Mount {
             bytes_served: Arc::new(AtomicU64::new(0)),
         }
     }
+    fn cleanup_dynamic(&self) {
+        let Some(registry) = self.dynamic.as_ref().and_then(|r| r.upgrade()) else {
+            return;
+        };
+        // Registry -> admission -> records is also the creation/inspection lock order.
+        if let Ok(mut mounts) = registry.mounts.lock()
+            && let Ok(state) = self.admission.lock()
+            && state.active.is_none()
+            && let Ok(records) = self.records.lock()
+            && records.is_empty()
+            && mounts
+                .get(&self.path)
+                .is_some_and(|m| std::ptr::eq(m.as_ref(), self))
+        {
+            mounts.remove(&self.path);
+        }
+    }
     pub(crate) fn claim(self: &Arc<Self>, metadata: SourceMetadata) -> Result<SourceLease, Error> {
         self.lifecycle.admit()?;
         let mut state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
@@ -115,7 +199,19 @@ impl Mount {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::CapacityExhausted)?;
-        let id = state.next.checked_add(1).ok_or(Error::SequenceExhausted)?;
+        let id = if let Some(registry) = &self.dynamic {
+            // A scalar daemon-wide sequence prevents stale management generation
+            // guards from matching a recreated identity, without retaining paths.
+            registry
+                .upgrade()
+                .ok_or(Error::StateUnavailable)?
+                .next_generation
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .map(|id| id + 1)
+                .map_err(|_| Error::SequenceExhausted)?
+        } else {
+            state.next.checked_add(1).ok_or(Error::SequenceExhausted)?
+        };
         let media = metadata.media;
         let ogg = if media.is_ogg() {
             Some(crate::media::Ogg::new()?)
@@ -149,6 +245,7 @@ impl Mount {
             codec: AtomicU8::new(0),
             audio_properties: Mutex::new(None),
             _reservation: reservation,
+            _dynamic_budget: self.dynamic_budget.clone(),
         });
         #[cfg(test)]
         self.pause_admission();
@@ -293,6 +390,7 @@ impl Mount {
         };
         Ok(crate::management::MountInfo {
             path: self.path.clone(),
+            dynamic: self.dynamic.is_some(),
             listener_auth: crate::listener_auth::Info::None,
             fallback: None,
             access: crate::access::Policy::default().info(),
@@ -752,6 +850,7 @@ impl Drop for SourceLease {
             self.mount.metrics.source_closed(self.reason);
             self.mount.source_disconnects.record(self.reason);
         }
+        self.mount.cleanup_dynamic();
         tracing::info!(mount=%self.mount.path,source_id=self.generation.id,
             bytes_received=self.generation.bytes_received.load(Ordering::Relaxed),
             disconnect_reason=self.reason.label(),connection_duration_ms=self.start.elapsed().as_millis(),"source closed");
@@ -821,6 +920,7 @@ impl Drop for ListenerLease {
         } else {
             DisconnectReason::from_code(self.reason.load(Ordering::Relaxed))
         };
+        self.owner.cleanup_dynamic();
         self.metrics.listener_closed(reason);
         self.owner.listener_disconnects.record(reason);
         tracing::debug!(mount=%self.mount,requested_mount=%self.record.requested_mount,
