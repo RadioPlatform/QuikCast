@@ -2,7 +2,7 @@ use crate::{config::Config, error::Error};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderValue, Uri};
 use serde::Deserialize;
-use std::{collections::HashSet, io::Read, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf};
 
 // Separate from retained encoded-media accounting; includes per-worker transport/DNS staging.
 pub(crate) const WORKER_RESERVATION: usize = 2 * 1024 * 1024;
@@ -242,22 +242,7 @@ impl UpstreamConfig {
                         "must contain 1..=64 printable non-space bytes without colon",
                     ));
                 }
-                let mut secret = Vec::new();
-                std::fs::File::open(path)
-                    .map_err(|e| {
-                        Error::caused(format!("secret_file: failed to read {}", path.display()), e)
-                    })?
-                    .take(515)
-                    .read_to_end(&mut secret)
-                    .map_err(|e| {
-                        Error::caused(format!("secret_file: failed to read {}", path.display()), e)
-                    })?;
-                if secret.ends_with(b"\n") {
-                    secret.pop();
-                    if secret.ends_with(b"\r") {
-                        secret.pop();
-                    }
-                }
+                let secret = crate::secrets::read(path, "secret_file", 512)?;
                 // Remote passwords need not match the local machine-secret minimum.
                 if secret.is_empty()
                     || secret.len() > 512

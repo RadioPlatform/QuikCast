@@ -11,27 +11,6 @@ pub(crate) struct Update {
     pub block: Bytes,
 }
 
-fn decode(value: &str) -> Result<String, Error> {
-    let mut out = Vec::with_capacity(value.len());
-    let mut bytes = value.bytes();
-    while let Some(byte) = bytes.next() {
-        let decoded = match byte {
-            b'+' => b' ',
-            b'%' => {
-                let hi = bytes.next().and_then(|b| char::from(b).to_digit(16));
-                let lo = bytes.next().and_then(|b| char::from(b).to_digit(16));
-                match (hi, lo) {
-                    (Some(hi), Some(lo)) => (hi * 16 + lo) as u8,
-                    _ => return Err(Error::MalformedRequest),
-                }
-            }
-            _ => byte,
-        };
-        out.push(decoded);
-    }
-    String::from_utf8(out).map_err(|_| Error::MalformedRequest)
-}
-
 pub(crate) fn block(title: &str) -> Result<Bytes, Error> {
     if title.len() > MAX_TITLE || title.chars().any(|c| c.is_control() || c == ';') {
         return Err(Error::MalformedRequest);
@@ -51,21 +30,7 @@ pub(crate) fn empty_block() -> Bytes {
 
 impl Update {
     pub(crate) fn parse(query: &str) -> Result<Self, Error> {
-        if query.len() > 2048 {
-            return Err(Error::MalformedRequest);
-        }
-        let mut fields = Vec::with_capacity(16);
-        for pair in query.split('&') {
-            if fields.len() == 16 {
-                return Err(Error::MalformedRequest);
-            }
-            let (key, value) = pair.split_once('=').ok_or(Error::MalformedRequest)?;
-            let key = decode(key)?;
-            if fields.iter().any(|(existing, _)| existing == &key) {
-                return Err(Error::MalformedRequest);
-            }
-            fields.push((key, decode(value)?));
-        }
+        let fields = crate::protocol::form_query(query, 16)?;
         let get = |key: &str| {
             fields
                 .iter()

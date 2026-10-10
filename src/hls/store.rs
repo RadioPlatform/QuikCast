@@ -128,7 +128,7 @@ pub(crate) struct Hls {
     pub(super) mutations: Arc<tokio::sync::Semaphore>,
 }
 struct Writer(Vec<u8>);
-impl std::fmt::Write for Writer {
+impl Write for Writer {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         if self.0.len() + s.len() > PLAYLIST_CAP {
             return Err(std::fmt::Error);
@@ -282,7 +282,7 @@ impl Hls {
         let codec = input.format.codec(&input.codecs)?;
         let base = 2
             * self.config.max_segments
-            * (std::mem::size_of::<Segment>()
+            * (size_of::<Segment>()
                 + 40
                 + if input.format == Format::Fmp4 { 64 } else { 0 })
             + 32 * 1024;

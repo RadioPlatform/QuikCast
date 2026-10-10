@@ -27,6 +27,49 @@ pub(crate) struct Preface {
     pub body: Bytes,
 }
 
+/// Bounded form queries with unique decoded keys. Signed URLs use a stricter parser.
+pub(crate) fn form_query(query: &str, max_fields: usize) -> Result<Vec<(String, String)>, Error> {
+    if query.len() > 2048 {
+        return Err(Error::MalformedRequest);
+    }
+    let mut fields = Vec::new();
+    if query.is_empty() {
+        return Ok(fields);
+    }
+    for pair in query.split('&') {
+        if fields.len() == max_fields {
+            return Err(Error::MalformedRequest);
+        }
+        let (key, value) = pair.split_once('=').ok_or(Error::MalformedRequest)?;
+        let key = decode_form_value(key)?;
+        if fields.iter().any(|(existing, _)| existing == &key) {
+            return Err(Error::MalformedRequest);
+        }
+        fields.push((key, decode_form_value(value)?));
+    }
+    Ok(fields)
+}
+
+fn decode_form_value(value: &str) -> Result<String, Error> {
+    let mut out = Vec::with_capacity(value.len());
+    let mut input = value.bytes();
+    while let Some(byte) = input.next() {
+        out.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let hi = input.next().and_then(|b| char::from(b).to_digit(16));
+                let lo = input.next().and_then(|b| char::from(b).to_digit(16));
+                match (hi, lo) {
+                    (Some(hi), Some(lo)) => (hi * 16 + lo) as u8,
+                    _ => return Err(Error::MalformedRequest),
+                }
+            }
+            _ => byte,
+        });
+    }
+    String::from_utf8(out).map_err(|_| Error::MalformedRequest)
+}
+
 pub(crate) async fn preface(socket: &mut TcpStream) -> Result<Preface, Error> {
     let mut buffer = Vec::with_capacity(HEADER_BYTES);
     let mut scratch = [0_u8; 1024];
@@ -275,6 +318,32 @@ impl SourceMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn form_queries_preserve_values_and_enforce_decoded_key_and_size_bounds() -> Result<(), Error> {
+        assert!(form_query("", 4)?.is_empty());
+        assert_eq!(
+            form_query("title=Beyonc%C3%A9+mix&empty=&value=a=b", 4)?,
+            vec![
+                ("title".into(), "Beyoncé mix".into()),
+                ("empty".into(), "".into()),
+                ("value".into(), "a=b".into()),
+            ]
+        );
+        for query in ["a=%", "a=%0", "a=%GG", "a=%FF", "a=1&%61=2", "a", "a=1&"] {
+            assert!(form_query(query, 4).is_err(), "{query}");
+        }
+        let fields = (0..16)
+            .map(|n| format!("k{n}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert!(form_query(&fields, 16).is_ok());
+        assert!(form_query(&fields, 4).is_err());
+        assert!(form_query(&(fields + "&extra=v"), 16).is_err());
+        assert!(form_query(&format!("a={}", "x".repeat(2046)), 4).is_ok());
+        assert!(form_query(&format!("a={}", "x".repeat(2047)), 4).is_err());
+        Ok(())
+    }
+
     #[test]
     fn paths_and_ambiguous_framing() -> Result<(), Error> {
         assert_eq!(canonical_path("/station%2emp3?cache=1")?, "/station.mp3");

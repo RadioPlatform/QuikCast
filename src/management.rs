@@ -241,43 +241,6 @@ pub(crate) fn domain_error(error: Error) -> Response<HttpBody> {
     };
     failure(error.status(), code, message)
 }
-fn decode(value: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut input = value.bytes();
-    while let Some(b) = input.next() {
-        bytes.push(match b {
-            b'%' => {
-                let a = char::from(input.next()?).to_digit(16)?;
-                let b = char::from(input.next()?).to_digit(16)?;
-                (a * 16 + b) as u8
-            }
-            b'+' => b' ',
-            _ => b,
-        });
-    }
-    String::from_utf8(bytes).ok()
-}
-fn parameters(query: &str) -> Option<Vec<(String, String)>> {
-    if query.len() > 2048 {
-        return None;
-    }
-    let mut result = Vec::new();
-    if query.is_empty() {
-        return Some(result);
-    }
-    for pair in query.split('&') {
-        if result.len() == 4 {
-            return None;
-        }
-        let (key, value) = pair.split_once('=')?;
-        let key = decode(key)?;
-        if result.iter().any(|(k, _)| k == &key) {
-            return None;
-        }
-        result.push((key, decode(value)?));
-    }
-    Some(result)
-}
 fn valid_id(id: &str) -> bool {
     id.len() == 32
         && id
@@ -309,10 +272,7 @@ pub(crate) fn route(
             "Management requests must have no body",
         );
     }
-    match dispatch(head, runtime, config) {
-        Ok(response) => response,
-        Err(error) => domain_error(error),
-    }
+    dispatch(head, runtime, config).unwrap_or_else(domain_error)
 }
 fn bad() -> Response<HttpBody> {
     failure(
@@ -361,7 +321,7 @@ pub(crate) fn dispatch(
     runtime: &Runtime,
     config: &crate::reload::Snapshot,
 ) -> Result<Response<HttpBody>, Error> {
-    let Some(params) = parameters(&head.query) else {
+    let Some(params) = crate::protocol::form_query(&head.query, 4).ok() else {
         return Ok(if head.path == "/api/listeners" {
             failure(
                 StatusCode::BAD_REQUEST,
@@ -1005,7 +965,7 @@ mod tests {
             .await?["error"]["code"],
             "source_not_connected"
         );
-        let mut source = mount.claim(crate::protocol::SourceMetadata::default())?;
+        let mut source = mount.claim(protocol::SourceMetadata::default())?;
         source.start()?;
         let global = std::sync::Arc::new(tokio::sync::Semaphore::new(10));
         let a = mount.listener(&global)?;

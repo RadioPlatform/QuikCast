@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -84,21 +82,7 @@ impl Policy {
                 "must be 0..=60 seconds",
             ));
         }
-        let mut key = Vec::new();
-        File::open(secret_file)
-            .and_then(|f| f.take(4099).read_to_end(&mut key))
-            .map_err(|e| {
-                Error::caused(
-                    format!("secret_file: failed to read {}", secret_file.display()),
-                    e,
-                )
-            })?;
-        if key.ends_with(b"\n") {
-            key.pop();
-            if key.ends_with(b"\r") {
-                key.pop();
-            }
-        }
+        let key = crate::secrets::read(secret_file, "secret_file", 4096)?;
         if !(32..=4096).contains(&key.len()) {
             return Err(Error::validation(
                 "secret_file",

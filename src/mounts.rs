@@ -1300,6 +1300,20 @@ struct AdmissionPause {
     resume: Arc<std::sync::Barrier>,
 }
 #[cfg(test)]
+impl AdmissionPause {
+    fn install(mount: &Mount) -> Result<AdmissionPause, Error> {
+        let pause = AdmissionPause {
+            arrived: Arc::new(std::sync::Barrier::new(2)),
+            resume: Arc::new(std::sync::Barrier::new(2)),
+        };
+        *mount
+            .admission_pause
+            .lock()
+            .map_err(|_| Error::StateUnavailable)? = Some(pause.clone());
+        Ok(pause)
+    }
+}
+#[cfg(test)]
 impl Mount {
     fn pause_admission(&self) {
         let pause = self.admission_pause.lock().ok().and_then(|p| p.clone());
@@ -1324,17 +1338,6 @@ mod drain_tests {
             Arc::new(Metrics::default()),
             Arc::new(crate::lifecycle::Lifecycle::default()),
         )))
-    }
-    fn pause(mount: &Mount) -> Result<AdmissionPause, Error> {
-        let pause = AdmissionPause {
-            arrived: Arc::new(std::sync::Barrier::new(2)),
-            resume: Arc::new(std::sync::Barrier::new(2)),
-        };
-        *mount
-            .admission_pause
-            .lock()
-            .map_err(|_| Error::StateUnavailable)? = Some(pause.clone());
-        Ok(pause)
     }
     #[test]
     fn admitted_leases_survive_drain_and_administrative_controls_work() -> Result<(), Error> {
@@ -1365,7 +1368,7 @@ mod drain_tests {
     #[test]
     fn drain_wins_source_commit_race_and_rolls_back_reserved_generation() -> Result<(), Error> {
         let mount = mount()?;
-        let pause = pause(&mount)?;
+        let pause = AdmissionPause::install(&mount)?;
         std::thread::scope(|scope| -> Result<(), Error> {
             let task = scope.spawn(|| mount.claim(SourceMetadata::default()));
             pause.arrived.wait();
@@ -1399,7 +1402,7 @@ mod drain_tests {
         let global = Arc::new(Semaphore::new(2));
         let existing = mount.listener(&global)?;
         let id = existing.record.id.clone();
-        let pause = pause(&mount)?;
+        let pause = AdmissionPause::install(&mount)?;
         std::thread::scope(|scope| -> Result<(), Error> {
             let task = scope.spawn(|| mount.listener(&global));
             pause.arrived.wait();
@@ -1591,17 +1594,6 @@ mod fallback_race_tests {
             false,
         )
     }
-    fn pause(mount: &Mount) -> Result<AdmissionPause, Error> {
-        let pause = AdmissionPause {
-            arrived: Arc::new(std::sync::Barrier::new(2)),
-            resume: Arc::new(std::sync::Barrier::new(2)),
-        };
-        *mount
-            .admission_pause
-            .lock()
-            .map_err(|_| Error::StateUnavailable)? = Some(pause.clone());
-        Ok(pause)
-    }
     fn clear(mount: &Mount) -> Result<(), Error> {
         *mount
             .admission_pause
@@ -1619,7 +1611,7 @@ mod fallback_race_tests {
             let stale = source.generation.clone();
             let mut last = mounts[2].claim(SourceMetadata::default())?;
             last.start()?;
-            let pause = pause(&mounts[selected])?;
+            let pause = AdmissionPause::install(&mounts[selected])?;
             std::thread::scope(|scope| -> Result<(), Error> {
                 let task = scope.spawn(|| listen(&routes, &global));
                 pause.arrived.wait();
@@ -1647,7 +1639,7 @@ mod fallback_race_tests {
             let (routes, mounts, global) = fixture()?;
             let mut backup = mounts[1].claim(SourceMetadata::default())?;
             backup.start()?;
-            let pause = pause(&mounts[1])?;
+            let pause = AdmissionPause::install(&mounts[1])?;
             std::thread::scope(|scope| -> Result<(), Error> {
                 let task = scope.spawn(|| listen(&routes, &global));
                 pause.arrived.wait();

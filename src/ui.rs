@@ -10,8 +10,6 @@ use http_body_util::BodyExt;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs::File,
-    io::Read,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -73,29 +71,7 @@ impl Console {
                 .password_file
                 .as_ref()
                 .ok_or(Error::Configuration("private UI requires password_file"))?;
-            let mut bytes = Vec::new();
-            // Use the same single terminal LF/CRLF semantics as other secret files.
-            File::open(path)
-                .map_err(|e| {
-                    Error::caused(
-                        format!("password_file: failed to read {}", path.display()),
-                        e,
-                    )
-                })?
-                .take(515)
-                .read_to_end(&mut bytes)
-                .map_err(|e| {
-                    Error::caused(
-                        format!("password_file: failed to read {}", path.display()),
-                        e,
-                    )
-                })?;
-            if bytes.ends_with(b"\n") {
-                bytes.pop();
-                if bytes.ends_with(b"\r") {
-                    bytes.pop();
-                }
-            }
+            let bytes = crate::secrets::read(path, "password_file", 512)?;
             if bytes.is_empty() || bytes.len() > 512 || std::str::from_utf8(&bytes).is_err() {
                 return Err(Error::Configuration(
                     "ui.password_file: password must contain 1..512 UTF-8 bytes",

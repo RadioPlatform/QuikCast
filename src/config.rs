@@ -443,21 +443,7 @@ fn load_credential(
 ) -> Result<Credential, Error> {
     let bytes = match (secret, secret_file) {
         (Some(secret), None) => secret.as_bytes().to_vec(),
-        (None, Some(path)) => {
-            let mut bytes = Vec::new();
-            File::open(path)
-                .and_then(|f| f.take(515).read_to_end(&mut bytes))
-                .map_err(|e| {
-                    Error::caused(format!("secret_file: failed to read {}", path.display()), e)
-                })?;
-            if bytes.ends_with(b"\n") {
-                bytes.pop();
-                if bytes.ends_with(b"\r") {
-                    bytes.pop();
-                }
-            }
-            bytes
-        }
+        (None, Some(path)) => crate::secrets::read(path, "secret_file", 512)?,
         (Some(_), Some(_)) => {
             return Err(Error::validation(
                 "secret/secret_file",
@@ -614,21 +600,7 @@ impl ManagementConfig {
     pub(crate) fn credential(&self) -> Result<crate::auth::Bearer, Error> {
         let bytes = match (&self.token, &self.token_file) {
             (Some(token), None) => token.as_bytes().to_vec(),
-            (None, Some(path)) => {
-                let mut bytes = Vec::new();
-                File::open(path)
-                    .and_then(|f| f.take(515).read_to_end(&mut bytes))
-                    .map_err(|e| {
-                        Error::caused(format!("token_file: failed to read {}", path.display()), e)
-                    })?;
-                if bytes.ends_with(b"\n") {
-                    bytes.pop();
-                    if bytes.ends_with(b"\r") {
-                        bytes.pop();
-                    }
-                }
-                bytes
-            }
+            (None, Some(path)) => crate::secrets::read(path, "token_file", 512)?,
             _ => {
                 return Err(Error::Configuration(
                     "specify exactly one management token or token_file",

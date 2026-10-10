@@ -15,6 +15,7 @@ mod media;
 mod mounts;
 mod protocol;
 mod ring;
+mod secrets;
 mod transport;
 
 mod client;

@@ -13,7 +13,7 @@ pub struct NonBlockingLog {
 impl NonBlockingLog {
     #[cfg(unix)]
     pub fn stdout(metrics: Arc<Metrics>) -> io::Result<Self> {
-        let file = File::from(rustix::io::dup(std::io::stdout())?);
+        let file = File::from(rustix::io::dup(io::stdout())?);
         // O_NONBLOCK does not prevent regular-file writes from blocking on storage.
         if file.metadata()?.is_file() {
             return Err(io::Error::new(
