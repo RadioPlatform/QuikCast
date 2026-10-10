@@ -1,0 +1,46 @@
+# Isolated lab. No CPU/memory quotas, cpusets, sysctl changes or media host ports.
+services:
+  quikcast:
+    image: quikcast-capacity:current
+    build:
+      context: ../..
+      dockerfile: tools/capacity/Dockerfile
+    command: ["--config", "/results/quikcast.toml"]
+    ports: ["127.0.0.1::9010"] # Private control only; media stays on VM loopback.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["${CAPACITY_OUTPUT:?Set CAPACITY_OUTPUT}:/results", "${CAPACITY_OUTPUT}:/capacity:ro"]
+    tmpfs: ["/tmp:size=32m"]
+    logging:
+      driver: json-file
+      options: {max-size: 20m, max-file: '2'}
+  source-generator:
+    image: quikcast-capacity:current
+    network_mode: service:quikcast
+    entrypoint: ["python3", "/capacity/source.py"]
+    command: ["/results/scenario.json", "/results/source.jsonl"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["${CAPACITY_OUTPUT}:/results", "${CAPACITY_OUTPUT}:/capacity:ro"]
+    tmpfs: ["/tmp:size=32m"]
+  listener-generator:
+    image: quikcast-capacity:current
+    network_mode: service:quikcast
+    entrypoint: ["capacity-listener"]
+    command: ["127.0.0.1:8000", "/results/control.json", "/results/listeners.jsonl"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["${CAPACITY_OUTPUT}:/results", "${CAPACITY_OUTPUT}:/capacity:ro"]
+  relay-origin:
+    image: quikcast-capacity:current
+    profiles: [relay]
+    network_mode: service:quikcast
+    entrypoint: ["python3", "/capacity/origin.py"]
+    command: ["/results/origin-control.json", "/results/origin.jsonl"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["${CAPACITY_OUTPUT}:/results", "${CAPACITY_OUTPUT}:/capacity:ro"]
