@@ -162,7 +162,9 @@ impl Snapshot {
         old: Option<&Self>,
         baseline: &StaticConfig,
     ) -> Result<Self, Error> {
-        config.validate()?;
+        config
+            .validate()
+            .map_err(|e| e.context("configuration validation failed"))?;
         baseline.check(&StaticConfig::new(config))?;
         // Always reopen the MMDB, even when its configured path has not changed.
         let access = Access::build(config)?;
@@ -170,7 +172,8 @@ impl Snapshot {
         let settings = config
             .mounts
             .iter()
-            .map(|m| {
+            .enumerate()
+            .map(|(index, m)| {
                 Ok((
                     m.path.clone(),
                     MountSettings {
@@ -179,14 +182,20 @@ impl Snapshot {
                                 .clone()
                                 .ok_or(Error::Configuration("missing source credential"))?
                         } else {
-                            Arc::new(m.credential()?)
+                            Arc::new(
+                                m.credential()
+                                    .map_err(|e| e.context(format!("mounts[{index}]")))?,
+                            )
                         },
-                        listener_auth: crate::listener_auth::Policy::build(&m.listener_auth)?,
+                        listener_auth: crate::listener_auth::Policy::build(&m.listener_auth)
+                            .map_err(|e| e.context(format!("mounts[{index}].listener_auth")))?,
                         access: Policy::build(
                             m.access.as_ref(),
-                            &format!("mounts[{}].access", m.path),
-                        )?,
-                        source_access: SourcePolicy::build(m.source_access.as_ref(), &m.path)?,
+                            &format!("mounts[{index}].access"),
+                        )
+                        .map_err(|e| e.context(format!("mount {:?}", m.path)))?,
+                        source_access: SourcePolicy::build(m.source_access.as_ref(), &m.path)
+                            .map_err(|e| e.context(format!("mounts[{index}].source_access")))?,
                         fallback: m.fallback.clone(),
                     },
                 ))
@@ -197,7 +206,7 @@ impl Snapshot {
         let hls_credential = config
             .hls
             .as_ref()
-            .map(|h| h.credential().map(Arc::new))
+            .map(|h| h.credential().map(Arc::new).map_err(|e| e.context("hls")))
             .transpose()?;
         if let Some(hls) = &hls_credential
             && (settings.values().any(|m| hls.same_secret(&m.credential))
@@ -206,7 +215,7 @@ impl Snapshot {
                     .is_some_and(|s| hls.same_secret(s)))
         {
             return Err(Error::Configuration(
-                "HLS and source scopes require different machine secrets",
+                "hls.secret: HLS and source scopes require different machine secrets",
             ));
         }
         let hls_cors = config
@@ -215,13 +224,14 @@ impl Snapshot {
             .and_then(|h| h.cors_origin.as_ref())
             .map(|s| {
                 http::HeaderValue::from_str(s)
-                    .map_err(|_| Error::Configuration("invalid HLS CORS origin"))
+                    .map_err(|e| Error::caused("hls.cors_origin: invalid header value", e))
             })
             .transpose()?;
         let mut relays = BTreeMap::new();
-        for config in &config.relays {
+        for (index, config) in config.relays.iter().enumerate() {
             // Preparing a relay reads its secret and validates local state, never connects.
-            let candidate = Relay::new(config.clone())?;
+            let candidate =
+                Relay::new(config.clone()).map_err(|e| e.context(format!("relays[{index}]")))?;
             let relay = if let Some(previous) = old.and_then(|s| s.relays.get(&config.mount)) {
                 if candidate.same_configuration(previous) {
                     previous.clone()
@@ -242,7 +252,8 @@ impl Snapshot {
                 None => Arc::new(crate::relay::transport::Transport::new()?),
             })
         };
-        let ui = crate::ui::Console::prepare(&config.ui, mounts, old.and_then(|s| s.ui.as_ref()))?;
+        let ui = crate::ui::Console::prepare(&config.ui, mounts, old.and_then(|s| s.ui.as_ref()))
+            .map_err(|e| e.context("ui"))?;
         Ok(Self {
             ui,
             relay_transport,
@@ -264,7 +275,7 @@ impl Snapshot {
             management: config
                 .management
                 .as_ref()
-                .map(|m| m.credential())
+                .map(|m| m.credential().map_err(|e| e.context("management")))
                 .transpose()?,
             hls_listener_auth,
             hls_credential,
@@ -316,13 +327,25 @@ impl ReloadHandle {
                 let config = load(&source.path, source.log_override.as_deref())?;
                 let old = runtime.config.load_full();
                 Snapshot::prepare(&config, &runtime.mounts, Some(&old), &runtime.static_config)
+                    .map_err(|e| {
+                        e.context(format!(
+                            "failed to prepare configuration {}",
+                            source.path.display()
+                        ))
+                    })
             })();
             (prepared, serial)
         })
         .await
         {
             Ok((prepared, serial)) => (prepared, Some(serial)),
-            Err(_) => (Err(Error::StateUnavailable), None),
+            Err(error) => (
+                Err(Error::caused(
+                    "configuration preparation worker failed",
+                    error,
+                )),
+                None,
+            ),
         };
         match prepared {
             Ok(mut snapshot) if !self.runtime.shutdown.is_cancelled() => {
@@ -340,20 +363,10 @@ impl ReloadHandle {
             result => {
                 let error = result.err().unwrap_or(Error::ShuttingDown);
                 crate::observability::add(&metrics.config_reload_failures, 1);
-                // Do not log parser excerpts, rule strings, paths or credentials.
-                let category = match &error {
-                    Error::RestartRequired(field) => *field,
-                    Error::Toml(_) => "toml",
-                    Error::Io(_) => "file_read",
-                    Error::AccessConfiguration(_) => "access_or_geoip",
-                    Error::ShuttingDown => "shutdown",
-                    _ => "validation_or_preparation",
-                };
-                tracing::warn!(
-                    reason = category,
-                    "configuration reload rejected; active configuration retained"
-                );
-                Err(error)
+                tracing::warn!(reason = %error, "configuration reload rejected; previous configuration remains active");
+                Err(error.context(
+                    "configuration reload rejected; previous configuration remains active",
+                ))
             }
         }
     }

@@ -6,8 +6,20 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("invalid configuration: {0}")]
     Configuration(&'static str),
-    #[error("invalid TOML configuration")]
-    Toml(#[from] toml::de::Error),
+    #[error("TOML syntax/schema error{location}: {source}")]
+    Toml {
+        location: String,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("{context}: {source}")]
+    ConfigContext {
+        context: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("{path}: {message}")]
+    ConfigValidation { path: String, message: String },
     #[error("invalid access configuration: {0}")]
     AccessConfiguration(String),
     #[error("configuration change requires restart: {0}")]
@@ -60,7 +72,79 @@ pub enum Error {
     Http(#[from] hyper::Error),
 }
 
+// Parser source excerpts can include credentials on any line. Serde's type
+// diagnostics can also embed a supplied scalar (including a mistyped secret).
+fn safe_toml_error(mut source: toml::de::Error) -> toml::de::Error {
+    source.set_input(None);
+    if let Some(detail) = source.message().strip_prefix("invalid type: ")
+        && let Some((actual, expected)) = detail.rsplit_once(", expected ")
+    {
+        let kind = actual.split_ascii_whitespace().next().unwrap_or("value");
+        let rendered = source.to_string();
+        let keys = rendered.strip_prefix(source.message()).unwrap_or("");
+        // Keep the parser's reason and field path, but omit the supplied value.
+        return <toml::de::Error as serde::de::Error>::custom(format!(
+            "invalid type: {kind}, expected {expected}{keys}"
+        ));
+    }
+    if source.message().starts_with("unknown variant ")
+        && let Some((_, expected)) = source.message().rsplit_once(", expected ")
+    {
+        let rendered = source.to_string();
+        let keys = rendered.strip_prefix(source.message()).unwrap_or("");
+        return <toml::de::Error as serde::de::Error>::custom(format!(
+            "unknown variant (value omitted), expected {expected}{keys}"
+        ));
+    }
+    source
+}
+
+impl From<toml::de::Error> for Error {
+    fn from(source: toml::de::Error) -> Self {
+        let source = safe_toml_error(source);
+        Self::Toml {
+            location: String::new(),
+            source,
+        }
+    }
+}
+
 impl Error {
+    pub(crate) fn context(self, context: impl Into<String>) -> Self {
+        Self::caused(context, self)
+    }
+
+    pub(crate) fn caused(
+        context: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::ConfigContext {
+            context: context.into(),
+            source: Box::new(source),
+        }
+    }
+
+    pub(crate) fn validation(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::ConfigValidation {
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn toml(source: toml::de::Error, text: &str) -> Self {
+        let location = source
+            .span()
+            .map(|span| {
+                let prefix = &text[..span.start.min(text.len())];
+                let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+                let column = prefix.rsplit('\n').next().unwrap_or("").len() + 1;
+                format!(" at line {line}, column {column}")
+            })
+            .unwrap_or_default();
+        let source = safe_toml_error(source);
+        Self::Toml { location, source }
+    }
+
     pub(crate) fn status(&self) -> StatusCode {
         match self {
             Self::MalformedRequest | Self::MalformedMedia | Self::FlacLimit(_) | Self::Http(_) => {

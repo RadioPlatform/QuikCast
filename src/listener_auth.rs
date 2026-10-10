@@ -72,13 +72,27 @@ impl Policy {
         else {
             return Ok(Self::None);
         };
-        if !(1..=604800).contains(max_ttl_seconds) || *clock_skew_seconds > 60 {
-            return Err(Error::Configuration(
-                "listener auth TTL must be 1..=604800 and skew 0..=60 seconds",
+        if !(1..=604800).contains(max_ttl_seconds) {
+            return Err(Error::validation(
+                "max_ttl_seconds",
+                "must be 1..=604800 seconds",
+            ));
+        }
+        if *clock_skew_seconds > 60 {
+            return Err(Error::validation(
+                "clock_skew_seconds",
+                "must be 0..=60 seconds",
             ));
         }
         let mut key = Vec::new();
-        File::open(secret_file)?.take(4099).read_to_end(&mut key)?;
+        File::open(secret_file)
+            .and_then(|f| f.take(4099).read_to_end(&mut key))
+            .map_err(|e| {
+                Error::caused(
+                    format!("secret_file: failed to read {}", secret_file.display()),
+                    e,
+                )
+            })?;
         if key.ends_with(b"\n") {
             key.pop();
             if key.ends_with(b"\r") {
@@ -86,8 +100,12 @@ impl Policy {
             }
         }
         if !(32..=4096).contains(&key.len()) {
-            return Err(Error::Configuration(
-                "listener signing secret must be 32..=4096 bytes",
+            return Err(Error::validation(
+                "secret_file",
+                format!(
+                    "{}: listener signing secret must be 32..=4096 bytes",
+                    secret_file.display()
+                ),
             ));
         }
         Ok(Self::Signed {
@@ -169,10 +187,11 @@ pub(crate) fn hls_policies(
     let mut policies = BTreeMap::new();
     if let Some(config) = config {
         if config.listener_auth.len() > 64 {
-            return Err(Error::Configuration("too many HLS listener auth policies"));
+            return Err(Error::Configuration("hls.listener_auth: too many policies"));
         }
         for (path, auth) in &config.listener_auth {
-            if canonical_path(path)? != *path
+            let scope = format!("hls.listener_auth[{path:?}]");
+            if canonical_path(path).map_err(|e| e.context(scope.clone()))? != *path
                 || !path.starts_with("/hls/")
                 || path.split('/').count() != 3
                 || !path[5..]
@@ -180,11 +199,16 @@ pub(crate) fn hls_policies(
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                 || path.len() > 69
             {
-                return Err(Error::Configuration(
-                    "HLS listener auth scope must be a canonical /hls/STREAM path",
+                return Err(Error::validation(
+                    scope,
+                    "scope must be a canonical /hls/STREAM path",
                 ));
             }
-            policies.insert(path.clone(), Policy::build(auth)?);
+            policies.insert(
+                path.clone(),
+                Policy::build(auth)
+                    .map_err(|e| e.context(format!("hls.listener_auth[{path:?}]")))?,
+            );
         }
     }
     Ok(policies)

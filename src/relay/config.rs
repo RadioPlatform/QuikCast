@@ -106,18 +106,41 @@ impl RelayConfig {
             upstreams.clone()
         };
         let mut seen = HashSet::new();
-        for config in &configs {
-            let endpoint = config.endpoint()?;
+        for (index, config) in configs.iter().enumerate() {
+            let field = self.upstream_field(index);
+            let endpoint = config
+                .endpoint()
+                .map_err(|e| e.context(self.upstream_url_field(index)))?;
             if !seen.insert(endpoint.uri) {
-                return Err(Error::Configuration("duplicate relay upstream URL"));
+                return Err(Error::validation(
+                    self.upstream_url_field(index),
+                    "duplicate relay upstream URL",
+                ));
             }
             if config.username.is_some() != config.secret_file.is_some() {
-                return Err(Error::Configuration(
+                return Err(Error::validation(
+                    field,
                     "upstream username and secret_file must be configured together",
                 ));
             }
         }
         Ok(configs)
+    }
+    pub(crate) fn upstream_url_field(&self, index: usize) -> String {
+        if self.upstreams.is_some() {
+            format!("upstreams[{index}].url")
+        } else {
+            self.upstream_field(index)
+        }
+    }
+    pub(crate) fn upstream_field(&self, index: usize) -> String {
+        if self.url.is_some() {
+            "url".into()
+        } else if self.urls.is_some() {
+            format!("urls[{index}]")
+        } else {
+            format!("upstreams[{index}]")
+        }
     }
     #[cfg(test)]
     pub(crate) fn endpoint(&self) -> Result<Endpoint, Error> {
@@ -129,22 +152,39 @@ impl RelayConfig {
 }
 impl UpstreamConfig {
     pub(crate) fn endpoint(&self) -> Result<Endpoint, Error> {
-        let invalid = || Error::Configuration("invalid relay HTTP/HTTPS URL");
-        if self.url.len() > 2048
-            || self.url.contains('#')
-            || self.url.bytes().any(|b| !b.is_ascii_graphic())
-        {
-            return Err(invalid());
+        let invalid =
+            || Error::Configuration("relay URL requires an HTTP/HTTPS authority and valid host");
+        if self.url.len() > 2048 {
+            return Err(Error::Configuration("relay URL exceeds 2048 bytes"));
         }
-        let uri: Uri = self.url.parse().map_err(|_| invalid())?;
+        if self.url.contains('#') {
+            return Err(Error::Configuration(
+                "relay URL must not contain a fragment",
+            ));
+        }
+        if self.url.bytes().any(|b| !b.is_ascii_graphic()) {
+            return Err(Error::Configuration(
+                "relay URL must contain only printable non-space ASCII bytes",
+            ));
+        }
+        let uri: Uri = self
+            .url
+            .parse()
+            .map_err(|e| Error::caused("invalid relay URL", e))?;
         let tls = match uri.scheme_str() {
             Some("http") => false,
             Some("https") => true,
-            _ => return Err(invalid()),
+            _ => {
+                return Err(Error::Configuration(
+                    "unsupported relay URL scheme; expected http or https",
+                ));
+            }
         };
         let authority = uri.authority().ok_or_else(invalid)?;
         if authority.as_str().contains('@') {
-            return Err(invalid());
+            return Err(Error::Configuration(
+                "relay URL must not embed credentials; use username and secret_file",
+            ));
         }
         let host = uri
             .host()
@@ -152,19 +192,22 @@ impl UpstreamConfig {
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();
-        if host.is_empty()
-            || host.len() > 253
-            || tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone()).is_err()
-        {
-            return Err(invalid());
+        if host.is_empty() || host.len() > 253 {
+            return Err(Error::Configuration(
+                "relay URL host must contain 1..=253 bytes",
+            ));
         }
+        tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
+            .map_err(|e| Error::caused("invalid relay URL host", e))?;
         let explicit_port = if authority.as_str().ends_with(']') {
             None
         } else {
             authority.as_str().rsplit_once(':').map(|(_, port)| port)
         };
         let port = match explicit_port {
-            Some(raw) => raw.parse::<u16>().map_err(|_| invalid())?,
+            Some(raw) => raw
+                .parse::<u16>()
+                .map_err(|e| Error::caused("invalid relay URL port", e))?,
             None => {
                 if tls {
                     443
@@ -174,7 +217,9 @@ impl UpstreamConfig {
             }
         };
         if port == 0 {
-            return Err(invalid());
+            return Err(Error::Configuration(
+                "relay URL port must be greater than zero",
+            ));
         }
         Ok(Endpoint {
             uri,
@@ -192,14 +237,21 @@ impl UpstreamConfig {
                     || user.contains(':')
                     || user.bytes().any(|b| !b.is_ascii_graphic())
                 {
-                    return Err(Error::Configuration("invalid relay username"));
+                    return Err(Error::validation(
+                        "username",
+                        "must contain 1..=64 printable non-space bytes without colon",
+                    ));
                 }
                 let mut secret = Vec::new();
                 std::fs::File::open(path)
-                    .map_err(|_| Error::Configuration("cannot read relay secret file"))?
+                    .map_err(|e| {
+                        Error::caused(format!("secret_file: failed to read {}", path.display()), e)
+                    })?
                     .take(515)
                     .read_to_end(&mut secret)
-                    .map_err(|_| Error::Configuration("cannot read relay secret file"))?;
+                    .map_err(|e| {
+                        Error::caused(format!("secret_file: failed to read {}", path.display()), e)
+                    })?;
                 if secret.ends_with(b"\n") {
                     secret.pop();
                     if secret.ends_with(b"\r") {
@@ -211,13 +263,19 @@ impl UpstreamConfig {
                     || secret.len() > 512
                     || secret.iter().any(|b| !b.is_ascii_graphic())
                 {
-                    return Err(Error::Configuration("invalid relay password"));
+                    return Err(Error::validation(
+                        "secret_file",
+                        format!(
+                            "{}: password must contain 1..=512 printable non-space bytes",
+                            path.display()
+                        ),
+                    ));
                 }
                 let mut value = HeaderValue::from_str(&format!(
                     "Basic {}",
                     STANDARD.encode([user.as_bytes(), b":", &secret].concat())
                 ))
-                .map_err(|_| Error::Configuration("invalid relay authorization"))?;
+                .map_err(|e| Error::caused("invalid relay authorization header", e))?;
                 value.set_sensitive(true);
                 Ok(Some(value))
             }
@@ -233,47 +291,69 @@ pub(crate) fn validate(config: &Config) -> Result<(), Error> {
             > config.limits.relay_allocation_budget
     {
         return Err(Error::Configuration(
-            "relay count or allocation reservation exceeds limit",
+            "relays/limits.relay_allocation_budget: relay count or allocation reservation exceeds limit",
         ));
     }
     let mut mounts = HashSet::new();
-    for relay in &config.relays {
-        let upstreams = relay.upstream_configs()?;
-        if !config.mounts.iter().any(|m| m.path == relay.mount) || !mounts.insert(&relay.mount) {
-            return Err(Error::Configuration(
-                "relay requires a unique configured local mount",
-            ));
-        }
-        for upstream in upstreams {
-            let endpoint = upstream.endpoint()?;
-            for binding in [config.listen, config.admin_listen] {
-                if endpoint.port == binding.port()
-                    && endpoint.host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
-                        ip == binding.ip() || (binding.ip().is_unspecified() && ip.is_loopback())
-                    })
-                {
-                    return Err(Error::Configuration("relay cannot target this server"));
-                }
+    for (index, relay) in config.relays.iter().enumerate() {
+        validate_relay(config, relay, &mut mounts)
+            .map_err(|e| e.context(format!("relays[{index}]")))?;
+    }
+    Ok(())
+}
+fn validate_relay(
+    config: &Config,
+    relay: &RelayConfig,
+    mounts: &mut HashSet<String>,
+) -> Result<(), Error> {
+    let upstreams = relay.upstream_configs()?;
+    if !config.mounts.iter().any(|m| m.path == relay.mount) || !mounts.insert(relay.mount.clone()) {
+        return Err(Error::Configuration(
+            "mount: relay requires a unique configured local mount",
+        ));
+    }
+    for (index, upstream) in upstreams.into_iter().enumerate() {
+        let endpoint = upstream
+            .endpoint()
+            .map_err(|e| e.context(relay.upstream_url_field(index)))?;
+        for binding in [config.listen, config.admin_listen] {
+            if endpoint.port == binding.port()
+                && endpoint.host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+                    ip == binding.ip() || (binding.ip().is_unspecified() && ip.is_loopback())
+                })
+            {
+                return Err(Error::validation(
+                    relay.upstream_url_field(index),
+                    "relay cannot target this server",
+                ));
             }
         }
-        if relay.username.is_some() != relay.secret_file.is_some()
-            || relay.initial_backoff_ms == 0
-            || relay.initial_backoff_ms > relay.max_backoff_ms
-            || relay.jitter_percent > 50
-            || [
-                relay.connect_timeout_ms,
-                relay.header_timeout_ms,
-                relay.audio_timeout_ms,
-                relay.initial_backoff_ms,
-                relay.max_backoff_ms,
-                relay.stable_connection_ms,
-            ]
-            .iter()
-            .any(|n| !(1..=3_600_000).contains(n))
-        {
-            return Err(Error::Configuration(
-                "invalid relay credentials or deadlines/backoff",
-            ));
+    }
+    if relay.username.is_some() != relay.secret_file.is_some() {
+        return Err(Error::validation(
+            "username/secret_file",
+            "must be configured together",
+        ));
+    }
+    if relay.initial_backoff_ms == 0 || relay.initial_backoff_ms > relay.max_backoff_ms {
+        return Err(Error::validation(
+            "initial_backoff_ms",
+            "must be greater than zero and not exceed max_backoff_ms",
+        ));
+    }
+    if relay.jitter_percent > 50 {
+        return Err(Error::validation("jitter_percent", "must be 0..=50"));
+    }
+    for (field, value) in [
+        ("connect_timeout_ms", relay.connect_timeout_ms),
+        ("header_timeout_ms", relay.header_timeout_ms),
+        ("audio_timeout_ms", relay.audio_timeout_ms),
+        ("initial_backoff_ms", relay.initial_backoff_ms),
+        ("max_backoff_ms", relay.max_backoff_ms),
+        ("stable_connection_ms", relay.stable_connection_ms),
+    ] {
+        if !(1..=3_600_000).contains(&value) {
+            return Err(Error::validation(field, "must be 1..=3600000 milliseconds"));
         }
     }
     Ok(())

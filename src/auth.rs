@@ -19,11 +19,14 @@ impl Credential {
             || username.len() > 64
             || username.contains(':')
             || username.bytes().any(|b| !b.is_ascii_graphic())
-            || !(16..=512).contains(&secret.len())
         {
-            return Err(Error::Configuration(
-                "invalid machine credential lengths or username",
+            return Err(Error::validation(
+                "username",
+                "must contain 1..=64 printable non-space bytes without colon",
             ));
+        }
+        if !(16..=512).contains(&secret.len()) {
+            return Err(Error::validation("secret", "must contain 16..=512 bytes"));
         }
         let mut result = Self {
             username: [0; 64],

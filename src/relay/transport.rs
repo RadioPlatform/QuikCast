@@ -135,7 +135,7 @@ pub(crate) struct Transport {
 impl Transport {
     pub(crate) fn new() -> Result<Self, Error> {
         let (config, mut options) = hickory_resolver::system_conf::read_system_conf()
-            .map_err(|_| Error::Configuration("cannot load relay DNS configuration"))?;
+            .map_err(|e| Error::caused("relays: cannot load system DNS configuration", e))?;
         // Bound system nameserver fanout and remove search expansion. URLs use
         // explicit DNS names; /etc/hosts remains available through the resolver.
         let servers: Vec<_> = config.name_servers().iter().take(4).cloned().collect();
@@ -147,7 +147,7 @@ impl Transport {
                 let mut bytes = Vec::new();
                 file.take(128 * 1024 + 1)
                     .read_to_end(&mut bytes)
-                    .map_err(|_| Error::Configuration("cannot read relay hosts configuration"))?;
+                    .map_err(|e| Error::caused("relays: cannot read /etc/hosts", e))?;
                 if bytes.len() > 128 * 1024 {
                     return Err(Error::Configuration(
                         "relay hosts configuration exceeds limit",
@@ -155,13 +155,11 @@ impl Transport {
                 }
                 hosts
                     .read_hosts_conf(bytes.as_slice())
-                    .map_err(|_| Error::Configuration("invalid relay hosts configuration"))?;
+                    .map_err(|e| Error::caused("relays: invalid /etc/hosts", e))?;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => {
-                return Err(Error::Configuration(
-                    "cannot read relay hosts configuration",
-                ));
+            Err(error) => {
+                return Err(Error::caused("relays: cannot read /etc/hosts", error));
             }
         }
         options.use_hosts_file = ResolveHosts::Never;
@@ -176,7 +174,7 @@ impl Transport {
             tokio_rustls::rustls::crypto::ring::default_provider(),
         ))
         .with_safe_default_protocol_versions()
-        .map_err(|_| Error::Configuration("relay TLS configuration failed"))?
+        .map_err(|e| Error::caused("relays: TLS configuration failed", e))?
         .with_root_certificates(roots)
         .with_no_client_auth();
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];

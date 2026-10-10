@@ -133,7 +133,10 @@ impl SourcesConfig {
     pub(crate) fn credential(&self) -> Result<Option<Credential>, Error> {
         if self.username.is_none() && self.secret.is_none() && self.secret_file.is_none() {
             if self.allow_dynamic_mounts {
-                return Err(Error::Configuration("dynamic sources require credentials"));
+                return Err(Error::validation(
+                    "sources",
+                    "dynamic mounts require usable global source credentials",
+                ));
             }
             return Ok(None);
         }
@@ -143,22 +146,27 @@ impl SourcesConfig {
             &self.secret_file,
         )
         .map(Some)
+        .map_err(|e| e.context("sources"))
     }
 }
 impl SourceDefaults {
     pub(crate) fn headers(&self) -> Result<http::HeaderMap, Error> {
         let mut headers = http::HeaderMap::new();
-        for (name, value) in [
-            ("ice-name", &self.name),
-            ("ice-description", &self.description),
-            ("ice-genre", &self.genre),
-            ("ice-url", &self.url),
+        for (field, name, value) in [
+            ("name", "ice-name", &self.name),
+            ("description", "ice-description", &self.description),
+            ("genre", "ice-genre", &self.genre),
+            ("url", "ice-url", &self.url),
         ] {
             if let Some(value) = value {
                 headers.insert(
                     name,
-                    http::HeaderValue::from_str(value)
-                        .map_err(|_| Error::Configuration("invalid source metadata default"))?,
+                    http::HeaderValue::from_str(value).map_err(|e| {
+                        Error::caused(
+                            format!("sources.defaults.{field}: invalid metadata header"),
+                            e,
+                        )
+                    })?,
                 );
             }
         }
@@ -168,7 +176,9 @@ impl SourceDefaults {
                 http::HeaderValue::from_static(if public { "1" } else { "0" }),
             );
         }
-        Ok(crate::protocol::SourceMetadata::from_headers(&headers)?.headers)
+        Ok(crate::protocol::SourceMetadata::from_headers(&headers)
+            .map_err(|e| e.context("sources.defaults"))?
+            .headers)
     }
 }
 
@@ -179,15 +189,38 @@ fn source_username() -> String {
 impl Config {
     pub fn load(path: &Path) -> Result<Self, Error> {
         let mut bytes = Vec::new();
-        File::open(path)?
-            .take(128 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
+        File::open(path)
+            .and_then(|file| file.take(128 * 1024 + 1).read_to_end(&mut bytes))
+            .map_err(|e| {
+                Error::caused(
+                    format!("failed to read configuration {}", path.display()),
+                    e,
+                )
+            })?;
         if bytes.len() > 128 * 1024 {
-            return Err(Error::Configuration("configuration exceeds 128 KiB"));
+            return Err(Error::validation("configuration", "exceeds 128 KiB")
+                .context(format!("failed to read configuration {}", path.display())));
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::Configuration("configuration must be UTF-8"))?;
-        let mut config: Self = toml::from_str(text)?;
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            Error::caused(
+                format!("failed to decode configuration {} as UTF-8", path.display()),
+                e,
+            )
+        })?;
+        // These are the same two stages used by toml::from_str. Keeping them
+        // separate identifies syntax failures versus schema/type failures.
+        let deserializer = toml::de::Deserializer::parse(text).map_err(|e| {
+            Error::toml(e, text).context(format!(
+                "failed to parse configuration {} (TOML syntax)",
+                path.display()
+            ))
+        })?;
+        let mut config = Self::deserialize(deserializer).map_err(|e| {
+            Error::toml(e, text).context(format!(
+                "failed to deserialize configuration {} (schema)",
+                path.display()
+            ))
+        })?;
         if let Some(parent) = path.parent() {
             if let Some(file) = &mut config.sources.secret_file {
                 *file = parent.join(&*file);
@@ -245,85 +278,157 @@ impl Config {
         self.sources.defaults.headers()?;
         crate::relay::config::validate(self)?;
         if self.trusted_proxies.len() > 64 {
-            return Err(Error::Configuration("too many trusted proxies"));
+            return Err(Error::validation("trusted_proxies", "maximum 64 entries"));
         }
-        for proxy in &self.trusted_proxies {
-            crate::client::Network::parse(proxy)?;
+        for (index, proxy) in self.trusted_proxies.iter().enumerate() {
+            crate::client::Network::parse(proxy).map_err(|e| {
+                e.context(format!(
+                    "trusted_proxies[{index}]: invalid IP/CIDR {proxy:?}"
+                ))
+            })?;
         }
         if let Some(hls) = &self.hls {
-            hls.validate()?;
+            hls.validate().map_err(|e| e.context("hls"))?;
         }
         if (self.mounts.is_empty() && self.hls.is_none() && source_credential.is_none())
             || self.mounts.len() > 64
         {
             return Err(Error::Configuration(
-                "configure up to 64 static mounts and at least one mount, HLS, or global source credentials",
+                "mounts: configure up to 64 static mounts and at least one mount, HLS, or global source credentials",
             ));
         }
         if !self.admin_listen.ip().is_loopback() {
             return Err(Error::Configuration(
-                "admin listener must bind loopback; expose it through a trusted private proxy",
+                "admin_listen: admin listener must bind loopback; expose it through a trusted private proxy",
             ));
         }
         if self.listen == self.admin_listen && self.listen.port() != 0 {
             return Err(Error::Configuration(
-                "public and administrative bindings must differ",
+                "listen/admin_listen: public and administrative bindings must differ",
             ));
         }
-        if l.ring_bytes == 0
-            || !(42..=256 * 1024).contains(&l.flac_initialization_bytes)
-            || !(16..=4 * 1024 * 1024).contains(&l.flac_frame_bytes)
-            || l.ring_entries == 0
-            || l.ring_entries > 65536
-            || l.join_bytes > l.ring_bytes
-            || l.max_connections == 0
-            || l.max_connections > 100000
-            || l.max_handshakes == 0
-            || l.max_handshakes > l.max_connections
-            || l.max_listeners == 0
-            || l.max_listeners > l.max_connections
-            || l.listeners_per_mount > l.max_listeners
-            || [
-                l.header_timeout_ms,
-                l.source_timeout_ms,
-                l.write_timeout_ms,
-                l.shutdown_timeout_ms,
-            ]
-            .iter()
-            .any(|ms| !(1..=3_600_000).contains(ms))
-        {
-            return Err(Error::Configuration(
-                "invalid capacity, join window, or deadline",
-            ));
+        for (invalid, field, reason) in [
+            (
+                l.ring_bytes == 0,
+                "limits.ring_bytes",
+                "must be greater than zero",
+            ),
+            (
+                !(42..=256 * 1024).contains(&l.flac_initialization_bytes),
+                "limits.flac_initialization_bytes",
+                "must be 42..=262144 bytes",
+            ),
+            (
+                !(16..=4 * 1024 * 1024).contains(&l.flac_frame_bytes),
+                "limits.flac_frame_bytes",
+                "must be 16..=4194304 bytes",
+            ),
+            (
+                l.ring_entries == 0 || l.ring_entries > 65536,
+                "limits.ring_entries",
+                "must be 1..=65536",
+            ),
+            (
+                l.join_bytes > l.ring_bytes,
+                "limits.join_bytes",
+                "must not exceed limits.ring_bytes",
+            ),
+            (
+                l.max_connections == 0 || l.max_connections > 100000,
+                "limits.max_connections",
+                "must be 1..=100000",
+            ),
+            (
+                l.max_handshakes == 0 || l.max_handshakes > l.max_connections,
+                "limits.max_handshakes",
+                "must be greater than zero and not exceed limits.max_connections",
+            ),
+            (
+                l.max_listeners == 0 || l.max_listeners > l.max_connections,
+                "limits.max_listeners",
+                "must be greater than zero and not exceed limits.max_connections",
+            ),
+            (
+                l.listeners_per_mount > l.max_listeners,
+                "limits.listeners_per_mount",
+                "must not exceed limits.max_listeners",
+            ),
+            (
+                !(1..=3_600_000).contains(&l.header_timeout_ms),
+                "limits.header_timeout_ms",
+                "must be 1..=3600000 milliseconds",
+            ),
+            (
+                !(1..=3_600_000).contains(&l.source_timeout_ms),
+                "limits.source_timeout_ms",
+                "must be 1..=3600000 milliseconds",
+            ),
+            (
+                !(1..=3_600_000).contains(&l.write_timeout_ms),
+                "limits.write_timeout_ms",
+                "must be 1..=3600000 milliseconds",
+            ),
+            (
+                !(1..=3_600_000).contains(&l.shutdown_timeout_ms),
+                "limits.shutdown_timeout_ms",
+                "must be 1..=3600000 milliseconds",
+            ),
+        ] {
+            if invalid {
+                return Err(Error::validation(field, reason));
+            }
         }
-        let capacity = l.dynamic_capacity(self.mounts.len())?;
+        let capacity = l
+            .dynamic_capacity(self.mounts.len())
+            .map_err(|e| e.context("limits.retained_audio_budget"))?;
         if self.sources.allow_dynamic_mounts && capacity == 0 {
             return Err(Error::Configuration(
-                "audio budget has no dynamic mount capacity",
+                "sources.allow_dynamic_mounts: limits.retained_audio_budget has no dynamic mount capacity",
             ));
         }
         let mut seen = HashSet::new();
-        for mount in &self.mounts {
+        for (index, mount) in self.mounts.iter().enumerate() {
             if mount
                 .listener_limit
                 .is_some_and(|limit| limit > l.max_listeners)
             {
-                return Err(Error::Configuration(
-                    "mount listener limit exceeds global limit",
+                return Err(Error::validation(
+                    format!("mounts[{index}].listener_limit"),
+                    "exceeds limits.max_listeners",
                 ));
             }
-            if !crate::protocol::valid_mount_path(&mount.path)? || !seen.insert(&mount.path) {
-                return Err(Error::Configuration(
-                    "mount paths must be canonical, unique, and outside reserved routes",
+            if !crate::protocol::valid_mount_path(&mount.path).map_err(|e| {
+                e.context(format!(
+                    "mounts[{index}].path: invalid mount path {:?}",
+                    mount.path
+                ))
+            })? {
+                let reason = if crate::protocol::canonical_path(&mount.path)
+                    .is_ok_and(|path| path != mount.path)
+                {
+                    "mount path must be canonical"
+                } else {
+                    "mount path must not be root or use a reserved route"
+                };
+                return Err(Error::validation(format!("mounts[{index}].path"), reason));
+            }
+            if !seen.insert(&mount.path) {
+                return Err(Error::validation(
+                    format!("mounts[{index}].path"),
+                    format!("duplicate canonical mount {:?}", mount.path),
                 ));
             }
-            if (mount.secret.is_some() && mount.secret_file.is_some())
-                || (mount.secret.is_none()
-                    && mount.secret_file.is_none()
-                    && source_credential.is_none())
+            if mount.secret.is_some() && mount.secret_file.is_some() {
+                return Err(Error::validation(
+                    format!("mounts[{index}]"),
+                    "secret and secret_file cannot both be configured",
+                ));
+            }
+            if mount.secret.is_none() && mount.secret_file.is_none() && source_credential.is_none()
             {
-                return Err(Error::Configuration(
-                    "specify exactly one secret or secret_file per mount",
+                return Err(Error::validation(
+                    format!("mounts[{index}]"),
+                    "specify secret or secret_file, or usable global source credentials",
                 ));
             }
         }
@@ -347,7 +452,11 @@ fn load_credential(
         (Some(secret), None) => secret.as_bytes().to_vec(),
         (None, Some(path)) => {
             let mut bytes = Vec::new();
-            File::open(path)?.take(515).read_to_end(&mut bytes)?;
+            File::open(path)
+                .and_then(|f| f.take(515).read_to_end(&mut bytes))
+                .map_err(|e| {
+                    Error::caused(format!("secret_file: failed to read {}", path.display()), e)
+                })?;
             if bytes.ends_with(b"\n") {
                 bytes.pop();
                 if bytes.ends_with(b"\r") {
@@ -356,9 +465,23 @@ fn load_credential(
             }
             bytes
         }
-        _ => return Err(Error::Configuration("specify one credential secret")),
+        (Some(_), Some(_)) => {
+            return Err(Error::validation(
+                "secret/secret_file",
+                "secret and secret_file cannot both be configured",
+            ));
+        }
+        (None, None) => {
+            return Err(Error::validation(
+                "secret/secret_file",
+                "a usable credential secret is required",
+            ));
+        }
     };
-    Credential::new(username, &bytes)
+    Credential::new(username, &bytes).map_err(|e| match secret_file {
+        Some(path) => e.context(format!("secret_file: {}", path.display())),
+        None => e,
+    })
 }
 
 #[cfg(test)]
@@ -500,7 +623,11 @@ impl ManagementConfig {
             (Some(token), None) => token.as_bytes().to_vec(),
             (None, Some(path)) => {
                 let mut bytes = Vec::new();
-                File::open(path)?.take(515).read_to_end(&mut bytes)?;
+                File::open(path)
+                    .and_then(|f| f.take(515).read_to_end(&mut bytes))
+                    .map_err(|e| {
+                        Error::caused(format!("token_file: failed to read {}", path.display()), e)
+                    })?;
                 if bytes.ends_with(b"\n") {
                     bytes.pop();
                     if bytes.ends_with(b"\r") {
@@ -515,7 +642,12 @@ impl ManagementConfig {
                 ));
             }
         };
-        crate::auth::Bearer::new(&bytes)
+        crate::auth::Bearer::new(&bytes).map_err(|e| {
+            e.context(match &self.token_file {
+                Some(path) => format!("token_file: {}", path.display()),
+                None => "token".into(),
+            })
+        })
     }
 }
 

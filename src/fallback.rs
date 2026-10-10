@@ -21,14 +21,27 @@ pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<Strin
         .map(|m| (m.path.as_str(), m.fallback.as_deref()))
         .collect();
     if graph.len() != mounts.len() {
-        return Err(Error::Configuration("duplicate fallback graph mount"));
+        return Err(Error::validation(
+            "mounts",
+            "duplicate fallback graph mount",
+        ));
     }
-    for target in graph.values().flatten() {
-        if !canonical_path(target).is_ok_and(|path| path == *target) || !graph.contains_key(target)
-        {
-            return Err(Error::Configuration(
-                "fallback target must be a configured canonical mount",
-            ));
+    for (index, mount) in mounts.iter().enumerate() {
+        if let Some(target) = &mount.fallback {
+            let path = canonical_path(target)
+                .map_err(|e| e.context(format!("mounts[{index}].fallback")))?;
+            if path != *target {
+                return Err(Error::validation(
+                    format!("mounts[{index}].fallback"),
+                    "fallback mount must be canonical",
+                ));
+            }
+            if !graph.contains_key(target.as_str()) {
+                return Err(Error::validation(
+                    format!("mounts[{index}].fallback"),
+                    format!("unknown fallback mount {target:?}"),
+                ));
+            }
         }
     }
     let mut result = HashMap::with_capacity(mounts.len());
@@ -38,13 +51,23 @@ pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<Strin
         let mut next = Some(mount.path.as_str());
         while let Some(path) = next {
             if !seen.insert(path) {
-                return Err(Error::Configuration("fallback graph contains a cycle"));
+                chain.push(path.to_owned());
+                return Err(Error::validation(
+                    "mounts",
+                    format!("fallback cycle detected: {}", chain.join(" -> ")),
+                ));
             }
             chain.push(path.to_owned());
             next = *graph.get(path).ok_or(Error::StateUnavailable)?;
         }
         if chain.len() > MAX_CHAIN_MOUNTS {
-            return Err(Error::Configuration("fallback chain exceeds eight mounts"));
+            return Err(Error::validation(
+                "mounts",
+                format!(
+                    "fallback chain exceeds maximum depth of eight mounts: {}",
+                    chain.join(" -> ")
+                ),
+            ));
         }
         result.insert(mount.path.clone(), chain);
     }

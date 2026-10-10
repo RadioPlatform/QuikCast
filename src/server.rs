@@ -78,7 +78,9 @@ pub struct BoundServer {
 impl Server {
     /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
     pub fn new(config: Config) -> Result<Self, Error> {
-        config.validate()?;
+        config
+            .validate()
+            .map_err(|e| e.context("configuration validation failed"))?;
         let static_config = crate::reload::StaticConfig::new(&config);
         let metrics = Arc::new(Metrics::default());
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
@@ -130,10 +132,20 @@ impl Server {
     }
     /// Load and retain the canonical startup path for subsequent reloads.
     pub fn from_path(path: &std::path::Path) -> Result<Self, Error> {
-        let path = std::fs::canonicalize(path)?;
+        let path = std::fs::canonicalize(path).map_err(|e| {
+            Error::caused(
+                format!("failed to resolve configuration {}", path.display()),
+                e,
+            )
+        })?;
         let log_override = std::env::var("QUIKCAST_LOG").ok();
         let config = crate::reload::load(&path, log_override.as_deref())?;
-        let mut server = Self::new(config)?;
+        let mut server = Self::new(config).map_err(|e| {
+            e.context(format!(
+                "failed to prepare configuration {}",
+                path.display()
+            ))
+        })?;
         Arc::get_mut(&mut server.runtime)
             .ok_or(Error::StateUnavailable)?
             .config_source = Some(crate::reload::Source { path, log_override });

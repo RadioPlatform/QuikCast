@@ -20,16 +20,16 @@ impl Network {
             .map_or((value, None), |(ip, p)| (ip, Some(p)));
         let address: IpAddr = ip
             .parse()
-            .map_err(|_| Error::Configuration("invalid trusted proxy address"))?;
+            .map_err(|e| Error::caused("invalid IP address", e))?;
         let bits = if address.is_ipv4() { 32 } else { 128 };
         let prefix = match prefix {
             Some(p) => p
                 .parse::<u8>()
-                .map_err(|_| Error::Configuration("invalid proxy CIDR"))?,
+                .map_err(|e| Error::caused("invalid CIDR prefix", e))?,
             None => bits,
         };
         if prefix > bits {
-            return Err(Error::Configuration("invalid proxy CIDR prefix"));
+            return Err(Error::Configuration("CIDR prefix exceeds address width"));
         }
         let (address, prefix) = match address {
             IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some() => {
@@ -76,10 +76,9 @@ pub(crate) fn parse_access_networks(values: &[String], field: &str) -> Result<Ve
         )));
     }
     let mut networks = Vec::with_capacity(values.len());
-    for value in values {
-        let network = Network::parse(value).map_err(|_| {
-            Error::AccessConfiguration(format!("{field}: invalid IP/CIDR {value:?}"))
-        })?;
+    for (index, value) in values.iter().enumerate() {
+        let network = Network::parse(value)
+            .map_err(|e| e.context(format!("{field}[{index}]: invalid IP/CIDR {value:?}")))?;
         if !networks.contains(&network) {
             networks.push(network);
         }

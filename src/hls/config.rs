@@ -55,18 +55,44 @@ impl HlsConfig {
         .credential()
     }
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        if !(1..=64).contains(&self.max_streams)
-            || !(1..=16).contains(&self.renditions_per_stream)
-            || !(1..=128).contains(&self.max_renditions)
-            || !(188..=16 * 1024 * 1024).contains(&self.max_segment_bytes)
-            || !(16..=4096).contains(&self.max_segments)
-            || !(1..=16).contains(&self.max_uploads)
-            || self.rendition_budget > self.allocation_budget
-            || self.allocation_budget > 4 * 1024 * 1024 * 1024_usize
-            || self.rendition_budget < 8 * (self.max_segment_bytes + 128) + 4 * PLAYLIST_CAP
-        {
-            return Err(Error::Configuration(
-                "invalid HLS capacities or allocation budget",
+        // Check in the original order so bounded segment sizes precede budget arithmetic.
+        if !(1..=64).contains(&self.max_streams) {
+            return Err(Error::validation("max_streams", "must be 1..=64"));
+        }
+        if !(1..=16).contains(&self.renditions_per_stream) {
+            return Err(Error::validation("renditions_per_stream", "must be 1..=16"));
+        }
+        if !(1..=128).contains(&self.max_renditions) {
+            return Err(Error::validation("max_renditions", "must be 1..=128"));
+        }
+        if !(188..=16 * 1024 * 1024).contains(&self.max_segment_bytes) {
+            return Err(Error::validation(
+                "max_segment_bytes",
+                "must be 188..=16777216 bytes",
+            ));
+        }
+        if !(16..=4096).contains(&self.max_segments) {
+            return Err(Error::validation("max_segments", "must be 16..=4096"));
+        }
+        if !(1..=16).contains(&self.max_uploads) {
+            return Err(Error::validation("max_uploads", "must be 1..=16"));
+        }
+        if self.rendition_budget > self.allocation_budget {
+            return Err(Error::validation(
+                "rendition_budget",
+                "must not exceed allocation_budget",
+            ));
+        }
+        if self.allocation_budget > 4 * 1024 * 1024 * 1024_usize {
+            return Err(Error::validation(
+                "allocation_budget",
+                "must not exceed 4 GiB",
+            ));
+        }
+        if self.rendition_budget < 8 * (self.max_segment_bytes + 128) + 4 * PLAYLIST_CAP {
+            return Err(Error::validation(
+                "rendition_budget",
+                "cannot cover eight segments plus four playlists",
             ));
         }
         if self.secret.is_some() == self.secret_file.is_some() {
@@ -84,26 +110,26 @@ impl HlsConfig {
                     .bytes()
                     .any(|b| b <= 32 || b >= 127 || matches!(b, b'"' | b',')))
         {
-            return Err(Error::Configuration("invalid HLS CORS origin"));
+            return Err(Error::Configuration("cors_origin: invalid HLS CORS origin"));
         }
         if let Some(origin) = &self.cors_origin
             && origin != "*"
         {
             let uri: http::Uri = origin
                 .parse()
-                .map_err(|_| Error::Configuration("invalid HLS CORS origin"))?;
-            let scheme = uri
-                .scheme_str()
-                .ok_or(Error::Configuration("HLS CORS origin requires scheme"))?;
-            let authority = uri
-                .authority()
-                .ok_or(Error::Configuration("HLS CORS origin requires authority"))?;
+                .map_err(|e| Error::caused("cors_origin: invalid HLS CORS origin", e))?;
+            let scheme = uri.scheme_str().ok_or(Error::Configuration(
+                "cors_origin: HLS CORS origin requires scheme",
+            ))?;
+            let authority = uri.authority().ok_or(Error::Configuration(
+                "cors_origin: HLS CORS origin requires authority",
+            ))?;
             if !matches!(scheme, "http" | "https")
                 || authority.as_str().contains('@')
                 || format!("{scheme}://{authority}") != *origin
             {
                 return Err(Error::Configuration(
-                    "HLS CORS origin must be an exact origin",
+                    "cors_origin: HLS CORS origin must be an exact origin",
                 ));
             }
         }

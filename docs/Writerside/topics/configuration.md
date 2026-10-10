@@ -1385,7 +1385,7 @@ Administrative `/metrics` exposes fixed names without path, IP, rule or secret l
 - `config_generation`
 
 
-The info log reports `configuration reload committed` with its generation. Rejection logs report `configuration reload rejected; active configuration retained` with a sanitized reason: `toml`, `file_read`, `access_or_geoip`, `validation_or_preparation`, `shutdown`, or a restart-required field/group such as `listen`, `limits`, `mounts.listener_limit` or `hls enablement/capacities/budgets`. It deliberately omits raw parser diagnostics and file contents. Existing readiness stays based on drain/shutdown rather than the validity of the latest file on disk. Successful reload does not reset counters or in-memory HLS assets.
+The info log reports `configuration reload committed` with its generation. Rejection logs report `configuration reload rejected; previous configuration remains active` with the configuration path, failing field/object and concrete reason, including underlying parser or OS errors. TOML diagnostics include line/column and field paths where available, without source excerpts that might contain credentials. Existing readiness stays based on drain/shutdown rather than the validity of the latest file on disk. Successful reload does not reset counters or in-memory HLS assets.
 
 For a local rehearsal, start an isolated instance, attach a source/listener, note the generation, edit a listener deny rule and send SIGHUP. The old listener continues; a new localhost listener receives 403 if the deny includes `127.0.0.1`. Restore the policy and reload again. To test rollback, introduce malformed TOML or change a restart-required port: the failure counter increases, generation stays unchanged, and requests still use the previous policy. Correct the candidate before retrying. Blocking a public address does not block direct localhost connections: use the resolved `client_ip` shown by listener inspection.
 
@@ -1426,6 +1426,27 @@ SIGHUP applies supported changes and secret rotation atomically; see [atomic con
 ## Startup rejection and troubleshooting {id="startup-rejection-and-troubleshooting"}
 
 Configuration can parse correctly and still fail semantic validation, credential loading, logging initialization or OS binding. The CLI exits unsuccessfully rather than serving with an invalid partial setup. There is no automatic fallback to a different config.
+
+### Reading configuration diagnostics
+
+Startup failures identify the configuration file and distinguish read, TOML syntax/schema, and validation/preparation failures. For example:
+
+```text
+failed to deserialize configuration /etc/quikcast/quikcast.toml (schema):
+TOML syntax/schema error at line 3, column 17: invalid type: string, expected usize
+in `limits.max_listeners`
+```
+
+Semantic and external-file failures identify the field or array index:
+
+```text
+sources: secret_file: failed to read /run/secrets/quikcast-source:
+No such file or directory (os error 2)
+
+mounts[1].fallback: unknown fallback mount "/backup"
+```
+
+Correct the indicated field, file path or permissions and retry startup or SIGHUP. A rejected reload reports the detailed reason and explicitly states that the previous configuration remains active. It applies no part of the rejected candidate. Secret contents, Authorization values and TOML source excerpts are omitted.
 
 ### Relay has no matching mount
 

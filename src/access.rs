@@ -121,10 +121,10 @@ impl Policy {
             }
         }
         let uas = |values: &[String], field: &str| {
-            unique(values.iter().map(|v| {
+            unique(values.iter().enumerate().map(|(index, v)| {
                 let error = || {
                     invalid(
-                        &format!("{scope}.{field}"),
+                        &format!("{scope}.{field}[{index}]"),
                         "expected exact:, prefix:, or substring: with 1..=256 value bytes",
                     )
                 };
@@ -144,10 +144,10 @@ impl Policy {
             }))
         };
         let countries = |values: &[String], field: &str| {
-            unique(values.iter().map(|v| {
+            unique(values.iter().enumerate().map(|(index, v)| {
                 country_code(&v.to_ascii_uppercase()).ok_or_else(|| {
                     invalid(
-                        &format!("{scope}.{field}"),
+                        &format!("{scope}.{field}[{index}]"),
                         &format!("invalid country code (ISO alpha-2 or XK) {v:?}"),
                     )
                 })
@@ -256,31 +256,43 @@ fn normalize_database_country(code: &str) -> Option<&str> {
     }
 }
 
-fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, String> {
-    let reader = maxminddb::Reader::from_source(bytes).map_err(|e| e.to_string())?;
-    reader.verify().map_err(|e| e.to_string())?;
+fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
+    let reader = maxminddb::Reader::from_source(bytes)
+        .map_err(|e| Error::caused("invalid MMDB database", e))?;
+    reader
+        .verify()
+        .map_err(|e| Error::caused("invalid MMDB database", e))?;
     // Validate actual country schema, not only the advertised database type.
     let mut found = false;
     for (index, record) in reader
         .networks(Default::default())
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Error::caused("invalid MMDB database", e))?
         .enumerate()
     {
         if index >= 2_000_000 {
-            return Err("country validation exceeds 2 million networks".into());
+            return Err(invalid(
+                "access.geoip_database",
+                "country validation exceeds 2 million networks",
+            ));
         }
-        let record = record.map_err(|e| e.to_string())?;
-        if let Some(code) = database_country(&record).map_err(|e| e.to_string())? {
+        let record = record.map_err(|e| Error::caused("invalid MMDB database", e))?;
+        if let Some(code) =
+            database_country(&record).map_err(|e| Error::caused("invalid MMDB database", e))?
+        {
             if country_code(code).is_none() {
-                return Err(format!(
-                    "invalid country.iso_code or country_code: {code:?}"
+                return Err(invalid(
+                    "access.geoip_database",
+                    &format!("invalid country.iso_code or country_code: {code:?}"),
                 ));
             }
             found = true;
         }
     }
     if !found {
-        return Err("database has no country.iso_code or country_code records".into());
+        return Err(invalid(
+            "access.geoip_database",
+            "database has no country.iso_code or country_code records",
+        ));
     }
     Ok(reader)
 }
@@ -304,21 +316,25 @@ impl Access {
             std::fs::File::open(path)
                 .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
                 .map_err(|e| {
-                    invalid(
-                        "access.geoip_database",
-                        &format!("cannot read database: {e}"),
+                    Error::caused(
+                        format!("access.geoip_database: failed to read {}", path.display()),
+                        e,
                     )
                 })?;
             if bytes.len() > 128 * 1024 * 1024 {
                 return Err(invalid("access.geoip_database", "database exceeds 128 MiB"));
             }
-            Arc::new(validate_database(bytes).map_err(|e| invalid("access.geoip_database", &e))?)
+            Arc::new(
+                validate_database(bytes)
+                    .map_err(|e| e.context(format!("access.geoip_database: {}", path.display())))?,
+            )
         } else {
             // Immutable embedded data is verified once and shared across reloads/servers.
             BUNDLED_READER
                 .get_or_init(|| {
                     validate_database(include_bytes!("../assets/geoip/user-country.mmdb").to_vec())
                         .map(Arc::new)
+                        .map_err(|e| e.to_string())
                 })
                 .as_ref()
                 .map_err(|e| invalid("access.geoip_database", e))?

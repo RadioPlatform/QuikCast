@@ -253,10 +253,24 @@ async fn live_sessions_survive_policy_and_all_local_credential_rotation() -> Res
     let _new_producer = source(server.public, ROTATED).await?;
     // Capacity changes reject reload rather than replacing live HLS budgets.
     files.write(&original.replace("[hls]", "[hls]\nmax_uploads=3"))?;
-    assert!(matches!(
-        server.reload.reload().await,
-        Err(Error::RestartRequired(_))
-    ));
+    let error = server
+        .reload
+        .reload()
+        .await
+        .err()
+        .ok_or("capacity change accepted")?;
+    let mut cause: &dyn std::error::Error = &error;
+    while !matches!(
+        cause.downcast_ref::<Error>(),
+        Some(Error::RestartRequired(_))
+    ) {
+        cause = cause.source().ok_or("restart-required cause lost")?;
+    }
+    assert!(
+        error
+            .to_string()
+            .contains("previous configuration remains active")
+    );
     server.api("POST", "/api/server/drain", NEW_TOKEN).await?;
     files.write(&original)?;
     server.reload.reload().await?;
@@ -568,6 +582,12 @@ async fn real_sighup_reloads_canonical_path_rejects_bad_file_and_keeps_running()
     assert!(!logs.contains(SECRET));
     assert!(!logs.contains(TOKEN));
     assert!(!logs.contains("[invalid toml"));
+    assert_eq!(logs.matches("configuration reload rejected").count(), 1);
+    assert!(logs.contains("previous configuration remains active"));
+    assert!(logs.contains("failed to parse configuration"));
+    assert!(logs.contains("line 1"));
+    assert!(logs.contains("column"));
+    assert!(logs.contains("expected"));
     daemon.stop().await
 }
 

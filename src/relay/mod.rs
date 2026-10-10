@@ -126,7 +126,8 @@ impl Relay {
         let upstreams = config
             .upstream_configs()?
             .into_iter()
-            .map(|upstream| {
+            .enumerate()
+            .map(|(index, upstream)| {
                 let endpoint = upstream.endpoint()?;
                 // Origin only: path and query can both contain bearer-like tokens.
                 let identity = format!(
@@ -136,7 +137,13 @@ impl Relay {
                 );
                 Ok(Upstream {
                     endpoint,
-                    auth: upstream.authorization()?,
+                    auth: upstream.authorization().map_err(|e| {
+                        if config.upstreams.is_some() {
+                            e.context(config.upstream_field(index))
+                        } else {
+                            e
+                        }
+                    })?,
                     identity,
                 })
             })
