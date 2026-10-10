@@ -89,6 +89,210 @@ fn cookie(r: &Response) -> Result<String> {
         .ok_or("cookie value")?
         .to_owned())
 }
+
+async fn admission_counts(admin: SocketAddr, token: &str) -> Result<(u64, u64)> {
+    let response = request(
+        admin,
+        "GET",
+        "/api/stats",
+        &format!("Authorization: Bearer {token}\r\n"),
+        "",
+    )
+    .await?;
+    assert_eq!(response.status, 200);
+    let stats: serde_json::Value = serde_json::from_str(&response.body)?;
+    Ok((
+        stats["active_connections"].as_u64().ok_or("connections")?,
+        stats["active_handshakes"].as_u64().ok_or("handshakes")?,
+    ))
+}
+
+#[tokio::test]
+async fn administrative_admission_survives_public_handshake_and_connection_saturation() -> Result {
+    let password = File::new()?;
+    let mut c = config(UiConfig {
+        enabled: true,
+        username: "admin".into(),
+        password_file: Some(password.0.clone()),
+        ..UiConfig::default()
+    });
+    c.limits.max_connections = 4;
+    c.limits.max_handshakes = 4;
+    c.limits.max_listeners = 2;
+    c.limits.listeners_per_mount = 2;
+    let token = "management-token-for-admission-regression";
+    c.management = Some(quikcast::config::ManagementConfig {
+        token: Some(token.into()),
+        token_file: None,
+    });
+    let server = Server::new(c)?.bind().await?;
+    let addr = server.address()?;
+    let admin = server.admin_address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    for handshake in [true, false] {
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            let mut socket = TcpStream::connect(addr).await?;
+            let headers = if handshake {
+                "GET /ui HTTP/1.1\r\nHost: localhost\r\n"
+            } else {
+                "POST /ui/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nContent-Length: 2048\r\n\r\n"
+            };
+            socket.write_all(headers.as_bytes()).await?;
+            held.push(socket);
+        }
+        timeout(Duration::from_secs(2), async {
+            loop {
+                // The stats request itself holds one administrative connection.
+                if admission_counts(admin, token).await? == (5, if handshake { 4 } else { 0 }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await??;
+        assert_eq!(
+            request(admin, "GET", "/health/live", "", "").await?.status,
+            200
+        );
+        assert_eq!(
+            request(
+                admin,
+                "GET",
+                "/api/server",
+                &format!("Authorization: Bearer {token}\r\n"),
+                ""
+            )
+            .await?
+            .status,
+            200
+        );
+        drop(held);
+        timeout(Duration::from_secs(2), async {
+            while admission_counts(admin, token).await? != (1, 0) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await??;
+    }
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn login_rate_limits_use_trusted_client_identity_without_global_lockout() -> Result {
+    let password = File::new()?;
+    for trusted in [false, true] {
+        let mut c = config(UiConfig {
+            enabled: true,
+            username: "admin".into(),
+            password_file: Some(password.0.clone()),
+            ..UiConfig::default()
+        });
+        if trusted {
+            c.trusted_proxies.ips = vec!["127.0.0.1".into()];
+        }
+        let server = Server::new(c)?.bind().await?;
+        let addr = server.address()?;
+        let stop = server.shutdown_token();
+        let task = tokio::spawn(server.run());
+        let body = serde_json::json!({"username":"admin","password":"wrong"}).to_string();
+        let attacker =
+            "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.1\r\n";
+        for _ in 0..5 {
+            assert_eq!(
+                request(addr, "POST", "/ui/login", attacker, &body)
+                    .await?
+                    .status,
+                401
+            );
+        }
+        assert_eq!(
+            request(addr, "POST", "/ui/login", attacker, &body)
+                .await?
+                .status,
+            429
+        );
+        let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
+        let operator =
+            "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.2\r\n";
+        assert_eq!(
+            request(addr, "POST", "/ui/login", operator, &body)
+                .await?
+                .status,
+            if trusted { 204 } else { 429 }
+        );
+        stop.cancel();
+        timeout(Duration::from_secs(3), task).await???;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn slow_login_bodies_are_bounded_and_release_capacity_on_disconnect() -> Result {
+    let password = File::new()?;
+    let mut c = config(UiConfig {
+        enabled: true,
+        username: "admin".into(),
+        password_file: Some(password.0.clone()),
+        ..UiConfig::default()
+    });
+    c.trusted_proxies.ips = vec!["127.0.0.1".into()];
+    let token = "management-token-for-login-body-regression";
+    c.management = Some(quikcast::config::ManagementConfig {
+        token: Some(token.into()),
+        token_file: None,
+    });
+    let server = Server::new(c)?.bind().await?;
+    let addr = server.address()?;
+    let admin = server.admin_address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    let mut held = Vec::new();
+    for client in 1..=32 {
+        let mut socket = TcpStream::connect(addr).await?;
+        socket.write_all(format!("POST /ui/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.{client}\r\nContent-Length: 2048\r\n\r\n").as_bytes()).await?;
+        // Yield to the server and verify that this incomplete body has no early response.
+        let mut probe = [0u8; 1];
+        assert!(
+            timeout(Duration::from_millis(10), socket.read(&mut probe))
+                .await
+                .is_err()
+        );
+        held.push(socket);
+    }
+    let headers =
+        "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.100\r\n";
+    let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
+    assert_eq!(
+        request(addr, "POST", "/ui/login", headers, &body)
+            .await?
+            .status,
+        503
+    );
+    drop(held);
+    timeout(Duration::from_secs(2), async {
+        while admission_counts(admin, token).await? != (1, 0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await??;
+    assert_eq!(
+        request(addr, "POST", "/ui/login", headers, &body)
+            .await?
+            .status,
+        204
+    );
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}
+
 #[tokio::test]
 async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -> Result {
     for enabled in [false, true] {
@@ -104,13 +308,7 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
         let admin = server.admin_address()?;
         let stop = server.shutdown_token();
         let task = tokio::spawn(server.run());
-        for path in [
-            "/ui",
-            "/ui/status",
-            "/ui/style.css",
-            "/ui/uikit.min.css",
-            "/ui/app.js",
-        ] {
+        for path in ["/ui", "/ui/status", "/ui/style.css", "/ui/app.js"] {
             let r = request(addr, "GET", path, "", "").await?;
             assert_eq!(r.status, if enabled { 200 } else { 404 }, "{path}");
             if enabled {
@@ -182,7 +380,6 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                 ("/ui", "text/html"),
                 ("/ui/app.js", "text/javascript"),
                 ("/ui/style.css", "text/css"),
-                ("/ui/uikit.min.css", "text/css"),
             ] {
                 assert!(
                     request(addr, "GET", path, "", "")
@@ -215,7 +412,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         request(addr, "GET", "/ui", "", "")
             .await?
             .body
-            .contains("Operator login")
+            .contains("<h1>Sign in</h1>")
     );
     assert_eq!(login(addr, "wrong").await?.status, 401);
     assert_eq!(
@@ -319,7 +516,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         request(addr, "GET", "/ui", "", "")
             .await?
             .body
-            .contains("Operator login")
+            .contains("<h1>Sign in</h1>")
     );
     stop.cancel();
     timeout(Duration::from_secs(3), task).await???;
@@ -354,11 +551,15 @@ fn invalid_private_credentials_reject_startup() -> Result {
         vec![b'x'; 513],
         vec![b'x'; 600],
         vec![0xff],
+        b"x".to_vec(),
+        b"short".to_vec(),
+        vec![b'x'; 32],
+        b"passwordpassword".to_vec(),
     ] {
         std::fs::write(&file.0, bytes)?;
         assert!(Server::new(config(valid.clone())).is_err());
     }
-    std::fs::write(&file.0, "short\r\n")?;
+    std::fs::write(&file.0, "valid-long-passphrase\r\n")?;
     assert!(Server::new(config(valid)).is_ok());
     Ok(())
 }
@@ -398,7 +599,7 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
             .status,
         200
     );
-    std::fs::write(&password.0, "rotated-secret")?;
+    std::fs::write(&password.0, "rotated-operator-secret")?;
     reload.reload().await?;
     assert_eq!(
         request(addr, "GET", "/ui/api/server", &auth, "")
@@ -407,7 +608,7 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
         401
     );
     assert_eq!(login(addr, PASSWORD).await?.status, 401);
-    assert_eq!(login(addr, "rotated-secret").await?.status, 204);
+    assert_eq!(login(addr, "rotated-operator-secret").await?.status, 204);
     write("public", true)?;
     reload.reload().await?;
     assert!(

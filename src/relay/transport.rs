@@ -11,11 +11,7 @@ use crate::{
 use hickory_resolver::{
     Hosts, Resolver,
     config::{ResolveHosts, ResolverConfig, ResolverOpts},
-    name_server::GenericConnector,
-    proto::{
-        ProtoError,
-        runtime::{RuntimeProvider, Spawn, TokioRuntimeProvider},
-    },
+    net::runtime::{RuntimeProvider, Spawn, TokioRuntimeProvider},
 };
 use http::{HeaderValue, Request};
 use http_body_util::Empty;
@@ -85,13 +81,8 @@ impl Drop for TaskScope {
     }
 }
 impl Spawn for TaskScope {
-    fn spawn_bg<F>(&mut self, future: F)
-    where
-        F: Future<Output = Result<(), ProtoError>> + Send + 'static,
-    {
-        let _ = self.spawn(async move {
-            let _ = future.await;
-        });
+    fn spawn_bg(&mut self, future: impl Future<Output = ()> + Send + 'static) {
+        let _ = self.spawn(future);
     }
 }
 #[derive(Clone)]
@@ -194,13 +185,14 @@ impl Transport {
         let addresses: Vec<IpAddr> = match endpoint.host.parse() {
             Ok(ip) => vec![ip],
             Err(_) => {
-                let provider = GenericConnector::new(DnsRuntime {
+                let provider = DnsRuntime {
                     tasks: tasks.clone(),
-                    io: TokioRuntimeProvider::new(),
-                });
+                    io: TokioRuntimeProvider::default(),
+                };
                 let mut resolver = Resolver::builder_with_config(self.dns.clone(), provider)
                     .with_options(self.options.clone())
-                    .build();
+                    .build()
+                    .map_err(|_| Failure::Dns)?;
                 resolver.set_hosts(self.hosts.clone());
                 let lookup = resolver
                     .lookup_ip(endpoint.host.as_str())
@@ -356,7 +348,7 @@ mod tests {
             Ok::<_, io::Error>(())
         });
         let config = RelayConfig {
-            url: Some(format!("https://{address}/stream")),
+            url: Some(format!("https://localhost:{}/stream", address.port())),
             connect_timeout_ms: 1000,
             ..Default::default()
         };
@@ -408,11 +400,17 @@ mod tests {
     async fn dns_timeout_drivers_are_bounded_and_joined() -> TestResult {
         let socket = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
         let mut transport = Transport::new()?;
-        use hickory_resolver::{config::NameServerConfig, proto::xfer::Protocol};
+        use hickory_resolver::config::{ConnectionConfig, NameServerConfig};
+        let mut connection = ConnectionConfig::udp();
+        connection.port = socket.local_addr()?.port();
         transport.dns = ResolverConfig::from_parts(
             None,
             vec![],
-            vec![NameServerConfig::new(socket.local_addr()?, Protocol::Udp)],
+            vec![NameServerConfig::new(
+                socket.local_addr()?.ip(),
+                true,
+                vec![connection],
+            )],
         );
         let config = RelayConfig {
             url: Some("http://unanswered.test/stream".into()),

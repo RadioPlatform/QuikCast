@@ -10,6 +10,7 @@ use http_body_util::BodyExt;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -18,14 +19,79 @@ use subtle::ConstantTimeEq;
 const TTL: Duration = Duration::from_secs(3600);
 const MAX_SESSIONS: usize = 128;
 const COOKIE: &str = "quikcast_ui";
+const MAX_LOGIN_CLIENTS: usize = 256;
+const MAX_LOGIN_BODIES: usize = 32;
+const LOGIN_WINDOW: Duration = Duration::from_secs(1);
 struct Session {
     expires: Instant,
     csrf: String,
 }
 struct Sessions {
     entries: HashMap<String, Session>,
-    login_window: Instant,
+}
+struct LoginWindow {
+    started: Instant,
     attempts: u8,
+}
+#[derive(Default)]
+struct LoginThrottle {
+    clients: HashMap<IpAddr, LoginWindow>,
+}
+impl LoginThrottle {
+    fn admit(&mut self, ip: IpAddr, now: Instant) -> bool {
+        let ip = crate::client::canonical_ip(ip);
+        self.clients
+            .retain(|_, w| now.duration_since(w.started) < LOGIN_WINDOW);
+        if !self.clients.contains_key(&ip) && self.clients.len() >= MAX_LOGIN_CLIENTS {
+            // Do not let filling the tracking table lock out previously unseen operators.
+            if let Some(oldest) = self
+                .clients
+                .iter()
+                .min_by_key(|(_, w)| w.started)
+                .map(|(ip, _)| *ip)
+            {
+                self.clients.remove(&oldest);
+            }
+        }
+        let window = self.clients.entry(ip).or_insert(LoginWindow {
+            started: now,
+            attempts: 0,
+        });
+        if window.attempts >= 5 {
+            return false;
+        }
+        window.attempts += 1;
+        true
+    }
+}
+
+fn valid_password(bytes: &[u8]) -> bool {
+    let Ok(password) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    // Padding remains significant for authentication, but cannot satisfy the minimum.
+    let meaningful = password.trim();
+    if bytes.len() > 512 || meaningful.chars().count() < 15 {
+        return false;
+    }
+    let lower = meaningful.to_lowercase();
+    if [
+        "passwordpassword",
+        "password123456789",
+        "123456789012345",
+        "1234567890123456",
+        "qwertyuiopasdfgh",
+        "abcdefghijklmnop",
+        "letmeinletmeinletmein",
+    ]
+    .contains(&lower.as_str())
+    {
+        return false;
+    }
+    // Reject a repeated single character even if it meets the length requirement.
+    let mut chars = meaningful.chars();
+    let first = chars.next();
+    !chars.all(|c| Some(c) == first)
 }
 pub(crate) struct Console {
     mode: UiMode,
@@ -34,6 +100,8 @@ pub(crate) struct Console {
     secure: bool,
     public_mounts: Vec<String>,
     sessions: Mutex<Sessions>,
+    login_throttle: Mutex<LoginThrottle>,
+    login_bodies: tokio::sync::Semaphore,
 }
 impl Console {
     pub(crate) fn prepare(
@@ -72,9 +140,9 @@ impl Console {
                 .as_ref()
                 .ok_or(Error::Configuration("private UI requires password_file"))?;
             let bytes = crate::secrets::read(path, "password_file", 512)?;
-            if bytes.is_empty() || bytes.len() > 512 || std::str::from_utf8(&bytes).is_err() {
+            if !valid_password(&bytes) {
                 return Err(Error::Configuration(
-                    "ui.password_file: password must contain 1..512 UTF-8 bytes",
+                    "ui.password_file: password must contain at least 15 characters, at most 512 UTF-8 bytes, and must not be an obvious weak password",
                 ));
             }
             password = Sha256::digest(&bytes).into();
@@ -96,9 +164,9 @@ impl Console {
             public_mounts: config.public_mounts.clone(),
             sessions: Mutex::new(Sessions {
                 entries: HashMap::new(),
-                login_window: Instant::now(),
-                attempts: 0,
             }),
+            login_throttle: Mutex::new(LoginThrottle::default()),
+            login_bodies: tokio::sync::Semaphore::new(MAX_LOGIN_BODIES),
         })))
     }
     fn token() -> Result<String, Error> {
@@ -309,13 +377,8 @@ async fn inner(
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected query"));
     }
     match head.path.as_str() {
-        "/ui/style.css" | "/ui/uikit.min.css" | "/ui/app.js" if get => {
-            let (body, mime) = if head.path == "/ui/uikit.min.css" {
-                (
-                    include_bytes!("../ui/vendor/uikit.min.css").as_slice(),
-                    "text/css; charset=utf-8",
-                )
-            } else if head.path.ends_with(".css") {
+        "/ui/style.css" | "/ui/app.js" if get => {
+            let (body, mime) = if head.path.ends_with(".css") {
                 (
                     include_bytes!("../ui/style.css").as_slice(),
                     "text/css; charset=utf-8",
@@ -358,16 +421,21 @@ async fn inner(
                 ));
             }
             {
-                let mut sessions = ui.sessions.lock().map_err(|_| Error::StateUnavailable)?;
-                if sessions.login_window.elapsed() >= Duration::from_secs(1) {
-                    sessions.login_window = Instant::now();
-                    sessions.attempts = 0;
-                }
-                if sessions.attempts >= 5 {
+                let ip = head.connection.client_ip.ok_or(Error::StateUnavailable)?;
+                let mut throttle = ui
+                    .login_throttle
+                    .lock()
+                    .map_err(|_| Error::StateUnavailable)?;
+                if !throttle.admit(ip, Instant::now()) {
                     return Ok(error(StatusCode::TOO_MANY_REQUESTS, "Retry login shortly"));
                 }
-                sessions.attempts += 1;
             }
+            let Ok(_login_body) = ui.login_bodies.try_acquire() else {
+                return Ok(error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Login capacity reached",
+                ));
+            };
             let body = match tokio::time::timeout(
                 Duration::from_secs(5),
                 http_body_util::Limited::new(request.into_body(), 2048).collect(),
@@ -472,6 +540,55 @@ async fn inner(
 mod tests {
     use super::*;
     use crate::config::Config;
+    #[test]
+    fn login_limits_isolate_clients_expire_and_bound_memory()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut throttle = LoginThrottle::default();
+        let now = Instant::now();
+        let attacker = "192.0.2.1".parse()?;
+        let operator = "192.0.2.2".parse()?;
+        for _ in 0..5 {
+            assert!(throttle.admit(attacker, now));
+        }
+        assert!(!throttle.admit(attacker, now));
+        assert!(!throttle.admit("::ffff:192.0.2.1".parse()?, now));
+        assert!(throttle.admit(operator, now));
+        assert!(throttle.admit(attacker, now + LOGIN_WINDOW));
+        assert_eq!(throttle.clients.len(), 1);
+        for index in 0..MAX_LOGIN_CLIENTS * 2 {
+            let ip = IpAddr::V6(std::net::Ipv6Addr::from(index as u128 + 1));
+            assert!(throttle.admit(ip, now + LOGIN_WINDOW));
+            assert!(throttle.clients.len() <= MAX_LOGIN_CLIENTS);
+        }
+        assert!(throttle.admit(operator, now + LOGIN_WINDOW));
+        Ok(())
+    }
+
+    #[test]
+    fn password_policy_counts_unicode_characters_and_preserves_byte_ceiling() {
+        for password in [
+            "x",
+            "abcdefghijklmn",
+            "passwordpassword",
+            "PASSWORD123456789",
+            "123456789012345",
+            "xxxxxxxxxxxxxxx",
+            "               ",
+            "x              ",
+            " passwordpassword ",
+            "éééééééé",
+        ] {
+            assert!(!valid_password(password.as_bytes()), "{password}");
+        }
+        assert!(valid_password("a-long-passphrase".as_bytes()));
+        assert!(valid_password("日月火水木金土星空雨雲雪花山川".as_bytes()));
+        let mut maximum = b"a-long-passphrase".to_vec();
+        maximum.resize(512, b'x');
+        assert!(valid_password(&maximum));
+        maximum.push(b'x');
+        assert!(!valid_password(&maximum));
+        assert!(!valid_password(&[0xff; 32]));
+    }
     #[test]
     fn sessions_are_bounded_expire_and_reject_duplicate_cookies()
     -> Result<(), Box<dyn std::error::Error>> {

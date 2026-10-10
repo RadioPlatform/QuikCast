@@ -949,11 +949,11 @@ Default: **65,536 bytes (64 KiB)**. Range **0 through `ring_bytes`**. Controls t
 
 ### `max_connections`
 
-Default: **12,000**. Range **1–100,000**. Shared active inbound TCP connection cap across public and admin bindings. Includes source, listener, API/health and HLS HTTP connections. There is no reserved admin capacity under full saturation. Outbound relay connections are governed separately by configured relay workers, not this inbound cap.
+Default: **12,000**. Range **1–100,000**. Active inbound TCP connection cap on the public binding, including sources, continuous listeners, UI and public HLS HTTP connections. The loopback administrative binding has an independent fixed reserve of 32 connections, so public saturation cannot consume administrative admission. Total admitted inbound connections are bounded by `max_connections + 32`. Administrative accepts have priority when both listeners are ready. Outbound relay connections are governed separately by configured relay workers, not this inbound cap.
 
 ### `max_handshakes`
 
-Default: **128**. Range **1 through `max_connections`**. Bounds concurrently pending inbound initial request/header handshakes. It is not a TLS handshake limit: inbound TLS happens at the external proxy. Excess admission is refused rather than placed into an unlimited handshake queue.
+Default: **128**. Range **1 through `max_connections`**. Bounds concurrently pending initial request/header handshakes on the public binding. The administrative binding has an independent fixed reserve of 16 handshakes, giving a total bound of `max_handshakes + 16`. Both use the configured header deadline. It is not a TLS handshake limit: inbound TLS happens at the external proxy. Excess admission is refused rather than placed into an unlimited handshake queue.
 
 ### `max_listeners`
 

@@ -3,68 +3,123 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Quikcast · Operator console</title>
-    <link rel="stylesheet" href="/ui/uikit.min.css" />
+    <title>Quikcast · Console</title>
     <link rel="stylesheet" href="/ui/style.css" />
     <script src="/ui/app.js" defer></script>
   </head>
   <body data-mode="private" class="operator-shell">
-    <header class="uk-navbar-container">
-      <strong>Quikcast<span class="brand-dot">.</span></strong
-      ><span>Operator console</span
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        id="logout"
-        data-mutation
+    <a class="skip-link" href="#main">Skip to content</a>
+    <aside class="rail">
+      <a class="brand" href="/ui" aria-label="quikCast home"
+        >quikCast<span class="brand-dot" aria-hidden="true">.</span></a
       >
-        Log out
+      <nav class="console-nav" aria-label="Console">
+        <button
+          type="button"
+          class="nav-item"
+          data-page="Overview"
+          aria-current="page"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"
+            /></svg
+          ><span>Overview</span></button
+        ><button type="button" class="nav-item" data-page="Mounts">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 6h16 M4 12h16 M4 18h16 M7 4v4 M17 10v4 M10 16v4" /></svg
+          ><span>Mounts</span></button
+        ><button type="button" class="nav-item" data-page="Relays">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 7h13 M14 4l3 3-3 3 M20 17H7 M10 14l-3 3 3 3" /></svg
+          ><span>Relays</span></button
+        ><button type="button" class="nav-item" data-page="HLS">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 4h16v16H4z M9 8l7 4-7 4z" /></svg
+          ><span>HLS</span></button
+        ><button type="button" class="nav-item" data-page="Listeners">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75"
+            /></svg
+          ><span>Listeners</span></button
+        ><button type="button" class="nav-item" data-page="System">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 4h16v6H4z M4 14h16v6H4z M7 7h.01 M7 17h.01" /></svg
+          ><span>System</span>
+        </button>
+      </nav>
+      <button type="button" class="logout" id="logout" data-mutation>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M9 5H4v14h5 M13 8l4 4-4 4 M8 12h13" /></svg
+        ><span>Log out</span>
       </button>
-    </header>
-    <nav class="console-nav" aria-label="Console">
-      <p class="nav-label">Workspace</p>
-      <button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="Overview"
-      >
-        Overview</button
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="Mounts"
-      >
-        Mounts</button
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="Relays"
-      >
-        Relays</button
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="HLS"
-      >
-        HLS</button
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="Listeners"
-      >
-        Listeners</button
-      ><button
-        class="uk-button uk-button-default uk-button-small"
-        data-page="System"
-      >
-        System
-      </button>
-      <p class="nav-foot">Quikcast operator console</p>
-    </nav>
-    <main class="uk-container uk-container-expand">
-      <div class="page-heading">
-        <div>
-          <p class="eyebrow">Live operations</p>
-          <h1 id="title">Overview</h1>
-        </div>
-        <p id="updated" class="muted uk-text-meta"></p>
-      </div>
+    </aside>
+    <main id="main" class="console-main">
+      <header class="page-heading">
+        <h1 id="title" tabindex="-1">Overview</h1>
+        <p id="updated" class="updated">Connecting…</p>
+      </header>
       <div id="error" role="alert"></div>
-      <div id="content" aria-live="polite"></div>
+      <div id="content" aria-live="off" aria-busy="true">
+        <p class="loading" role="status">Loading server state…</p>
+      </div>
     </main>
   </body>
 </html>

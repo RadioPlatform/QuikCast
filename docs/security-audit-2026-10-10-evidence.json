@@ -1,0 +1,47 @@
+{
+  "one_character_password_login": {
+    "status": 204,
+    "body": ""
+  },
+  "invalid_logins": [
+    {
+      "status": 401,
+      "body": "Invalid credentials"
+    },
+    {
+      "status": 401,
+      "body": "Invalid credentials"
+    },
+    {
+      "status": 401,
+      "body": "Invalid credentials"
+    },
+    {
+      "status": 401,
+      "body": "Invalid credentials"
+    },
+    {
+      "status": 401,
+      "body": "Invalid credentials"
+    }
+  ],
+  "correct_login_after_invalid_attempts": {
+    "status": 429,
+    "body": "Retry login shortly"
+  },
+  "correct_login_after_window": {
+    "status": 204,
+    "body": ""
+  },
+  "admin_before": {
+    "status": 200,
+    "body": "live\n"
+  },
+  "admin_with_public_handshakes_held": {
+    "error": "ConnectionResetError"
+  },
+  "admin_after": {
+    "status": 200,
+    "body": "live\n"
+  }
+}

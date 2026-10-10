@@ -195,6 +195,10 @@ impl BoundServer {
     pub async fn run(self) -> Result<(), Error> {
         let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
         let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
+        // Public saturation must not prevent health checks or producer/control requests.
+        // This separate, fixed reserve keeps total inbound admission bounded.
+        let admin_connections = Arc::new(Semaphore::new(32));
+        let admin_handshakes = Arc::new(Semaphore::new(16));
         let mut tasks = JoinSet::new();
         let own = [self.public.local_addr()?, self.admin.local_addr()?];
         tasks.spawn(supervise_relays(self.runtime.clone(), own));
@@ -207,12 +211,12 @@ impl BoundServer {
                 _=self.runtime.shutdown.cancelled()=>break,
                 _=maintenance.tick()=>{if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}},
                 Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
-                result=self.public.accept()=>match result {
-                    Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
+                result=self.admin.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,true,&self.runtime,&admin_connections,&admin_handshakes,&mut tasks),
                     Err(error)=>{accept_error=Some(error);break;},
                 },
-                result=self.admin.accept()=>match result {
-                    Ok((socket,peer))=>accept(socket,peer,true,&self.runtime,&connections,&handshakes,&mut tasks),
+                result=self.public.accept()=>match result {
+                    Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
                     Err(error)=>{accept_error=Some(error);break;},
                 },
             }

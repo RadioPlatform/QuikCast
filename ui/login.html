@@ -3,42 +3,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Quikcast · Operator login</title>
-    <link rel="stylesheet" href="/ui/uikit.min.css" />
+    <title>Quikcast · Sign in</title>
     <link rel="stylesheet" href="/ui/style.css" />
     <script src="/ui/app.js" defer></script>
   </head>
-  <body data-mode="login">
-    <header class="uk-navbar-container">
-      <strong>Quikcast</strong><span>Operator console</span>
-    </header>
-    <main class="login uk-container uk-form-stacked">
-      <h1>Operator login</h1>
-      <p class="muted uk-text-meta">Use the configured operator credentials.</p>
+  <body data-mode="login" class="login-page">
+    <main class="login">
+      <a class="brand" href="/ui" aria-label="quikCast home"
+        >quikCast<span class="brand-dot" aria-hidden="true">.</span></a
+      >
+      <div class="login-heading">
+        <h1>Sign in</h1>
+        <p class="muted">Enter your operator credentials.</p>
+      </div>
       <div id="error" role="alert"></div>
       <form id="login">
-        <label class="uk-form-label" for="username">Username</label
+        <label for="username">Username</label
         ><input
-          class="uk-input uk-form-small"
+          class="input"
           id="username"
           name="username"
           autocomplete="username"
           maxlength="64"
           required
-        /><label class="uk-form-label" for="password">Password</label
+        /><label for="password">Password</label
         ><input
-          class="uk-input uk-form-small"
+          class="input"
           id="password"
           name="password"
           type="password"
           autocomplete="current-password"
           required
-        /><button
-          class="uk-button uk-button-primary uk-button-small"
-          type="submit"
-        >
-          Log in
-        </button>
+        /><button class="button button-primary" type="submit">Sign in</button>
       </form>
     </main>
   </body>

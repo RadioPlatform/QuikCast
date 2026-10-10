@@ -39,6 +39,7 @@ ring_entries = 4096
 join_bytes = 65536
 flac_initialization_bytes = 65536 # Total native marker + metadata, including artwork.
 flac_frame_bytes = 1048576 # One unresolved native frame; parser adds 16-byte lookahead.
+# Public listener limits; admin has an independent 32-connection/16-handshake reserve.
 max_connections = 12000
 max_handshakes = 128
 max_listeners = 10000
