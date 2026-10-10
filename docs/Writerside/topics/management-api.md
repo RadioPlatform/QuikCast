@@ -7,7 +7,9 @@ The unversioned `/api` surface runs on `admin_listen`, which must bind loopback.
 ## Configuration and authentication
 
 ```toml
-trusted_proxies = ["127.0.0.1/32", "10.20.0.0/16"] # optional; top-level
+[trusted_proxies] # optional
+ips = ["127.0.0.1", "10.20.0.0/16"]
+providers = [] # Or ["cloudflare"] for direct Cloudflare peers.
 
 [management]
 token_file = "secrets/management-token"
@@ -421,7 +423,7 @@ Optional `generation=<unsigned 64-bit integer>` query. No body. 204 requests can
 
 The operation first obtains an owned target, then validates exact generation identity under mount admission before cancelling it. A delayed action for generation N cannot affect N+1. Supplying `generation` additionally prevents an operator acting on stale previously inspected state. Without it, the action targets the generation active when this request resolves it.
 
-Cancellation interrupts raw/framed source reads, closes its ring and generation-bound listeners, and lets the owning source lease perform normal accounting and metadata cleanup. It does not release admission early or replace a source. 204 means cancellation accepted, not joined cleanup completed. Duplicate requests may receive 204 while the same generation is disconnecting, then 409 after cleanup. Without an explicit generation, a later separate request can intentionally target a newly resolved source. Administrative disconnects record a typed reason and structured mutation log.
+Cancellation interrupts raw/framed source reads, closes its ring and triggers compatible continuous listeners to resolve their configured fallback (other listeners disconnect), and lets the owning source lease perform normal accounting and metadata cleanup. It does not release admission early or replace a source. 204 means cancellation accepted, not joined cleanup completed. Duplicate requests may receive 204 while the same generation is disconnecting, then 409 after cleanup. Without an explicit generation, a later separate request can intentionally target a newly resolved source. Administrative disconnects record a typed reason and structured mutation log.
 
 **Example request**
 
@@ -833,7 +835,7 @@ An unsupported method returns **405 Method Not Allowed**, with the allowed metho
 
 ## Trusted proxy contract
 
-Only `X-Forwarded-For` is supported. The immediate transport peer must match a configured exact IP or CIDR in `trusted_proxies`; otherwise the complete header is ignored. Address families match literally, including IPv4-mapped IPv6: configure the actual socket family explicitly.
+A direct peer matched to the enabled `cloudflare` provider may supply one plain IP in `CF-Connecting-IP`. Otherwise the existing bounded `X-Forwarded-For` chain is used for peers matched by `trusted_proxies.ips` or provider networks. Untrusted peers cannot override their client IP, and manually trusted proxies do not gain Cloudflare header authority. IPv4-mapped IPv6 addresses normalize to IPv4 consistently. All inspection uses this shared resolved identity.
 
 For a trusted peer, accept exactly one header, at most 1024 bytes, containing at most 16 comma-separated plain IP addresses. Starting from the socket peer, walk right to left while the current hop is trusted; the first untrusted hop becomes the client address. Never skip past that untrusted hop to an attacker-supplied leftmost address. If all hops are trusted, the leftmost address is selected. Empty, malformed, oversized, overlong-chain, duplicate, port-bearing, or non-IP entries invalidate the whole header and fall back to the socket peer. No RFC Forwarded, X-Real-IP, or PROXY protocol is interpreted.
 

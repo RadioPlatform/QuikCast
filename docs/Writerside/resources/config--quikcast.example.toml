@@ -8,7 +8,9 @@ listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
 log_filter = "quikcast=info"
 # Honor X-Forwarded-For only from explicitly trusted infrastructure (optional).
-# trusted_proxies = ["127.0.0.1/32"]
+# [trusted_proxies]
+# ips = ["127.0.0.1"]
+# providers = [] # Set to ["cloudflare"] for direct Cloudflare peers.
 
 # Native management is fail-closed without this dedicated generated secret.
 # [management]
@@ -64,7 +66,7 @@ shutdown_timeout_ms = 10000
 [[mounts]]
 path = "/radio.mp3"
 # fallback = "/backup" # Optional: target must also have a configured [[mounts]] entry.
-# At most eight mounts per chain; existing listeners stay on their serving generation.
+# At most eight mounts per chain; compatible MP3/AAC-LC listeners migrate and fail back.
 username = "source"
 secret_file = "secrets/radio-source"
 listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.

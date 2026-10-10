@@ -38,6 +38,11 @@ impl FlushGate {
         }
         self.epoch() != epoch
     }
+    #[cfg(test)]
+    pub(crate) fn flush_for_test(&self) {
+        self.flushed();
+    }
+
     fn flushed(&self) {
         self.epoch.fetch_add(1, Ordering::Release);
         let waker = self.waker.lock().ok().and_then(|mut waker| waker.take());

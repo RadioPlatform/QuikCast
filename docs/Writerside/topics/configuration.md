@@ -71,7 +71,9 @@ Save the following as `secrets/local-example/quikcast.toml`. The numbers are ill
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
 log_filter = "quikcast=info"
-trusted_proxies = []
+[trusted_proxies]
+ips = []
+providers = []
 
 [limits]
 ring_bytes = 4194304
@@ -167,7 +169,7 @@ HLS playback URLs appear only after an external producer registers streams/rendi
 - Unknown fields are rejected at every configuration level. Misspellings do not silently fall back to defaults. Duplicate TOML keys are errors.
 - The file is limited to **131,072 bytes (128 KiB)** and must be UTF-8.
 - Relative `secret_file`, `token_file` and `geoip_database` paths resolve beside the **configuration file**, not beside the executable and not relative to the shell's working directory. Absolute paths remain absolute. `~`, `$HOME`, and `${VARIABLE}` are not expanded inside TOML strings.
-- Omitted root/limits fields use their defaults. Omitted `mounts`/`relays` become empty lists; omitted `trusted_proxies` becomes an empty list. At least one configured continuous mount, `[hls]` section, or usable global `[sources]` credential is necessary.
+- Omitted root/limits fields use their defaults. Omitted `mounts`/`relays` become empty lists; omitted `[trusted_proxies]` trusts no proxies. At least one configured continuous mount, `[hls]` section, or usable global `[sources]` credential is necessary.
 - Omitting `[hls]` disables HLS. Including it requires valid HLS credentials, even if no stream has yet been published.
 - Omitting `[access]` and mount access tables leaves playback unrestricted by listener ACLs. Mount/global country rules use the embedded IPv4/IPv6 database unless `[access].geoip_database` overrides it.
 - Omitting `[management]` leaves native `/api` access fail-closed. Health/metrics on the private binding and the independently authenticated HLS producer API have their own behavior; the admin listener is still created.
@@ -209,13 +211,21 @@ The CLI logger currently requires Unix. Records are bounded to 4,096 bytes and w
 
 ### `trusted_proxies`
 
-Default: **`[]`**. At most **64** numeric IP addresses or CIDRs. IPv4 prefix range is `0–32`; IPv6 is `0–128`. A bare address means `/32` or `/128`. Hostnames and ports are not accepted.
+Default: no trusted proxies. Both fields are optional and default to empty lists. `ips` accepts individual IPv4 and IPv6 addresses and IPv4 and IPv6 CIDR networks, with at most **64** manual entries. IPv4 prefixes are `0–32`; IPv6 prefixes are `0–128`. Bare addresses normalize to `/32` or `/128`; IPv4-mapped IPv6 addresses normalize to IPv4 consistently with client identity. Hostnames and ports are rejected. Invalid entries identify `trusted_proxies.ips[index]`.
 
 ```toml
-trusted_proxies = ["127.0.0.1/32", "::1/128", "10.10.0.5/32"]
+[trusted_proxies]
+ips = ["127.0.0.1", "10.0.0.0/8", "2001:db8::1", "2001:db8::/32"]
+providers = ["cloudflare"]
 ```
 
-Only trust actual controlled peers. This changes inspected client identity from `X-Forwarded-For`; it does not grant credentials or bypass limits. Detailed chain behavior is in [TLS, reverse proxies and forwarded addresses](#tls-reverse-proxies-and-forwarded-addresses).
+Only `ips` and `providers` are accepted in this table. Unknown providers fail with an indexed diagnostic. Repeated providers and equivalent manual networks are deduplicated during preparation; manual/provider overlap is allowed and retains provider identity.
+
+Cloudflare's official [IPv4 ranges](https://www.cloudflare.com/ips-v4) and [IPv6 ranges](https://www.cloudflare.com/ips-v6) are bundled with Quikcast (15 IPv4 and 7 IPv6 ranges, verified 2026-10-10). There is no HTTP fetch at build, startup, runtime, or reload. Future releases can manually update the bundled ranges.
+
+For a direct peer independently matched to the enabled Cloudflare provider, one valid plain IP in `CF-Connecting-IP` takes precedence, followed by the existing trusted `X-Forwarded-For` logic, then the socket peer. Duplicate, malformed, comma-separated, hostname or port-bearing Cloudflare values are ignored safely. Spoofed Cloudflare headers from untrusted clients are ignored. A manual entry alone never grants Cloudflare header authority, even if its address belongs to Cloudflare.
+
+For Cloudflare → HAProxy → Quikcast, trust HAProxy via `ips` and configure it to forward a correct `X-Forwarded-For` chain. The enabled provider can match Cloudflare hops during the existing chain walk, but `CF-Connecting-IP` forwarded through HAProxy is not authoritative: only a direct Cloudflare transport peer qualifies. Only trust actual controlled peers; this changes the shared client identity used by ACLs, GeoIP, inspection, statistics and logs. It does not grant credentials or bypass limits.
 
 ## Credentials and secret files {id="credentials-and-secret-files"}
 
@@ -263,7 +273,7 @@ The path extension does not select the codec. `/beef` may carry MP3; `/radio.mp3
 
 Default: **omitted**, no fallback. An exact configured canonical continuous mount path. Quikcast resolves the requested mount first, then its ordered fallback chain, with at most **eight mounts including the primary**. Unknown targets, self-reference, cycles, duplicate paths and excess depth reject startup before binding. HLS is excluded. See [Fallback mount configuration](#fallback-mount-configuration) below for the complete example, routing, limits and recovery behavior.
 
-Fallback consumes the serving mount's listener permit and byte accounting, with one global listener permit. It does not consume the requested mount's permit or bypass capacity/drain errors. Existing listeners stay on their selected serving generation when the primary returns; new requests use the restored primary. Source loss closes existing listeners normally; players reconnect to resolve again.
+Fallback consumes the serving mount's listener permit and byte accounting, with one global listener permit. It does not consume the requested mount's permit or bypass capacity/drain errors. Compatible MP3 and AAC-LC listeners can move on source loss and automatically return when their originally requested mount recovers. Their HTTP connections and session identities are preserved when safe frame boundaries and destination capacity allow it. Other formats and unsafe seams retain normal disconnect behavior. See [live fallback limits](fallback-mounts.md#safe-live-transition-scope).
 
 ### `username`
 
@@ -403,7 +413,7 @@ HEAD first evaluates global and requested-mount access policy, then follows the 
 
 ### Primary recovery and serving-source loss
 
-If `/beef` is unavailable and a listener attaches to `/radio.mp3`, it stays on that exact `/radio.mp3` generation when `/beef` returns. **New requests prefer the restored `/beef`; existing fallback listeners are not moved back.** A request already preparing a usable backup can finish there even if the primary returns concurrently.
+If `/beef` is unavailable and a listener attaches to `/radio.mp3`, compatible MP3/AAC-LC listeners automatically return to `/beef` at a safe frame boundary after recovery. New requests also prefer the restored `/beef`. A request already preparing a usable backup can finish there even if the primary returns concurrently. See [fallback mounts](fallback-mounts.md) for codec and capacity limits.
 
 If that serving `/radio.mp3` source disconnects, its connected listeners end normally. They are not moved to `/last.mp3` or a reconnected `/radio.mp3` generation. A player reconnecting to its original `/beef` URL resolves the chain afresh. Each candidate is attempted once per request; a candidate replaced during admission is skipped for that request, even if its replacement is now usable.
 
@@ -470,7 +480,7 @@ If the global policy also has `ip_allow`, the client must match the global list 
 
 ### Resolved IP, trusted proxies and mapped IPv4
 
-IP policy and GeoIP lookup use the same canonical client address produced by the existing `trusted_proxies` resolver. With no trusted peer, this is the socket peer's IP. With a legitimately trusted proxy, it is the validated address obtained by walking the forwarded chain. A forwarded header from an untrusted socket peer is ignored; access control does not have a second forwarded-IP parser.
+IP policy and GeoIP lookup use the same canonical client address produced by the existing `trusted_proxies` resolver. With no trusted peer, this is the socket peer's IP. For a direct verified Cloudflare provider peer it prefers a valid `CF-Connecting-IP`; otherwise a trusted proxy uses the validated address obtained by walking the forwarded chain. A forwarded header from an untrusted socket peer is ignored; access control does not have a second forwarded-IP parser.
 
 IPv4-mapped IPv6 peers and forwarded hops normalize to IPv4. Thus `::ffff:192.0.2.1` matches `192.0.2.0/24`. A mapped rule such as `::ffff:192.0.2.0/120` normalizes to `192.0.2.0/24`; mapped rule prefixes **96–128** become IPv4 prefixes **0–32**. Mapped rules with prefixes below 96 reject startup. Ordinary IPv6 rules apply to IPv6 identities; mapped identities use IPv4 rules after normalization.
 
@@ -580,7 +590,9 @@ This example puts a global UA deny on every public playback request and a countr
 ```toml
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
-trusted_proxies = []
+[trusted_proxies]
+ips = []
+providers = []
 
 [access]
 geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
@@ -605,7 +617,7 @@ listener_limit = 32
 ip_allow = ["10.0.0.0/8", "192.168.0.0/16", "fd00::/8"]
 ```
 
-Create both source credential files before startup; source credentials are still required on mounts whose listeners are restricted. This example uses an explicit override and assumes the MMDB already exists; omit `geoip_database` to use the bundled copy. No proxy is trusted by default. If a controlled reverse proxy sits in front of the server, set the root `trusted_proxies` list to that infrastructure's actual addresses according to the proxy guide.
+Create both source credential files before startup; source credentials are still required on mounts whose listeners are restricted. This example uses an explicit override and assumes the MMDB already exists; omit `geoip_database` to use the bundled copy. No proxy is trusted by default. If a controlled reverse proxy sits in front of the server, set the `trusted_proxies.ips` list to that infrastructure's actual addresses according to the proxy guide.
 
 A GET or HEAD for `/main` passes global policy and `/main` policy **before** fallback resolution. If `/backup` supplies its media, `/backup`'s direct-listener policy is not applied to that internal serving step. A direct `/backup` request must pass global policy and `/backup`'s policy. The requested URL owns access policy; the selected serving mount owns media, listener permits and byte accounting. This separation prevents fallback from bypassing `/main` restrictions while preserving backup resource limits.
 
@@ -649,7 +661,9 @@ Default: **`[]`**. At most **256 entries per mount**, counting input before dedu
 ```toml
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
-trusted_proxies = []
+[trusted_proxies]
+ips = []
+providers = []
 
 [[mounts]]
 path = "/radio"
@@ -694,7 +708,7 @@ Source ingest already receives the canonical connection identity before either r
 
 A forwarded header from an untrusted peer is ignored. Invalid/duplicate/oversized forwarded values retain the existing resolver behavior. There is no source-specific forwarded-header parser, `X-Real-IP` interpretation or PROXY-protocol support. See [TLS, reverse proxies and forwarded addresses](#tls-reverse-proxies-and-forwarded-addresses) for exact chain/header bounds.
 
-For example, an encoder at `203.0.113.20` behind a trusted loopback HTTP proxy can be admitted by the earlier allow example when the root `trusted_proxies` list explicitly includes that proxy and the proxy forwards the client chain correctly. Without that trust, Quikcast evaluates the loopback peer, which does not match the example allow list. Do not broadly trust arbitrary networks to make a source pass its ACL.
+For example, an encoder at `203.0.113.20` behind a trusted loopback HTTP proxy can be admitted by the earlier allow example when the `trusted_proxies.ips` list explicitly includes that proxy and the proxy forwards the client chain correctly. Without that trust, Quikcast evaluates the loopback peer, which does not match the example allow list. Do not broadly trust arbitrary networks to make a source pass its ACL.
 
 Source ACL security depends on meaningful network identities and correct proxy configuration. It does not authenticate a person or device, and it does not replace credentials or transport protection.
 
@@ -767,7 +781,9 @@ This example allows direct localhost encoders on `/radio` while leaving listener
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
 log_filter = "quikcast=info"
-trusted_proxies = []
+[trusted_proxies]
+ips = []
+providers = []
 
 [management]
 token_file = "management-token"
@@ -831,7 +847,9 @@ Declare each station's source rules explicitly. A missing source table on one mo
 ```toml
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
-trusted_proxies = []
+[trusted_proxies]
+ips = []
+providers = []
 
 [[mounts]]
 path = "/studio"
@@ -1115,7 +1133,7 @@ Outbound HTTPS verifies certificate chain and hostname/IP using bundled WebPKI r
 
 Relays request identity content encoding and ICY metadata. Valid remote MP3/AAC metadata is separated from audio, normalized and serialized anew for local listeners. Ogg metadata stays in-band. Bad optional station/text metadata is ignored or counted; corrupt framing/truncated ICY ends the attempt rather than guessing audio boundaries.
 
-Each relay has one supervised active attempt and bounded retry. When an attempt ends, its source generation and listeners end. A later connection starts a fresh generation; listeners reconnect. Mount fallback can route a new request to another configured continuous mount while this relay is unavailable. Each remote failure tries the next configured candidate in order; after the last candidate fails, the relay waits for bounded exponential backoff and starts a new cycle at index 0. A working backup remains selected until it fails or an explicit reconnect/reload replaces it. There are no background primary probes, automatic failback, simultaneous connections or warm backups. Seamless listener migration is not provided.
+Each relay has one supervised active attempt and bounded retry. When an attempt ends, its source generation and listeners end. A later connection starts a fresh generation; listeners reconnect. Mount fallback can route a new request to another configured continuous mount while this relay is unavailable. Each remote failure tries the next configured candidate in order; after the last candidate fails, the relay waits for bounded exponential backoff and starts a new cycle at index 0. A working backup remains selected until it fails or an explicit reconnect/reload replaces it. There are no background primary probes, automatic failback, simultaneous connections or warm backups. Continuous listeners can independently use configured mount fallback and safe automatic failback as described in [fallback mounts](fallback-mounts.md); this does not change upstream relay selection.
 
 Native relay operations on the admin binding use the management Bearer token:
 
@@ -1259,7 +1277,7 @@ Nginx's proxy and certificate directives are documented in its [proxy module](ht
 
 HTTP chunked PUT was validated through the proxy. A legacy `SOURCE` method or unframed encoder handshake is not automatically supported by an HTTP proxy that accepts ordinary HTTP only. Check actual BUTT/Liquidsoap behavior through the intended path; where necessary, use a properly configured TCP/TLS transport rather than inferring compatibility from HTTP PUT. Native inbound TLS and PROXY protocol are not implemented configuration options.
 
-Only `X-Forwarded-For` influences client-IP inspection. The immediate socket peer must match `trusted_proxies`; otherwise the header is ignored. Header bounds: exactly one field, at most **1,024 bytes**, at most **16** comma-separated plain IP addresses. Invalid, empty, oversized, duplicate or port-bearing values fall back to the socket peer.
+A verified direct Cloudflare provider peer can supply `CF-Connecting-IP` as described above. Otherwise, `X-Forwarded-For` influences client-IP inspection only when the immediate socket peer matches the prepared manual or provider networks; untrusted peers cannot override their client IP. Header bounds: exactly one field, at most **1,024 bytes**, at most **16** comma-separated plain IP addresses. Invalid, empty, oversized, duplicate or port-bearing values fall back to the socket peer.
 
 For trusted peers, walk the chain from right to left while the current hop is trusted, stopping at the first untrusted address. IPv4-mapped IPv6 peers and forwarded hops normalize to IPv4, so an IPv4 CIDR also matches the equivalent mapped address. The canonical resolved identity is used for inspection and listener IP/country policy. No `Forwarded`, `X-Real-IP` or PROXY-protocol interpretation exists. Configure the proxy to replace hostile incoming XFF or append the actual peer appropriately; broad trust networks can create spoofed inspection identities.
 
@@ -1296,7 +1314,7 @@ Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with 
 | `listen` | No | Yes | Bound public socket is retained. |
 | `admin_listen` | No | Yes | Bound administrative socket is retained. |
 | `log_filter` | No | Yes | Installed tracing subscriber/filter is fixed; the startup environment override still applies. |
-| `trusted_proxies` | Yes | No | New requests resolve addresses using the new immutable network list. |
+| `trusted_proxies` | Yes | No | New requests use the atomically prepared manual/provider matcher; failed reloads retain both previous lists. |
 | `[access]` presence | Yes | No | Global listener policy belongs to the admission snapshot. |
 | `access.ip_allow`, `access.ip_deny` | Yes | No | Compile complete bounded numeric network lists before publication. |
 | `access.user_agent_allow`, `access.user_agent_deny` | Yes | No | Compile supported bounded UA rules before publication. |

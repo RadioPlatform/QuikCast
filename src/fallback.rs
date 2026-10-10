@@ -1,4 +1,4 @@
-//! Startup-validated, admission-time continuous mount routing. No live migration.
+//! Startup-validated continuous mount routing; HLS remains separate.
 use crate::{
     client::ConnectionInfo,
     config::MountConfig,
@@ -116,6 +116,41 @@ impl Routes {
         }
         Err(Error::NotFound)
     }
+    pub(crate) fn live_enabled(&self, requested: &str) -> bool {
+        self.chains
+            .get(requested)
+            .is_some_and(|chain| chain.len() > 1)
+    }
+    pub(crate) fn migrate(
+        &self,
+        lease: &mut ListenerLease,
+        key: Option<u16>,
+    ) -> Result<bool, Error> {
+        let Some(chain) = self.chains.get(lease.requested_mount()) else {
+            return Ok(false);
+        };
+        if chain.len() < 2 {
+            return Ok(false);
+        }
+        // A live fallback may return only to the originally requested mount.
+        // On loss resolve the complete original chain, including rapid recovery.
+        let count = if lease.generation.cancelled.is_cancelled() {
+            chain.len()
+        } else {
+            1
+        };
+        for mount in chain.iter().take(count) {
+            if lease.serves(mount) && !lease.generation.cancelled.is_cancelled() {
+                return Ok(false);
+            }
+            match lease.migrate(mount, key) {
+                Ok(true) => return Ok(true),
+                Ok(false) | Err(Error::NotFound) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
     pub(crate) fn metadata(&self, requested: &str) -> Result<http::HeaderMap, Error> {
         for mount in self.chains.get(requested).ok_or(Error::NotFound)? {
             match mount.metadata() {
@@ -143,6 +178,269 @@ mod tests {
             source_access: None,
             listener_auth: Default::default(),
         }
+    }
+    fn audio(media: crate::media::Media) -> Vec<u8> {
+        if media == crate::media::Media::Mp3 {
+            let mut bytes = vec![0; 417 * 3];
+            for offset in [0, 417, 834] {
+                bytes[offset..offset + 4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+            }
+            bytes
+        } else {
+            let mut bytes = vec![0; 10 * 3];
+            for offset in [0, 10, 20] {
+                bytes[offset..offset + 7].copy_from_slice(&[0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc]);
+            }
+            bytes
+        }
+    }
+    fn ready(
+        s: &Setup,
+        index: usize,
+        media: crate::media::Media,
+    ) -> Result<crate::mounts::SourceLease, Error> {
+        let mut source = s.mounts[index].claim(SourceMetadata {
+            media,
+            ..SourceMetadata::default()
+        })?;
+        source.start()?;
+        source.publish(&audio(media), &s.metrics, 16384)?;
+        Ok(source)
+    }
+    #[test]
+    fn live_multilevel_failback_identity_accounting_and_repeated_generations() -> Result<(), Error>
+    {
+        for media in [crate::media::Media::Mp3, crate::media::Media::Aac] {
+            let s = setup(4, 4)?;
+            let mut primary = Some(ready(&s, 0, media)?);
+            let mut backup = Some(ready(&s, 1, media)?);
+            let _last = ready(&s, 2, media)?;
+            let mut listener = listen(&s)?;
+            let direct = s.mounts[1].listener(&s.global)?;
+            let before = s.mounts[0].listener_page(None, 10)?.items.remove(0);
+            let key = crate::media::transition_header(
+                media,
+                &audio(media)[..7]
+                    .try_into()
+                    .map_err(|_| Error::StateUnavailable)?,
+            )
+            .map(|(_, key)| key);
+            for _ in 0..8 {
+                drop(primary.take());
+                assert!(s.routes.migrate(&mut listener, key)?);
+                assert!(listener.serves(&s.mounts[1]));
+                drop(backup.take());
+                assert!(s.routes.migrate(&mut listener, key)?);
+                assert!(listener.serves(&s.mounts[2]));
+                primary = Some(ready(&s, 0, media)?);
+                assert!(s.routes.migrate(&mut listener, key)?);
+                assert!(listener.serves(&s.mounts[0]));
+                let fresh = listen(&s)?;
+                assert!(fresh.serves(&s.mounts[0]));
+                drop(fresh);
+                backup = Some(ready(&s, 1, media)?);
+                assert!(direct.serves(&s.mounts[1]));
+                assert_eq!(
+                    s.metrics
+                        .active_listeners
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    2
+                );
+                assert_eq!(s.global.available_permits(), 2);
+            }
+            let after = s.mounts[0].listener_page(None, 10)?.items.remove(0);
+            assert_eq!(after.id, before.id);
+            assert_eq!(after.connected_at, before.connected_at);
+            assert_eq!(after.requested_mount, "/main");
+            assert_eq!(after.generation, listener.generation.id);
+            assert!(s.mounts[0].disconnect_listener(&after.id)?);
+            assert!(listener.record.cancelled.is_cancelled());
+            drop(listener);
+            drop(direct);
+            assert_eq!(s.global.available_permits(), 4);
+            assert_eq!(
+                s.metrics
+                    .active_listeners
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn live_absence_codec_reservoir_and_capacity_reject_without_double_admission()
+    -> Result<(), Error> {
+        let s = setup(1, 3)?;
+        let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+        let mut listener = listen(&s)?;
+        drop(primary);
+        assert!(!s.routes.migrate(&mut listener, Some(12))?);
+        let incompatible = ready(&s, 1, crate::media::Media::Aac)?;
+        assert!(!s.routes.migrate(&mut listener, Some(12))?);
+        drop(incompatible);
+        let mut backup = s.mounts[1].claim(SourceMetadata::default())?;
+        backup.start()?;
+        let mut dependent = audio(crate::media::Media::Mp3);
+        for start in [0, 417, 834] {
+            dependent[start + 4] = 1;
+        }
+        backup.publish(&dependent, &s.metrics, 16384)?;
+        assert!(!s.routes.migrate(&mut listener, Some(12))?);
+        backup.publish(&audio(crate::media::Media::Mp3), &s.metrics, 16384)?;
+        assert!(!s.routes.migrate(&mut listener, Some(12 | 256))?);
+        let held = s.mounts[1].listener(&s.global)?;
+        assert!(matches!(
+            s.routes.migrate(&mut listener, Some(12)),
+            Err(Error::ListenerLimitReached)
+        ));
+        assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+        assert_eq!(
+            s.metrics
+                .listeners_connected
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        drop(held);
+        assert!(s.routes.migrate(&mut listener, Some(12))?);
+        assert_eq!(s.mounts[0].snapshot()?.active_listeners, 0);
+        assert_eq!(s.mounts[1].snapshot()?.active_listeners, 1);
+        assert_eq!(
+            s.metrics
+                .listeners_connected
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        Ok(())
+    }
+    #[test]
+    fn live_destination_loss_admin_disconnect_drain_shutdown_and_concurrent_moves()
+    -> Result<(), Error> {
+        let s = setup(8, 8)?;
+        let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+        let backup = ready(&s, 1, crate::media::Media::Mp3)?;
+        let mut listeners = vec![listen(&s)?];
+        let id = s.mounts[0].listener_page(None, 10)?.items.remove(0).id;
+        listeners.extend((0..7).map(|_| listen(&s)).collect::<Result<Vec<_>, _>>()?);
+        drop(primary);
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| -> Result<(), Error> {
+            let handles: Vec<_> = listeners
+                .iter_mut()
+                .map(|listener| {
+                    let barrier = &barrier;
+                    let routes = &s.routes;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        routes.migrate(listener, Some(12))
+                    })
+                })
+                .collect();
+            for handle in handles {
+                assert!(handle.join().map_err(|_| Error::StateUnavailable)??);
+            }
+            Ok(())
+        })?;
+        assert_eq!(s.mounts[1].snapshot()?.active_listeners, 8);
+
+        let recovery = ready(&s, 0, crate::media::Media::Mp3)?;
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| -> Result<(), Error> {
+            let first = &mut listeners[0];
+            let barrier = &barrier;
+            let migration = scope.spawn(|| {
+                barrier.wait();
+                s.routes.migrate(first, Some(12))
+            });
+            barrier.wait();
+            // Cancellation can win before or after the atomic record transfer.
+            assert!(Mount::disconnect_listener_any(s.mounts.to_vec(), &id)?);
+            let _ = migration.join().map_err(|_| Error::StateUnavailable)??;
+            Ok(())
+        })?;
+        assert!(listeners[0].record.cancelled.is_cancelled());
+        drop(recovery);
+        drop(backup);
+        assert!(!s.routes.migrate(&mut listeners[1], Some(12))?);
+        let _backup = ready(&s, 1, crate::media::Media::Mp3)?;
+        s.mounts[1].shutdown();
+        assert!(matches!(
+            s.routes.migrate(&mut listeners[1], Some(12)),
+            Err(Error::ShuttingDown)
+        ));
+        drop(listeners);
+        assert_eq!(s.global.available_permits(), 8);
+        assert_eq!(
+            s.metrics
+                .active_listeners
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        Ok(())
+    }
+    #[test]
+    fn live_source_cancellation_races_commit_and_drain_keeps_existing_ownership()
+    -> Result<(), Error> {
+        for _ in 0..16 {
+            let s = setup(4, 4)?;
+            let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+            let backup = ready(&s, 1, crate::media::Media::Mp3)?;
+            let _last = ready(&s, 2, crate::media::Media::Mp3)?;
+            let mut listener = listen(&s)?;
+            drop(primary);
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| -> Result<(), Error> {
+                let barrier = &barrier;
+                let migration = scope.spawn(|| {
+                    barrier.wait();
+                    s.routes.migrate(&mut listener, Some(12))
+                });
+                barrier.wait();
+                drop(backup);
+                assert!(migration.join().map_err(|_| Error::StateUnavailable)??);
+                Ok(())
+            })?;
+            // Either the backup was committed before cancellation or the resolver
+            // skipped its closed generation. The next resolution reaches last.
+            if listener.generation.cancelled.is_cancelled() {
+                assert!(s.routes.migrate(&mut listener, Some(12))?);
+            }
+            assert!(listener.serves(&s.mounts[2]));
+            assert_eq!(
+                s.metrics
+                    .active_listeners
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                1
+            );
+        }
+        let s = setup(2, 2)?;
+        let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+        let _backup = ready(&s, 1, crate::media::Media::Mp3)?;
+        let mut listener = listen(&s)?;
+        drop(primary);
+        assert!(s.routes.migrate(&mut listener, Some(12))?);
+        let _recovery = ready(&s, 0, crate::media::Media::Mp3)?;
+        s.lifecycle.drain();
+        assert!(matches!(
+            s.routes.migrate(&mut listener, Some(12)),
+            Err(Error::ServerDraining)
+        ));
+        assert!(listener.serves(&s.mounts[1]));
+        assert_eq!(
+            s.metrics
+                .active_listeners
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        s.mounts[1].shutdown();
+        drop(listener);
+        assert_eq!(s.global.available_permits(), 2);
+        assert_eq!(
+            s.metrics
+                .active_listeners
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        Ok(())
     }
     #[test]
     fn graph_validation_covers_missing_self_cycles_duplicates_and_canonical_paths() {
@@ -215,6 +513,7 @@ secret = "0123456789abcdef"
         mounts: [Arc<Mount>; 3],
         global: Arc<Semaphore>,
         metrics: Arc<Metrics>,
+        lifecycle: Arc<crate::lifecycle::Lifecycle>,
     }
     fn setup(local: usize, global: usize) -> Result<Setup, Error> {
         let configs = vec![
@@ -247,6 +546,7 @@ secret = "0123456789abcdef"
             mounts,
             global: Arc::new(Semaphore::new(global)),
             metrics,
+            lifecycle,
         })
     }
     fn listen(s: &Setup) -> Result<ListenerLease, Error> {

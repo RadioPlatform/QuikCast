@@ -284,6 +284,68 @@ impl Ring {
         }
         cursor
     }
+    /// Select a retained, confirmed boundary with a full independent frame.
+    /// Inspection copies only the header/side-info prefix, never the ring payload.
+    pub(crate) fn transition_join(
+        &self,
+        media: crate::media::Media,
+        key: Option<u16>,
+    ) -> Option<Cursor> {
+        for entry in self.entries.iter().rev() {
+            for offset in [entry.last_boundary, entry.first_boundary]
+                .into_iter()
+                .flatten()
+            {
+                let mut cursor = Cursor {
+                    sequence: entry.sequence,
+                    offset,
+                    waiting_boundary: false,
+                    chain: self.chain,
+                };
+                let selected = cursor;
+                let mut prefix = [0u8; 11];
+                let width = if media == crate::media::Media::Mp3 {
+                    8
+                } else {
+                    7
+                };
+                let mut copied = 0;
+                let available = self.total - entry.position - offset as u64;
+                while let Read::Data(bytes) = self.read(&mut cursor) {
+                    let take = (width - copied).min(bytes.len());
+                    prefix[copied..copied + take].copy_from_slice(&bytes[..take]);
+                    copied += take;
+                    if copied == width {
+                        break;
+                    }
+                }
+                if copied < width {
+                    continue;
+                }
+                let header: [u8; 7] = prefix[..7].try_into().ok()?;
+                let Some((length, candidate)) = crate::media::transition_header(media, &header)
+                else {
+                    continue;
+                };
+                if key.is_some_and(|key| key != candidate) {
+                    continue;
+                }
+                if media == crate::media::Media::Mp3 {
+                    let side = if header[1] & 1 == 0 { 6 } else { 4 };
+                    // Layer III reservoir reference must be zero at the new start.
+                    if prefix[side] != 0
+                        || (header[1] & 0x18 == 0x18 && prefix[side + 1] & 0x80 != 0)
+                    {
+                        continue;
+                    }
+                }
+                if available >= length as u64 {
+                    return Some(selected);
+                }
+            }
+        }
+        None
+    }
     pub(crate) fn floor(&self) -> u64 {
         self.entries.front().map_or(self.next, |e| e.sequence)
     }

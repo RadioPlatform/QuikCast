@@ -151,9 +151,106 @@ pub(crate) fn adts(h: &[u8; 7]) -> Option<(usize, u16)> {
     ))
 }
 
+/// Parameters that must remain stable across a continuous response. Bitrate and
+/// padding may vary; channel mode is deliberately compared conservatively.
+pub(crate) fn transition_header(media: Media, h: &[u8; 7]) -> Option<(usize, u16)> {
+    match media {
+        Media::Mp3 => mp3(h).map(|(length, key)| (length, key | (u16::from(h[3] >> 6) << 8))),
+        // ADTS cannot prove the implicit SBR/PS configuration of HE-AAC.
+        Media::Aac if h[1] & 8 == 0 && h[2] >> 6 == 1 && h[6] & 3 == 0 => adts(h),
+        _ => None,
+    }
+}
+
+/// Constant-space observation of bytes actually emitted. A partial frame at
+/// source EOF cannot be spliced safely and retains the legacy disconnect path.
+pub(crate) struct Seam {
+    media: Media,
+    header: [u8; 7],
+    filled: usize,
+    remaining: usize,
+    pub key: Option<u16>,
+    valid: bool,
+}
+impl Seam {
+    pub(crate) fn new(media: Media) -> Self {
+        Self {
+            media,
+            header: [0; 7],
+            filled: 0,
+            remaining: 0,
+            key: None,
+            valid: true,
+        }
+    }
+    pub(crate) fn boundary(&self) -> bool {
+        self.valid && self.filled == 0 && self.remaining == 0
+    }
+    /// Stop each body frame at an audio boundary when possible, giving failback
+    /// a chance even when the source publishes chunks spanning many frames.
+    pub(crate) fn consume(&mut self, bytes: &[u8]) -> usize {
+        if !self.valid {
+            return bytes.len();
+        }
+        for (i, byte) in bytes.iter().enumerate() {
+            if self.remaining != 0 {
+                self.remaining -= 1;
+                if self.remaining == 0 {
+                    return i + 1;
+                }
+            } else {
+                self.header[self.filled] = *byte;
+                self.filled += 1;
+                if self.filled == 7 {
+                    if let Some((length, key)) = transition_header(self.media, &self.header) {
+                        if self.key.is_some_and(|old| old != key) {
+                            self.valid = false;
+                            return bytes.len();
+                        }
+                        self.key = Some(key);
+                        self.remaining = length - 7;
+                        self.filled = 0;
+                    } else {
+                        self.valid = false;
+                        return bytes.len();
+                    }
+                }
+            }
+        }
+        bytes.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seams_require_complete_consistent_frames_and_supported_profiles() {
+        let mut frame = vec![0; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        let mut seam = Seam::new(Media::Mp3);
+        assert_eq!(seam.consume(&frame[..100]), 100);
+        assert!(!seam.boundary());
+        assert_eq!(seam.consume(&frame[100..]), 317);
+        assert!(seam.boundary());
+        assert_eq!(seam.key, Some(12));
+        frame[3] = 0xc0;
+        seam.consume(&frame);
+        assert!(!seam.boundary());
+        let h = [0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc];
+        assert!(transition_header(Media::Aac, &h).is_some());
+        for media in [
+            Media::AacPlus,
+            Media::Ogg,
+            Media::ApplicationOgg,
+            Media::Flac,
+        ] {
+            assert!(transition_header(media, &h).is_none());
+        }
+        let mut multi = h;
+        multi[6] |= 1;
+        assert!(transition_header(Media::Aac, &multi).is_none());
+    }
     #[test]
     fn frame_headers_and_split_boundaries() {
         assert_eq!(mp3(&[0xff, 0xfb, 0x90, 0, 0, 0, 0]), Some((417, 12)));

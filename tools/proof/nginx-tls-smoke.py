@@ -80,7 +80,9 @@ def main():
         server_config = f'''listen="127.0.0.1:{public}"
 admin_listen="127.0.0.1:{admin}"
 log_filter="error"
-trusted_proxies=["127.0.0.1/32"]
+[trusted_proxies]
+ips=["127.0.0.1"]
+providers=[]
 [management]
 token_file="management.secret"
 [limits]

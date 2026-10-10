@@ -725,10 +725,8 @@ fn listener_endpoint(
         return Ok(no_listener());
     }
     if head.method == Method::DELETE {
-        for mount in runtime.all_mounts()? {
-            if mount.disconnect_listener(id)? {
-                return Ok(accepted_disconnect());
-            }
+        if crate::mounts::Mount::disconnect_listener_any(runtime.all_mounts()?, id)? {
+            return Ok(accepted_disconnect());
         }
         return Ok(no_listener());
     }

@@ -12,7 +12,9 @@ A shared country database with additional restrictions on `/radio`:
 listen = "127.0.0.1:8000"
 admin_listen = "127.0.0.1:9090"
 # Enable only when this peer is your trusted proxy:
-# trusted_proxies = ["127.0.0.1/32"]
+# [trusted_proxies]
+# ips = ["127.0.0.1"]
+# providers = [] # Set to ["cloudflare"] for direct Cloudflare peers.
 
 [access]
 # Optional override; omit to use the bundled IPv4/IPv6 country database.

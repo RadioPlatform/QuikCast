@@ -1419,7 +1419,7 @@ async fn native_management_controls_real_source_and_listener_transports() -> Tes
         token_file: None,
     });
     settings.mounts[0].listener_limit = Some(1);
-    settings.trusted_proxies = vec!["127.0.0.1/32".into()];
+    settings.trusted_proxies.ips = vec!["127.0.0.1/32".into()];
     let server = TestServer::start(settings).await?;
     let response = request(
         server.admin,
@@ -2363,7 +2363,7 @@ fn fallback_settings() -> Config {
     settings
 }
 #[tokio::test]
-async fn fallback_http_identity_accounting_primary_return_and_source_loss() -> TestResult {
+async fn fallback_http_identity_accounting_incompatible_recovery_and_source_loss() -> TestResult {
     let server = TestServer::start(fallback_settings()).await?;
     let unavailable = request(
         server.address,
@@ -2419,9 +2419,20 @@ async fn fallback_http_identity_accounting_primary_return_and_source_loss() -> T
         metric(&server.metrics, "fallback_listener_admissions_total"),
         1
     );
-    let mut primary = source(&server, "PUT", "HTTP/1.1").await?;
-    let mut fresh = listener(&server).await?;
-    primary.write_all(&AUDIO[..4096]).await?;
+    // Admission may select another codec, but an existing MP3 response cannot
+    // change its MIME or decoder configuration when that primary returns.
+    let mut primary = TcpStream::connect(server.address).await?;
+    primary
+        .write_all(
+            source_head("PUT", "HTTP/1.1", "")
+                .replace("audio/mpeg", "audio/aac")
+                .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut primary).await?.starts_with(b"HTTP/1.0 200"));
+    let mut fresh = migration_listener(&server, "/station.mp3").await?;
+    let aac = include_bytes!("../fixtures/icecast/2.4.4-media-complete/aac.adts");
+    primary.write_all(&aac[..4096]).await?;
     timeout(Duration::from_secs(2), fresh.read_exact(&mut bytes)).await??;
     backup.write_all(&AUDIO[4096..8192]).await?;
     timeout(Duration::from_secs(2), old.read_exact(&mut bytes)).await??;
@@ -2645,7 +2656,7 @@ async fn access_uses_trusted_resolved_address_and_ignores_spoofing() -> TestResu
             "ip_allow=['203.0.113.0/24']\nip_deny=['203.0.113.9']",
         )?);
         if trusted {
-            settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+            settings.trusted_proxies.ips = vec!["127.0.0.0/8".into()];
         }
         let server = TestServer::start(settings).await?;
         let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
@@ -2684,7 +2695,7 @@ async fn access_uses_trusted_resolved_address_and_ignores_spoofing() -> TestResu
 #[tokio::test]
 async fn access_bundled_country_without_global_table_ipv4_ipv6() -> TestResult {
     let mut settings = drain_settings();
-    settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+    settings.trusted_proxies.ips = vec!["127.0.0.0/8".into()];
     settings.mounts[0].access = Some(access_policy("countries_allow=['US']")?);
     let server = TestServer::start(settings).await?;
     let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
@@ -2708,7 +2719,7 @@ async fn access_bundled_country_without_global_table_ipv4_ipv6() -> TestResult {
 #[tokio::test]
 async fn access_country_global_ua_mount_country_and_private_unknown() -> TestResult {
     let mut settings = drain_settings();
-    settings.trusted_proxies = vec!["127.0.0.0/8".into()];
+    settings.trusted_proxies.ips = vec!["127.0.0.0/8".into()];
     let mut access = global_access("user_agent_allow=['exact:radio']")?;
     access.geoip_database = Some(
         concat!(
@@ -3181,7 +3192,7 @@ async fn source_access_proxy_resolution_spoofing_mapped_and_ipv6() -> TestResult
             "ip_allow=['203.0.113.0/24','2001:db8::/32']\nip_deny=['203.0.113.9','2001:db8::9']",
         )?);
         if trusted {
-            settings.trusted_proxies = vec!["127.0.0.1".into()];
+            settings.trusted_proxies.ips = vec!["127.0.0.1".into()];
         }
         let server = TestServer::start(settings).await?;
         for (method, version) in [("PUT", "HTTP/1.1"), ("SOURCE", "ICE/1.0")] {
@@ -3237,7 +3248,7 @@ async fn source_access_proxy_resolution_spoofing_mapped_and_ipv6() -> TestResult
 #[tokio::test]
 async fn source_access_metadata_listener_and_fallback_are_independent() -> TestResult {
     let mut settings = fallback_settings();
-    settings.trusted_proxies = vec!["127.0.0.1".into()];
+    settings.trusted_proxies.ips = vec!["127.0.0.1".into()];
     settings.mounts[0].source_access = Some(source_policy("ip_deny=['127.0.0.0/8']")?);
     settings.mounts[1].source_access = Some(source_policy("ip_allow=['203.0.113.20']")?);
     let server = TestServer::start(settings).await?;
@@ -3673,4 +3684,128 @@ async fn dynamic_drain_and_administrative_disconnect_use_normal_lifecycle() -> T
         404
     );
     server.stop().await
+}
+
+// Synthetic independent frames make the exact splice points deterministic.
+fn migration_frames(mime: &str, payload: u8) -> (Vec<u8>, usize) {
+    let length = if mime == "audio/mpeg" { 417 } else { 10 };
+    let mut bytes = vec![payload; length * 3];
+    for offset in [0, length, length * 2] {
+        if mime == "audio/mpeg" {
+            bytes[offset..offset + 6].copy_from_slice(&[0xff, 0xfb, 0x90, 0, 0, 0]);
+        } else {
+            bytes[offset..offset + 7].copy_from_slice(&[0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc]);
+        }
+    }
+    (bytes, length)
+}
+async fn migration_listener(server: &TestServer, path: &str) -> TestResult<TcpStream> {
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket
+        .write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+        .await?;
+    assert!(head(&mut socket).await?.starts_with(b"HTTP/1.0 200"));
+    Ok(socket)
+}
+async fn migration_read(socket: &mut TcpStream, expected: &[u8]) -> TestResult {
+    let mut bytes = vec![0; expected.len()];
+    timeout(Duration::from_secs(2), socket.read_exact(&mut bytes)).await??;
+    assert_eq!(bytes, expected);
+    Ok(())
+}
+#[tokio::test]
+async fn live_fallback_and_failback_keep_http_socket_identity_and_admin_controls() -> TestResult {
+    for mime in ["audio/mpeg", "audio/aac"] {
+        let server = TestServer::start(fallback_settings()).await?;
+        let mut primary = TcpStream::connect(server.address).await?;
+        primary
+            .write_all(
+                source_head("PUT", "HTTP/1.1", "")
+                    .replace("audio/mpeg", mime)
+                    .as_bytes(),
+            )
+            .await?;
+        assert!(head(&mut primary).await?.starts_with(b"HTTP/1.0 200"));
+        let mut backup = fallback_encoder(&server, mime).await?;
+        let mut client = migration_listener(&server, "/station.mp3").await?;
+        let mut direct = migration_listener(&server, "/other.mp3").await?;
+        let (original, length) = migration_frames(mime, 0x11);
+        let (fallback, _) = migration_frames(mime, 0x22);
+        primary.write_all(&original).await?;
+        migration_read(&mut client, &original).await?;
+        backup.write_all(&fallback).await?;
+        migration_read(&mut direct, &fallback).await?;
+        let before = management(&server, "GET", "/api/listeners?mount=%2Fstation.mp3")
+            .await?
+            .1;
+        let id = before["items"][0]["id"]
+            .as_str()
+            .ok_or("listener id")?
+            .to_owned();
+        // The administrative response synchronizes source cancellation with the test.
+        assert_eq!(
+            management(&server, "DELETE", "/api/sources/station.mp3")
+                .await?
+                .0,
+            204
+        );
+        migration_read(&mut client, &fallback[length * 2..]).await?;
+        let moved = management(&server, "GET", "/api/listeners?mount=%2Fother.mp3")
+            .await?
+            .1;
+        assert_eq!(moved["items"].as_array().ok_or("items")?.len(), 2);
+        assert!(
+            moved["items"]
+                .as_array()
+                .ok_or("items")?
+                .iter()
+                .any(|item| item["id"] == id && item["requested_mount"] == "/station.mp3")
+        );
+        assert_eq!(metric(&server.metrics, "active_listeners"), 2);
+        assert_eq!(metric(&server.metrics, "listeners_connected_total"), 2);
+        drop(primary);
+        observe_metric(&server.metrics, "active_sources", 1).await?;
+        let mut recovered = TcpStream::connect(server.address).await?;
+        recovered
+            .write_all(
+                source_head("PUT", "HTTP/1.1", "")
+                    .replace("audio/mpeg", mime)
+                    .as_bytes(),
+            )
+            .await?;
+        assert!(head(&mut recovered).await?.starts_with(b"HTTP/1.0 200"));
+        let (returned, _) = migration_frames(mime, 0x33);
+        recovered.write_all(&returned).await?;
+        migration_read(&mut client, &returned[length * 2..]).await?;
+        let after = management(&server, "GET", "/api/listeners?mount=%2Fstation.mp3")
+            .await?
+            .1;
+        assert_eq!(after["items"][0]["id"], id);
+        assert_eq!(
+            after["items"][0]["connected_at"],
+            before["items"][0]["connected_at"]
+        );
+        assert_eq!(
+            management(&server, "GET", "/api/mounts/other.mp3").await?.1["active_listeners"],
+            1
+        );
+        let mut fresh = migration_listener(&server, "/station.mp3").await?;
+        recovered.write_all(&returned).await?;
+        migration_read(&mut fresh, &returned).await?;
+        migration_read(&mut client, &returned).await?;
+        backup.write_all(&fallback).await?;
+        migration_read(&mut direct, &fallback).await?;
+        assert_eq!(
+            management(&server, "DELETE", &format!("/api/listeners/{id}"))
+                .await?
+                .0,
+            204
+        );
+        let mut end = Vec::new();
+        timeout(Duration::from_secs(2), client.read_to_end(&mut end)).await??;
+        assert!(end.is_empty());
+        // Shutdown owns and cleans the remaining migrated/direct sessions and sources.
+        server.stop().await?;
+    }
+    Ok(())
 }

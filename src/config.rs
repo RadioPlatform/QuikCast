@@ -7,6 +7,8 @@ pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
+pub use crate::trusted_proxies::{TrustedProxiesConfig, TrustedProxyProvider};
+
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
 pub use crate::listener_auth::ListenerAuthConfig;
 pub use crate::relay::config::{RelayConfig, UpstreamConfig};
@@ -25,7 +27,7 @@ pub struct Config {
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
     pub ui: UiConfig,
-    pub trusted_proxies: Vec<String>,
+    pub trusted_proxies: TrustedProxiesConfig,
     pub access: Option<AccessConfig>,
 }
 
@@ -42,7 +44,7 @@ impl Default for Config {
             hls: None,
             management: None,
             ui: UiConfig::default(),
-            trusted_proxies: Vec::new(),
+            trusted_proxies: TrustedProxiesConfig::default(),
             access: None,
         }
     }
@@ -277,16 +279,7 @@ impl Config {
         let source_credential = self.sources.credential()?;
         self.sources.defaults.headers()?;
         crate::relay::config::validate(self)?;
-        if self.trusted_proxies.len() > 64 {
-            return Err(Error::validation("trusted_proxies", "maximum 64 entries"));
-        }
-        for (index, proxy) in self.trusted_proxies.iter().enumerate() {
-            crate::client::Network::parse(proxy).map_err(|e| {
-                e.context(format!(
-                    "trusted_proxies[{index}]: invalid IP/CIDR {proxy:?}"
-                ))
-            })?;
-        }
+        self.trusted_proxies.prepare()?;
         if let Some(hls) = &self.hls {
             hls.validate().map_err(|e| e.context("hls"))?;
         }
@@ -556,7 +549,7 @@ mod tests {
         });
         assert!(config.validate().is_err());
         config.mounts.pop();
-        config.trusted_proxies.push("192.0.2.0/33".into());
+        config.trusted_proxies.ips.push("192.0.2.0/33".into());
         assert!(config.validate().is_err());
         for token in ["short", "space-containing-token-0123456789 abcd"] {
             assert!(

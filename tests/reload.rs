@@ -605,7 +605,7 @@ async fn proxy_reload_changes_new_admissions_without_reinterpreting_recorded_ide
         basic("source", SECRET)
     );
     assert_eq!(status(&request(server.public, put.clone()).await?)?, 403);
-    files.write(&format!("trusted_proxies=['127.0.0.1']\n{original}"))?;
+    files.write(&format!("{original}\n[trusted_proxies]\nips=['127.0.0.1']"))?;
     server.reload.reload().await?;
     let mut producer = TcpStream::connect(server.public).await?;
     producer.write_all(put.as_bytes()).await?;

@@ -669,6 +669,8 @@ async fn route(
             progress.gate.clone(),
             &observation,
             icy && media.supports_icy(),
+            runtime.clone(),
+            progress.clone(),
         )
         .boxed_unsync();
         (body, headers)

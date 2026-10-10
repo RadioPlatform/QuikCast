@@ -312,7 +312,7 @@ impl Mount {
         let record = Arc::new(ListenerRecord {
             id: opaque_id.clone(),
             requested_mount: requested_mount.to_owned(),
-            generation: generation.id,
+            generation: AtomicU64::new(generation.id),
             connected_at: crate::management::unix_ms(),
             start: Instant::now(),
             connection,
@@ -485,6 +485,31 @@ impl Mount {
         };
         Ok(crate::management::ListenerPage { items, next_after })
     }
+    /// Lock the serving registries in the same order as migration. An ID lookup
+    /// cannot miss a session moving from a later mount to an already scanned one.
+    pub(crate) fn disconnect_listener_any(
+        mut mounts: Vec<Arc<Mount>>,
+        id: &str,
+    ) -> Result<bool, Error> {
+        mounts.sort_by(|a, b| a.path.cmp(&b.path));
+        let records = mounts
+            .iter()
+            .map(|mount| mount.records.lock().map_err(|_| Error::StateUnavailable))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (mount, records) in mounts.iter().zip(&records) {
+            if let Some(record) = records.get(id) {
+                record.reason.store(
+                    DisconnectReason::AdministrativeDisconnect as u8,
+                    Ordering::Release,
+                );
+                record.cancelled.cancel();
+                tracing::info!(mount=%mount.path,listener_id=%id,result="cancelled",disconnect_reason="administrative_disconnect","listener disconnected administratively");
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    #[cfg(test)]
     pub(crate) fn disconnect_listener(&self, id: &str) -> Result<bool, Error> {
         let records = self.records.lock().map_err(|_| Error::StateUnavailable)?;
         let Some(record) = records.get(id) else {
@@ -874,7 +899,7 @@ pub(crate) struct ListenerLease {
 pub(crate) struct ListenerRecord {
     id: String,
     requested_mount: String,
-    generation: u64,
+    generation: AtomicU64,
     connected_at: u64,
     start: Instant,
     connection: crate::client::ConnectionInfo,
@@ -884,6 +909,100 @@ pub(crate) struct ListenerRecord {
     reason: Arc<AtomicU8>,
 }
 impl ListenerLease {
+    pub(crate) fn requested_mount(&self) -> &str {
+        &self.record.requested_mount
+    }
+    pub(crate) fn serves(&self, mount: &Arc<Mount>) -> bool {
+        Arc::ptr_eq(&self.owner, mount)
+    }
+    pub(crate) fn migrate(&mut self, target: &Arc<Mount>, key: Option<u16>) -> Result<bool, Error> {
+        target.lifecycle.admit()?;
+        // Destination admission stays locked through commit, so source removal,
+        // shutdown, or replacement cannot invalidate the selected generation.
+        let state = target
+            .admission
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?;
+        if state.closed {
+            return Err(Error::ShuttingDown);
+        }
+        let Some((Phase::Streaming, generation)) = &state.active else {
+            return Ok(false);
+        };
+        if generation.cancelled.is_cancelled()
+            || Arc::ptr_eq(generation, &self.generation)
+            || generation.metadata.media != self.generation.metadata.media
+        {
+            return Ok(false);
+        }
+        let cursor = {
+            let ring = generation
+                .ring
+                .lock()
+                .map_err(|_| Error::StateUnavailable)?;
+            let Some(cursor) = ring.transition_join(generation.metadata.media, key) else {
+                return Ok(false);
+            };
+            cursor
+        };
+        let same_mount = Arc::ptr_eq(&self.owner, target);
+        let local = if same_mount {
+            None
+        } else {
+            Some(
+                target
+                    .listeners
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| Error::ListenerLimitReached)?,
+            )
+        };
+        // All two-mount record operations use lexical path order. Admission is
+        // never acquired under records; no lock spans network I/O or an await.
+        if same_mount {
+            let _records = target.records.lock().map_err(|_| Error::StateUnavailable)?;
+            target.lifecycle.admit()?;
+            if self.record.cancelled.is_cancelled() {
+                return Ok(false);
+            }
+            self.record
+                .generation
+                .store(generation.id, Ordering::Relaxed);
+        } else {
+            let (first, second) = if self.owner.path < target.path {
+                (&self.owner, target)
+            } else {
+                (target, &self.owner)
+            };
+            let mut a = first.records.lock().map_err(|_| Error::StateUnavailable)?;
+            let mut b = second.records.lock().map_err(|_| Error::StateUnavailable)?;
+            target.lifecycle.admit()?;
+            if self.record.cancelled.is_cancelled() {
+                return Ok(false);
+            }
+            self.record
+                .generation
+                .store(generation.id, Ordering::Relaxed);
+            if self.owner.path < target.path {
+                a.remove(&self.record.id);
+                b.insert(self.record.id.clone(), self.record.clone());
+            } else {
+                b.remove(&self.record.id);
+                a.insert(self.record.id.clone(), self.record.clone());
+            }
+        }
+        self.generation = generation.clone();
+        self.cursor = cursor;
+        self.initialization = bytes::Bytes::new();
+        self.position.store(cursor.sequence, Ordering::Release);
+        if let Some(local) = local {
+            self._local = local;
+        }
+        self.owner = target.clone();
+        self.mount = target.path.clone();
+        tracing::info!(listener_id=%self.record.id, requested_mount=%self.record.requested_mount, serving_mount=%self.mount, generation=self.generation.id, "listener migrated");
+        Ok(true)
+    }
     pub(crate) fn serving_bytes(&self) -> Arc<AtomicU64> {
         self.owner.bytes_served.clone()
     }
@@ -895,7 +1014,7 @@ impl ListenerRecord {
             mount: mount.to_owned(),
             requested_mount: self.requested_mount.clone(),
             serving_mount: mount.to_owned(),
-            generation: self.generation,
+            generation: self.generation.load(Ordering::Relaxed),
             connected_at: self.connected_at,
             connected_since: crate::observability::timestamp(self.connected_at),
             duration_ms: self.start.elapsed().as_millis() as u64,

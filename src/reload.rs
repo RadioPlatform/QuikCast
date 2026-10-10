@@ -3,7 +3,6 @@
 use crate::{
     access::{Access, Policy},
     auth::{Bearer, Credential},
-    client::Network,
     config::{Config, Limits, MountConfig},
     error::Error,
     fallback::Routes,
@@ -11,6 +10,7 @@ use crate::{
     relay::Relay,
     server::Runtime,
     source_access::SourcePolicy,
+    trusted_proxies::TrustedProxies,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -34,7 +34,7 @@ pub(crate) struct Snapshot {
     pub source_defaults: http::HeaderMap,
     pub routes: Routes,
     pub access: Access,
-    pub trusted_proxies: Vec<Network>,
+    pub trusted_proxies: TrustedProxies,
     pub management: Option<Bearer>,
     pub ui: Option<Arc<crate::ui::Console>>,
     pub hls_credential: Option<Arc<Credential>>,
@@ -267,11 +267,7 @@ impl Snapshot {
             allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
             routes: Routes::new(&config.mounts, mounts)?,
             access,
-            trusted_proxies: config
-                .trusted_proxies
-                .iter()
-                .map(|s| Network::parse(s))
-                .collect::<Result<_, _>>()?,
+            trusted_proxies: config.trusted_proxies.prepare()?,
             management: config
                 .management
                 .as_ref()
@@ -564,11 +560,59 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn trusted_proxy_manual_and_provider_reload_is_atomic() -> Result<(), Error> {
+        let files = Files::new()?;
+        files.write(&text(""))?;
+        let server = Server::from_path(&files.path())?;
+        let handle = server.reload_handle();
+        let manual = [127, 0, 0, 1].into();
+        let cloudflare = [173, 245, 48, 10].into();
+        for (generation, fields, has_manual, has_provider) in [
+            (2, "ips=['127.0.0.1']", true, false),
+            (3, "ips=[]", false, false),
+            (4, "providers=['cloudflare']", false, true),
+            (5, "providers=[]", false, false),
+            (6, "ips=['127.0.0.1']\nproviders=['cloudflare']", true, true),
+            (7, "ips=['192.0.2.10']\nproviders=[]", false, false),
+            (8, "ips=['127.0.0.1']\nproviders=['cloudflare']", true, true),
+        ] {
+            files.write(&text(&format!("[trusted_proxies]\n{fields}")))?;
+            assert_eq!(handle.reload().await?, generation);
+            let snapshot = server.runtime.config.load_full();
+            assert_eq!(snapshot.trusted_proxies.contains(manual), has_manual);
+            assert_eq!(
+                snapshot.trusted_proxies.is_cloudflare(cloudflare),
+                has_provider
+            );
+        }
+        let previous = server.runtime.config.load_full();
+        for (fields, diagnostic) in [
+            (
+                "ips=['192.0.2.10','10.0.0.999']\nproviders=[]",
+                "trusted_proxies.ips[1]",
+            ),
+            (
+                "ips=['192.0.2.10']\nproviders=['cloudfare']",
+                "trusted_proxies.providers[0]",
+            ),
+        ] {
+            files.write(&text(&format!("[trusted_proxies]\n{fields}")))?;
+            let error = handle.reload().await.err().ok_or(Error::StateUnavailable)?;
+            assert!(error.to_string().contains(diagnostic), "{error}");
+            let active = server.runtime.config.load_full();
+            assert!(Arc::ptr_eq(&previous, &active));
+            assert!(active.trusted_proxies.contains(manual));
+            assert!(active.trusted_proxies.is_cloudflare(cloudflare));
+            assert!(!active.trusted_proxies.contains([192, 0, 2, 10].into()));
+        }
+        Ok(())
+    }
+    #[tokio::test]
     async fn secret_files_acl_proxy_and_fallback_commit_together() -> Result<(), Error> {
         let files = Files::new()?;
         std::fs::write(files.0.join("source"), SECRET)?;
         let original = text(
-            "trusted_proxies=['127.0.0.1']\n[management]\ntoken='old-management-token-0123456789abcdef'",
+            "[trusted_proxies]\nips=['127.0.0.1']\n[management]\ntoken='old-management-token-0123456789abcdef'",
         )
         .replace(&format!("secret='{SECRET}'"), "secret_file='source'")
         .replace("path='/a'", "path='/a'\nfallback='/b'");
@@ -589,7 +633,7 @@ mod tests {
         )?;
         std::fs::write(files.0.join("source"), "rotated-source-secret-0123456789")?;
         files.write(&original.replace("fallback='/b'", "fallback='/c'")
-            .replace("trusted_proxies=['127.0.0.1']", "trusted_proxies=['192.0.2.0/24']")
+            .replace("[trusted_proxies]\nips=['127.0.0.1']", "[trusted_proxies]\nips=['192.0.2.0/24']")
             .replace("old-management-token", "new-management-token")
             .replace("path='/a'\nfallback='/c'\nsecret_file='source'", "path='/a'\nfallback='/c'\nsecret_file='source'\n[mounts.source_access]\nip_deny=['127.0.0.1']\n[mounts.access]\nuser_agent_deny=['exact:blocked']"))?;
         assert_eq!(server.reload_handle().reload().await?, 2);
@@ -630,7 +674,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(!new.trusted_proxies[0].contains([127, 0, 0, 1].into()));
+        assert!(!new.trusted_proxies.contains([127, 0, 0, 1].into()));
         let new_listener = new.routes.listener(
             "/a",
             &permits,

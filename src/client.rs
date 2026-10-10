@@ -97,10 +97,29 @@ pub(crate) fn canonical_ip(ip: IpAddr) -> IpAddr {
 pub(crate) fn connection(
     peer: SocketAddr,
     headers: &http::HeaderMap,
-    trusted: &[Network],
+    trusted: &crate::trusted_proxies::TrustedProxies,
 ) -> ConnectionInfo {
     let mut client = canonical_ip(peer.ip());
-    if trusted.iter().any(|n| n.contains(client)) {
+    // Provider authority depends only on the independently verified transport peer.
+    let cloudflare_client = if trusted.is_cloudflare(client) {
+        let mut values = headers.get_all("cf-connecting-ip").iter();
+        values.next().and_then(|header| {
+            if values.next().is_some() || header.as_bytes().len() > 45 {
+                return None;
+            }
+            header
+                .to_str()
+                .ok()?
+                .parse::<IpAddr>()
+                .ok()
+                .map(canonical_ip)
+        })
+    } else {
+        None
+    };
+    if let Some(ip) = cloudflare_client {
+        client = ip;
+    } else if trusted.contains(client) {
         let values = headers.get_all("x-forwarded-for");
         let mut iter = values.iter();
         if let Some(header) = iter.next()
@@ -130,7 +149,7 @@ pub(crate) fn connection(
             if valid {
                 // Walk from the transport peer toward the client. Stop at the first untrusted hop.
                 for ip in addresses[..count].iter().rev() {
-                    if !trusted.iter().any(|n| n.contains(client)) {
+                    if !trusted.contains(client) {
                         break;
                     }
                     client = canonical_ip(*ip);
@@ -153,10 +172,10 @@ mod tests {
     #[test]
     fn mapped_peer_and_forwarded_hops_are_canonical() -> Result<(), Box<dyn std::error::Error>> {
         let peer: SocketAddr = "[::ffff:127.0.0.1]:1234".parse()?;
-        let trusted = [
+        let trusted = crate::trusted_proxies::TrustedProxies::manual(vec![
             Network::parse("127.0.0.0/8")?,
             Network::parse("10.0.0.0/8")?,
-        ];
+        ]);
         let mut headers = http::HeaderMap::new();
         headers.insert(
             "x-forwarded-for",
@@ -167,7 +186,7 @@ mod tests {
             Some("203.0.113.8".parse()?)
         );
         assert_eq!(
-            connection(peer, &headers, &[]).client_ip,
+            connection(peer, &headers, &Default::default()).client_ip,
             Some("127.0.0.1".parse()?)
         );
         Ok(())
@@ -175,10 +194,10 @@ mod tests {
     #[test]
     fn forwarding_contract() -> Result<(), Box<dyn std::error::Error>> {
         let peer = "127.0.0.1:1234".parse()?;
-        let trusted = [
+        let trusted = crate::trusted_proxies::TrustedProxies::manual(vec![
             Network::parse("127.0.0.0/8")?,
             Network::parse("10.0.0.0/8")?,
-        ];
+        ]);
         let mut headers = http::HeaderMap::new();
         assert_eq!(
             connection(peer, &headers, &trusted).client_ip,
@@ -189,7 +208,10 @@ mod tests {
             connection(peer, &headers, &trusted).client_ip,
             Some("1.2.3.4".parse()?)
         );
-        assert_eq!(connection(peer, &headers, &[]).client_ip, Some(peer.ip()));
+        assert_eq!(
+            connection(peer, &headers, &Default::default()).client_ip,
+            Some(peer.ip())
+        );
         headers.insert("x-forwarded-for", "9.9.9.9, 2.3.4.5".parse()?);
         assert_eq!(
             connection(peer, &headers, &trusted).client_ip,
@@ -209,7 +231,8 @@ mod tests {
             Some(peer.ip())
         );
         let v6peer: SocketAddr = "[::1]:1234".parse()?;
-        let v6trusted = [Network::parse("::1/128")?];
+        let v6trusted =
+            crate::trusted_proxies::TrustedProxies::manual(vec![Network::parse("::1/128")?]);
         headers.clear();
         headers.insert("x-forwarded-for", "2001:db8::1".parse()?);
         assert_eq!(

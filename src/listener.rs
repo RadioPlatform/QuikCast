@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 use tokio::sync::watch;
 use tokio_util::sync::ReusableBoxFuture;
@@ -24,14 +24,26 @@ pub(crate) struct Monitor {
     position: Arc<AtomicU64>,
     reason: Arc<AtomicU8>,
     cancelled: tokio_util::sync::CancellationToken,
+    wake: Arc<Mutex<Option<Waker>>>,
+    migratable: bool,
 }
 impl Monitor {
     pub(crate) fn check(&self) -> Option<DisconnectReason> {
         if self.cancelled.is_cancelled() {
             return Some(DisconnectReason::AdministrativeDisconnect);
         }
+        if self.migratable
+            && let Ok(wake) = self.wake.lock()
+            && let Some(waker) = wake.as_ref()
+        {
+            waker.wake_by_ref();
+        }
         if self.generation.cancelled.is_cancelled() {
-            return Some(DisconnectReason::SourceDisconnected);
+            return if self.migratable {
+                None
+            } else {
+                Some(DisconnectReason::SourceDisconnected)
+            };
         }
         match self
             .generation
@@ -70,6 +82,12 @@ pub(crate) struct AudioBody {
     remaining: usize,
     last_title: Option<u64>,
     pending_audio: Bytes,
+    runtime: Arc<crate::server::Runtime>,
+    progress: Arc<crate::transport::WriteProgress>,
+    observation: Observation,
+    wake: Arc<Mutex<Option<Waker>>>,
+    seam: crate::media::Seam,
+    migratable: bool,
 }
 impl AudioBody {
     pub(crate) fn new(
@@ -77,12 +95,24 @@ impl AudioBody {
         gate: Arc<FlushGate>,
         observation: &Observation,
         icy: bool,
+        runtime: Arc<crate::server::Runtime>,
+        progress: Arc<crate::transport::WriteProgress>,
     ) -> Self {
+        let wake = Arc::new(Mutex::new(None));
+        let media = lease.generation.metadata.media;
+        let migratable = matches!(media, crate::media::Media::Mp3 | crate::media::Media::Aac)
+            && runtime
+                .config
+                .load()
+                .routes
+                .live_enabled(lease.requested_mount());
         let monitor = Monitor {
             generation: lease.generation.clone(),
             position: lease.position.clone(),
             reason: lease.reason.clone(),
             cancelled: lease.record.cancelled.clone(),
+            wake: wake.clone(),
+            migratable,
         };
         if let Ok(mut current) = observation.lock() {
             *current = Some(monitor);
@@ -97,15 +127,53 @@ impl AudioBody {
             remaining: crate::icy::INTERVAL,
             last_title: None,
             pending_audio: Bytes::new(),
+            runtime,
+            progress,
+            observation: observation.clone(),
+            wake,
+            seam: crate::media::Seam::new(media),
+            migratable,
         }
     }
 }
 impl AudioBody {
+    fn migrate(&mut self) -> bool {
+        if !self.migratable || !self.seam.boundary() {
+            return false;
+        }
+        let snapshot = self.runtime.config.load();
+        if !snapshot
+            .routes
+            .migrate(&mut self.lease, self.seam.key)
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        // The previous frame has flushed before ownership/counters change.
+        self.pending_audio = Bytes::new();
+        self.last_title = None;
+        self.notification
+            .set(changed(self.lease.generation.subscribe()));
+        if let Ok(mut counter) = self.progress.mount_bytes.lock() {
+            *counter = Some(self.lease.serving_bytes());
+        }
+        if let Ok(mut observation) = self.observation.lock()
+            && let Some(monitor) = observation.as_mut()
+        {
+            monitor.generation = self.lease.generation.clone();
+        }
+        true
+    }
     fn audio_frame(&mut self) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
         let length = if self.icy {
             self.pending_audio.len().min(self.remaining)
         } else {
             self.pending_audio.len()
+        };
+        let length = if self.migratable {
+            self.seam.consume(&self.pending_audio[..length])
+        } else {
+            length
         };
         let bytes = self.pending_audio.split_to(length);
         self.gate.metadata_frame(false);
@@ -126,13 +194,6 @@ impl Body for AudioBody {
         if self.lease.record.cancelled.is_cancelled() {
             return Poll::Ready(None);
         }
-        if self.lease.generation.cancelled.is_cancelled() {
-            self.lease.reason.store(
-                DisconnectReason::SourceDisconnected as u8,
-                Ordering::Relaxed,
-            );
-            return Poll::Ready(None);
-        }
         // One frame is outstanding until transport flush. This also bounds tiny-chunk
         // bookkeeping; byte-only limits would allow thousands of queued references.
         if let Some(epoch) = self.pending_epoch
@@ -141,6 +202,19 @@ impl Body for AudioBody {
             return Poll::Pending;
         }
         self.pending_epoch = None;
+        if let Ok(mut wake) = self.wake.lock() {
+            *wake = Some(cx.waker().clone());
+        }
+        self.migrate();
+        if self.lease.generation.cancelled.is_cancelled()
+            && !(self.migratable && !self.seam.boundary() && !self.pending_audio.is_empty())
+        {
+            self.lease.reason.store(
+                DisconnectReason::SourceDisconnected as u8,
+                Ordering::Relaxed,
+            );
+            return Poll::Ready(None);
+        }
         if self.icy && self.remaining == 0 {
             let (revision, block) = match self.lease.generation.title() {
                 Ok(title) => title,
@@ -197,6 +271,9 @@ impl Body for AudioBody {
                     return Poll::Ready(None);
                 }
                 Ok(Read::Closed) => {
+                    if self.migrate() {
+                        continue;
+                    }
                     self.lease.reason.store(
                         DisconnectReason::SourceDisconnected as u8,
                         Ordering::Relaxed,
@@ -211,5 +288,175 @@ impl Body for AudioBody {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{error::Error, protocol::SourceMetadata};
+    fn frames(payload: u8) -> Vec<u8> {
+        let mut bytes = vec![payload; 417 * 3];
+        for offset in [0, 417, 834] {
+            bytes[offset..offset + 6].copy_from_slice(&[0xff, 0xfb, 0x90, 0, 0, 0]);
+        }
+        bytes
+    }
+    fn setup() -> Result<Arc<crate::server::Runtime>, Error> {
+        let mut config: crate::config::Config = toml::from_str(
+            r#"
+[[mounts]]
+path = "/main"
+fallback = "/backup"
+secret = "0123456789abcdef"
+[[mounts]]
+path = "/backup"
+secret = "0123456789abcdef"
+"#,
+        )
+        .map_err(|_| Error::StateUnavailable)?;
+        config.limits.max_listeners = 2;
+        config.limits.listeners_per_mount = 2;
+        config.limits.join_bytes = 0;
+        Ok(crate::server::Server::new(config)?.runtime)
+    }
+    fn body(runtime: Arc<crate::server::Runtime>, icy: bool) -> Result<AudioBody, Error> {
+        let progress = Arc::new(crate::transport::WriteProgress::new(
+            runtime.metrics.clone(),
+        ));
+        let lease = runtime.config.load().routes.listener(
+            "/main",
+            &Arc::new(tokio::sync::Semaphore::new(2)),
+            Default::default(),
+            progress.bytes.clone(),
+            icy,
+        )?;
+        Ok(AudioBody::new(
+            lease,
+            progress.gate.clone(),
+            &Arc::new(Mutex::new(None)),
+            icy,
+            runtime,
+            progress,
+        ))
+    }
+    fn poll(body: &mut AudioBody) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Pin::new(body).poll_frame(&mut Context::from_waker(Waker::noop()))
+    }
+    fn expect_audio(body: &mut AudioBody, expected: &[u8]) {
+        let Poll::Ready(Some(Ok(frame))) = poll(body) else {
+            panic!("expected audio")
+        };
+        assert_eq!(frame.into_data().unwrap_or_default().as_ref(), expected);
+    }
+    #[tokio::test]
+    async fn body_flush_subscription_idle_failback_icy_interval_and_source_eof() -> Result<(), Error>
+    {
+        let runtime = setup()?;
+        let main = &runtime.mounts["/main"];
+        let backup_mount = &runtime.mounts["/backup"];
+        let mut primary = main.claim(SourceMetadata::default())?;
+        primary.start()?;
+        let mut backup = backup_mount.claim(SourceMetadata::default())?;
+        backup.start()?;
+        let mut body = body(runtime.clone(), true)?;
+        primary.publish(&frames(0x11), &runtime.metrics, 16384)?;
+        backup.publish(&frames(0x22), &runtime.metrics, 16384)?;
+        expect_audio(&mut body, &frames(0x11)[..417]);
+        drop(primary);
+        // Even source loss cannot transfer a body frame still owned by transport.
+        assert!(poll(&mut body).is_pending());
+        assert!(body.lease.serves(main));
+        body.gate.flush_for_test();
+        expect_audio(&mut body, &frames(0x22)[834..]);
+        assert!(body.lease.serves(backup_mount));
+        assert_eq!(body.remaining, crate::icy::INTERVAL - 834);
+        body.gate.flush_for_test();
+        assert!(poll(&mut body).is_pending());
+        let mut recovered = main.claim(SourceMetadata::default())?;
+        recovered.start()?;
+        assert!(poll(&mut body).is_pending()); // not ready until a proven frame exists
+        recovered.publish(&frames(0x33), &runtime.metrics, 16384)?;
+        // The monitor wakes an otherwise idle body; its source-loss check follows
+        // the new serving generation after each successful migration.
+        let monitor = body
+            .observation
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .clone()
+            .ok_or(Error::StateUnavailable)?;
+        assert!(monitor.check().is_none());
+        expect_audio(&mut body, &frames(0x33)[834..]);
+        assert!(body.lease.serves(main));
+        assert_eq!(body.remaining, crate::icy::INTERVAL - 1251);
+        body.gate.flush_for_test();
+        assert!(main.disconnect_source(&recovered.generation)?);
+        expect_audio(&mut body, &frames(0x22)[834..]);
+        body.gate.flush_for_test();
+        drop(backup);
+        assert!(matches!(poll(&mut body), Poll::Ready(None)));
+        drop(body);
+        assert_eq!(runtime.metrics.active_listeners.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn body_finishes_held_partial_frame_and_refreshes_same_revision_icy_title()
+    -> Result<(), Error> {
+        let runtime = setup()?;
+        let main = &runtime.mounts["/main"];
+        let backup_mount = &runtime.mounts["/backup"];
+        let mut primary = main.claim(SourceMetadata::default())?;
+        primary.start()?;
+        let mut backup = backup_mount.claim(SourceMetadata::default())?;
+        backup.start()?;
+        main.update_title(crate::icy::block("Primary")?)?;
+        backup_mount.update_title(crate::icy::block("Backup")?)?;
+        let mut body = body(runtime.clone(), true)?;
+        // Model the remaining interval after earlier frames on this connection.
+        body.remaining = 100;
+        primary.publish(&frames(0x11), &runtime.metrics, 16384)?;
+        backup.publish(&frames(0x22), &runtime.metrics, 16384)?;
+        expect_audio(&mut body, &frames(0x11)[..100]);
+        body.gate.flush_for_test();
+        drop(primary);
+        expect_audio(&mut body, &crate::icy::block("Primary")?);
+        body.gate.flush_for_test();
+        // The already-held bytes complete the old frame before the splice.
+        expect_audio(&mut body, &frames(0x11)[100..417]);
+        body.gate.flush_for_test();
+        expect_audio(&mut body, &frames(0x22)[834..]);
+        assert!(body.lease.serves(backup_mount));
+        body.gate.flush_for_test();
+        body.remaining = 0;
+        expect_audio(&mut body, &crate::icy::block("Backup")?);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn body_partial_frame_eof_and_incompatible_destination_close_safely() -> Result<(), Error>
+    {
+        for partial in [false, true] {
+            let runtime = setup()?;
+            let mut primary = runtime.mounts["/main"].claim(SourceMetadata::default())?;
+            primary.start()?;
+            let mut backup = runtime.mounts["/backup"].claim(SourceMetadata::default())?;
+            backup.start()?;
+            let mut body = body(runtime.clone(), false)?;
+            let data = frames(0x11);
+            let bytes = if partial { &data[..100] } else { &data[..417] };
+            primary.publish(bytes, &runtime.metrics, 16384)?;
+            expect_audio(&mut body, bytes);
+            body.gate.flush_for_test();
+            let mut other = frames(0x22);
+            if !partial {
+                for offset in [0, 417, 834] {
+                    other[offset + 3] = 0xc0;
+                }
+            }
+            backup.publish(&other, &runtime.metrics, 16384)?;
+            drop(primary);
+            assert!(matches!(poll(&mut body), Poll::Ready(None)));
+            assert!(body.lease.serves(&runtime.mounts["/main"]));
+        }
+        Ok(())
     }
 }

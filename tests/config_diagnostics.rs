@@ -208,8 +208,8 @@ fn acl_entries_include_scope_index_value_and_reason() -> Result {
             vec!["access.ip_deny[0]", "127.0.0.1/99", "prefix"],
         ),
         (
-            format!("trusted_proxies=['127.0.0.1/99']\n{BASE}"),
-            vec!["trusted_proxies[0]", "127.0.0.1/99", "prefix"],
+            format!("[trusted_proxies]\nips=['127.0.0.1/99']\n{BASE}"),
+            vec!["trusted_proxies.ips[0]", "127.0.0.1/99", "prefix"],
         ),
         (
             format!("{BASE}[access]\ncountries_allow=['US','ZZ']"),
@@ -391,5 +391,51 @@ fn startup_renders_one_detailed_failure_and_exits_unsuccessfully() -> Result {
     assert!(stderr.contains("expected"));
     assert!(!stderr.contains(SECRET));
     assert!(output.stdout.is_empty());
+    Ok(())
+}
+
+#[test]
+fn structured_proxy_diagnostics_survive_file_loading() -> Result {
+    let files = Files::new()?;
+    for (fields, expected) in [
+        (
+            "trusted_proxies=['127.0.0.1/32']",
+            vec!["trusted_proxies", "expected"],
+        ),
+        (
+            "[trusted_proxies]\ncidrs=['127.0.0.1/32']",
+            vec!["unknown field", "cidrs", "ips", "providers"],
+        ),
+        (
+            "[trusted_proxies]\nproviders=['cloudflare','cloudfare']",
+            vec![
+                "trusted_proxies.providers[1]",
+                "unknown provider",
+                "cloudfare",
+                "cloudflare",
+            ],
+        ),
+        (
+            "[trusted_proxies]\nips=['127.0.0.1','10.0.0.999']",
+            vec![
+                "trusted_proxies.ips[1]",
+                "invalid IP address or CIDR",
+                "10.0.0.999",
+            ],
+        ),
+        (
+            "[trusted_proxies]\nips=['2001:db8::/999']",
+            vec![
+                "trusted_proxies.ips[0]",
+                "invalid IP address or CIDR",
+                "2001:db8::/999",
+            ],
+        ),
+    ] {
+        contains(
+            &failure(&files.config(&format!("{fields}\n{BASE}"))?)?,
+            &expected,
+        );
+    }
     Ok(())
 }

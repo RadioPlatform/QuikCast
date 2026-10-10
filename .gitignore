@@ -24,7 +24,7 @@
 /tools/icecast-reference/.build/
 
 # Intellij files
-.idea
+*.idea
 /webHelpHI2-all
 
 # Python caches and macOS metadata.
