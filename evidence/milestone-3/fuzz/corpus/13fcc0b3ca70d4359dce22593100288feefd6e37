@@ -1,6 +1,0 @@
-GET /liquidsoap.mp3 HTTP/1.1
-Host:
-Connection: close
-Ic: close
-Icy-MetaData: 1
-

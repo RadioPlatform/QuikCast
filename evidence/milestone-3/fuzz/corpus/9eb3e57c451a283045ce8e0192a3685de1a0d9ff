@@ -1,6 +1,0 @@
-PUT /station.m03 HTTP/1.1
-Host: a!d1i
-Ice-Public: 0
-Ice-Audio-Info: bitrateect; =128;samplerated	
-Expect: 100-continue
-

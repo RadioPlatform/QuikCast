@@ -1,4 +1,0 @@
-PUT /on.mp3 HTTP/1.1
-Host: localh c291: Quiked
-Expect: 130-continue
-

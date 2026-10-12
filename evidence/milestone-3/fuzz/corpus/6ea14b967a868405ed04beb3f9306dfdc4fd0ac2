@@ -1,8 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: l.ocalhost
-Authorization: Ba`sic ccontent-lengthyZW5jZS1z¥b3VyY2Utb25seQ==
-Content-Type: audioSOURCÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿEa/mpeg
-Ice-Name: Quikcast referen: 0
-Ice-Audio-Info:xbitrate=1-Metamplerate=44100;channels=2
-Content-Legnth: 33436
-

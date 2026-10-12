@@ -1,5 +1,0 @@
-PUT /other.mp3 HTTP/1.1
-Host:mx5
-Cont&ent-Type: 
-Ice-Audio-Info: bi;rate=128;samplerate=44100;channelsB:
-

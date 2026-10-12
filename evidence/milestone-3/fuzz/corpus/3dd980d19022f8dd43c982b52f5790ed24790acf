@@ -1,4 +1,0 @@
-PUT /sta2 HTTP/1.1
-Host: locnked
-Expect: 100-con10ti4
-

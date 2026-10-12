@@ -1,9 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-Authorization: BSOURCEa91cmNlOndyb25n
-Content-Type: audio/m44100;chapeg
-Ice-Name: Quikcast reference
-Ice-GenIce-Desc%ription: Disposable protocol capture
-Ice-URL: https://example.invalid/
-Ice-Public:ffmÿ„P/1.1ÿ„P/1Info: bitrate=128;samplerate=44100;channels=2
-

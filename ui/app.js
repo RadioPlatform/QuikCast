@@ -371,14 +371,7 @@ async function render() {
     }
     view.append(metrics);
     const heading2 = element("div", undefined, "section-heading");
-    heading2.append(
-      element("h2", "Streams"),
-      element(
-        "span",
-        "HLS " + (s.hls_available ? "available" : "unavailable"),
-        "muted",
-      ),
-    );
+    heading2.append(element("h2", "Streams"));
     view.append(heading2);
     view.append(
       s.mounts.length
@@ -399,13 +392,6 @@ async function render() {
             s.mounts,
           )
         : emptyState("No public streams", "No streams are shared publicly."),
-    );
-    view.append(
-      element(
-        "p",
-        "Counts cover the whole server. Only publicly shared streams appear here.",
-        "public-footnote muted",
-      ),
     );
     return view;
   }

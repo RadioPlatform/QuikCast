@@ -1,94 +1,0 @@
-Splitting the commandline.
-Reading option '-hide_banner' ... matched as option 'hide_banner' (do not show program banner) with argument '1'.
-Reading option '-loglevel' ... matched as option 'loglevel' (set logging level) with argument 'debug'.
-Reading option '-stream_loop' ... matched as option 'stream_loop' (set number of times input stream shall be looped) with argument '-1'.
-Reading option '-re' ... matched as option 're' (read input at native frame rate; equivalent to -readrate 1) with argument '1'.
-Reading option '-i' ... matched as input url with argument '/Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3'.
-Reading option '-t' ... matched as option 't' (stop transcoding after specified duration) with argument '8'.
-Reading option '-c:a' ... matched as option 'c' (select encoder/decoder ('copy' to copy stream without reencoding)) with argument 'copy'.
-Reading option '-content_type' ... matched as AVOption 'content_type' with argument 'audio/mpeg'.
-Reading option '-f' ... matched as option 'f' (force container format (auto-detected otherwise)) with argument 'mp3'.
-Reading option 'icecast://source:reference-source-only@127.0.0.1:52997/ffmpeg.mp3' ... matched as output url.
-Finished splitting the commandline.
-Parsing a group of options: global .
-Applying option hide_banner (do not show program banner) with argument 1.
-Applying option loglevel (set logging level) with argument debug.
-Successfully parsed a group of options.
-Parsing a group of options: input url /Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3.
-Applying option stream_loop (set number of times input stream shall be looped) with argument -1.
-Applying option re (read input at native frame rate; equivalent to -readrate 1) with argument 1.
-Successfully parsed a group of options.
-Opening an input file: /Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3.
-[in#0 @ 0x7ff10fa04440] Opening '/Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3' for reading
-[file @ 0x7ff10fb04080] Setting default whitelist 'file,crypto,data'
-[in#0 @ 0x7ff10fa04440] Format mp3 probed with size=4096 and score=51
-[in#0 @ 0x7ff10fa04440] Skipping 0 bytes of junk at 0.
-[in#0/mp3 @ 0x7ff10fa04440] Before avformat_find_stream_info() pos: 0 bytes read:16718 seeks:0 nb_streams:1
-[in#0/mp3 @ 0x7ff10fa04440] Estimating duration from bitrate, this may be inaccurate
-[in#0/mp3 @ 0x7ff10fa04440] After avformat_find_stream_info() pos: 16718 bytes read:16718 seeks:0 frames:40
-Input #0, mp3, from '/Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3':
-  Duration: 00:00:01.04, start: 0.000000, bitrate: 128 kb/s
-  Stream #0:0, 40, 1/14112000: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s
-Successfully opened the file.
-Parsing a group of options: output url icecast://source:reference-source-only@127.0.0.1:52997/ffmpeg.mp3.
-Applying option t (stop transcoding after specified duration) with argument 8.
-Applying option c:a (select encoder/decoder ('copy' to copy stream without reencoding)) with argument copy.
-Applying option f (force container format (auto-detected otherwise)) with argument mp3.
-Successfully parsed a group of options.
-Opening an output file: icecast://source:reference-source-only@127.0.0.1:52997/ffmpeg.mp3.
-[out#0/mp3 @ 0x7ff10f80c6c0] No explicit maps, mapping streams automatically...
-[aost#0:0/copy @ 0x7ff10f80d400] Created audio stream from input stream 0:0
-[icecast @ 0x7ff10f804900] No default whitelist set
-[http @ 0x7ff10f80da40] Setting default whitelist 'http,https,tls,rtp,tcp,udp,crypto,httpproxy,data'
-[tcp @ 0x7ff10ef19240] Original list of addresses:
-[tcp @ 0x7ff10ef19240] Address 127.0.0.1 port 52997
-[tcp @ 0x7ff10ef19240] Interleaved list of addresses:
-[tcp @ 0x7ff10ef19240] Address 127.0.0.1 port 52997
-[tcp @ 0x7ff10ef19240] Starting connection attempt to 127.0.0.1 port 52997
-[tcp @ 0x7ff10ef19240] Successfully connected to 127.0.0.1 port 52997
-[http @ 0x7ff10f80da40] request: PUT /ffmpeg.mp3 HTTP/1.1
-User-Agent: Lavf/62.12.102
-Accept: */*
-Expect: 100-continue
-Connection: close
-Host: 127.0.0.1:52997
-Content-Type: audio/mpeg
-Icy-MetaData: 1
-Ice-Public: 0
-Authorization: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
-
-
-Successfully opened the file.
-Stream mapping:
-  Stream #0:0 -> #0:0 (copy)
-Output #0, mp3, to 'icecast://source:reference-source-only@127.0.0.1:52997/ffmpeg.mp3':
-  Metadata:
-    TSSE            : Lavf62.12.102
-  Stream #0:0, 0, 1/14112000: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s
-[out#0/mp3 @ 0x7ff10f80c6c0] Starting thread...
-[in#0/mp3 @ 0x7ff10fa04140] Starting thread...
-Press [q] to stop, [?] for help
-size=      16KiB time=00:00:01.01 bitrate= 125.1kbits/s speed=   2x elapsed=0:00:00.50    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=      23KiB time=00:00:01.51 bitrate= 126.0kbits/s speed=1.49x elapsed=0:00:01.01    size=      31KiB time=00:00:02.03 bitrate= 126.5kbits/s speed=1.34x elapsed=0:00:01.52    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=      39KiB time=00:00:02.53 bitrate= 126.8kbits/s speed=1.25x elapsed=0:00:02.03    size=      47KiB time=00:00:03.05 bitrate= 127.0kbits/s speed= 1.2x elapsed=0:00:02.54    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=      55KiB time=00:00:03.55 bitrate= 127.2kbits/s speed=1.16x elapsed=0:00:03.04    size=      63KiB time=00:00:04.04 bitrate= 127.3kbits/s speed=1.14x elapsed=0:00:03.55    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=      71KiB time=00:00:04.57 bitrate= 127.3kbits/s speed=1.12x elapsed=0:00:04.06    size=      79KiB time=00:00:05.06 bitrate= 127.4kbits/s speed=1.11x elapsed=0:00:04.57    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=      87KiB time=00:00:05.59 bitrate= 127.5kbits/s speed= 1.1x elapsed=0:00:05.08    size=      95KiB time=00:00:06.08 bitrate= 127.5kbits/s speed=1.09x elapsed=0:00:05.59    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=     103KiB time=00:00:06.60 bitrate= 127.5kbits/s speed=1.08x elapsed=0:00:06.09    size=     111KiB time=00:00:07.10 bitrate= 127.6kbits/s speed=1.08x elapsed=0:00:06.60    [in#0/mp3 @ 0x7ff10fa04140] EOF while reading input
-size=     119KiB time=00:00:07.62 bitrate= 127.6kbits/s speed=1.07x elapsed=0:00:07.11    [out#0/mp3 @ 0x7ff10f80c6c0] All streams finished
-[out#0/mp3 @ 0x7ff10f80c6c0] Terminating thread with return code 0 (success)
-[in#0/mp3 @ 0x7ff10fa04140] Terminating thread with return code 0 (success)
-[AVIOContext @ 0x7ff10f80dcc0] Statistics: 128355 bytes written, 0 seeks, 308 writeouts
-[http @ 0x7ff10f80da40] Statistics: 1 connection, 1 request, 0 retries, 0 reconnections, 0 redirects
-[http @ 0x7ff10f80da40] Latency: 4.13 ms avg, 4.13 ms max
-[out#0/mp3 @ 0x7ff10f80c6c0] Output file #0 (icecast://source:reference-source-only@127.0.0.1:52997/ffmpeg.mp3):
-[out#0/mp3 @ 0x7ff10f80c6c0]   Output stream #0:0 (audio): 307 packets muxed (128310 bytes); 
-[out#0/mp3 @ 0x7ff10f80c6c0]   Total: 307 packets (128310 bytes) muxed
-[out#0/mp3 @ 0x7ff10f80c6c0] video:0KiB audio:125KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.035071%
-size=     125KiB time=00:00:08.04 bitrate= 127.6kbits/s speed=1.07x elapsed=0:00:07.55    
-[in#0/mp3 @ 0x7ff10fa04140] Input file #0 (/Users/joey/Herd/quikcast/evidence/milestone-3/compatibility-complete/tone.mp3):
-[in#0/mp3 @ 0x7ff10fa04140]   Input stream #0:0 (audio): 309 packets read (129146 bytes); 
-[in#0/mp3 @ 0x7ff10fa04140]   Total: 309 packets (129146 bytes) demuxed
-[AVIOContext @ 0x7ff10fb04280] Statistics: 16718 bytes read, 0 seeks
-
-Exiting with exit code 0

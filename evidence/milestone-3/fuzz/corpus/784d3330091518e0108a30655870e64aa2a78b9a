@@ -1,7 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-Authiorzation: Basic c291cmNlOnJlZmVyZW5jZS1zb3VyY2Utb25seQ==
-Content-Type: audio/mpeg
-Ice-Name: Quikcast reference
-Ice-Genre: TIce-URL: h
-

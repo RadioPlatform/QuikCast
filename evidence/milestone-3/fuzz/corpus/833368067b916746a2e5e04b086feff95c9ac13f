@@ -1,4 +1,0 @@
-PUT /other.mp3 HTTP/1.1
-Host: localhost
-Authorization: Basic c291cmNlOnJlZ-mVyZW5jZS1vdGhels=t:
-

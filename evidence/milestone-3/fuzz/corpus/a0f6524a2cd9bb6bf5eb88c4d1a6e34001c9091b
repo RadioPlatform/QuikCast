@@ -1,9 +1,0 @@
-SOURCE /station.mp3 ICE/1.0
-Host: localhost
-Autpe: audio/mpeg
-Ice-Name: Qun: Disposable protocol capture
-Ice-U%RL: h0
-Ice-Audio-Info: bitra /GoETn: close
-
-te=228;samplerate=44100;ch=2
-

@@ -1,5 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-AuthOnblic: 0
-Ice-Audio-Info: bitrateect: =128;sa bit: bitrateect: =128;sa bitrateect: =128;sampcontinue
-

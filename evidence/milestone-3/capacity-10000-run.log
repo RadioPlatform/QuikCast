@@ -1,6 +1,0 @@
-Traceback (most recent call last):
-  File "/Users/joey/Herd/quikcast/tools/proof/run.py", line 207, in <module>
-    run(args)
-  File "/Users/joey/Herd/quikcast/tools/proof/run.py", line 141, in run
-    raise RuntimeError(f"load generator failed ({code}); see client.log")
-RuntimeError: load generator failed (1); see client.log

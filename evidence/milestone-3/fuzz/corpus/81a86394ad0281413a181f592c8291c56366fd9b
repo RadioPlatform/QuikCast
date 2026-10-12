@@ -1,9 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-Authorization: BSOURCEa91co/mpeg
-Ice-Name: Quikcast reference
-Ice-Genre: Test
-Hce-Desc%ription: Disposable protocol capture
-Ice-URL: https://exampleexpectid/
-Ice-Public:ffÿm„/1.1ÿ„P/1Info: bitrate=128;samplerate=44100;channels=2
-

@@ -1,4 +1,0 @@
-PUT /st3 HTTP/1.1
-Host: loc2
-Content-Length: 3/
-

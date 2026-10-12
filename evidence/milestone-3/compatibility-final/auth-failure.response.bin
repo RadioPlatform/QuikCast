@@ -1,7 +1,0 @@
-HTTP/1.0 401 Unauthorized
-Connection: close
-Content-Type: text/plain; charset=utf-8
-Content-Length: 24
-WWW-Authenticate: Basic realm="Quikcast source"
-
-Authentication required

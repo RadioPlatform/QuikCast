@@ -1,6 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-Authorization: Basic c291cmNlOnJlZmVyZe-Name: Quikcast referen: 0
-Ice-Audio-Info: bitrate=12A;samplerate=44100;channels=2
-Content-Length: 33436
-

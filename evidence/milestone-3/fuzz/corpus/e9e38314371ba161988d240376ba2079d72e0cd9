@@ -1,7 +1,0 @@
-GET /admin/mtadata?mount=%2Fother.mp3&mode=fo&song=Cross+mount HTTP/1.1
-Host: localhost
-Connection: close
-Authorization: Basic c291cmNlannels=2
-
-VyZW5jZS1vdGhmp.lhost5
-

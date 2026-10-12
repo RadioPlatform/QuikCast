@@ -1,8 +1,0 @@
-{
-  "binary": "target/debug/quikcast",
-  "churn_completed": 1000,
-  "healthy_audio_progress": true,
-  "server_alive": true,
-  "graceful_shutdown": true,
-  "passed": true
-}

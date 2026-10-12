@@ -1,8 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhost
-Authorization: 1Utb25seQ==
-Content-Tdio-Info: bytrate=128;s
-Transfi-Mata: 1Utb25seQ}=
-Content-Tdio-Info: byter-Encodang: c/mpeed
-Eppect: 100-continue
-

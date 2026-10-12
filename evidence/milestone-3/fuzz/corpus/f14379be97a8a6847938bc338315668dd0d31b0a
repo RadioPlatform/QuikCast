@@ -1,5 +1,0 @@
-PT /station.mp1 HTTP/1.1
-Host: l.ocalhost
-Ao: bi0;chan1
-Content-Legjth: 33436
-

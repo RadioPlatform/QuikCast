@@ -1,9 +1,0 @@
-PUT /station.mp4 HTTP/1.1
-Host: localhost
-Authorization: Basic c291cmNlOnJlZmVy
-Content-Type: audio/mpeg
-amNe-Iec: Quikcast reference
-Ice-eGnre: Test
-Ice-Description:e protocol capture
-Ice-URL: http{://exampl 101þÿÿÿÿÿÿÿe
-

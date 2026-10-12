@@ -1,8 +1,0 @@
-PUT /station.mp3 HTTP/1.1
-Host: localhoscapture
-Ice-URL: http1://example.invalid/
-Ice-Public: 0
-Ice-Audio-Info: bitrate=128;samplerate=44101;chab25seQ==
-Transfer-Encodin': chun44100;channels=2
-Transfer-Encoding: chunc-continue
-

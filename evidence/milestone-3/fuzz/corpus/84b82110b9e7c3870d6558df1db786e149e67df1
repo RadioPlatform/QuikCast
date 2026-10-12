@@ -1,4 +1,0 @@
-PUT /stn.mp3 HTTP/1.1
-Host: locauthtent-Tlic: 0
-Ice-Audio-Info: bitrate=128: Quikarate=44100;channels=1
-

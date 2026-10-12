@@ -1,5 +1,0 @@
-GET /liquip.mp3 HTTP/1.1
-Host: local
-Cotnection: close
-Icy-Mea: 1
-

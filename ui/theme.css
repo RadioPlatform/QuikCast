@@ -404,6 +404,7 @@
   .empty-state {
     @apply px-6 py-10;
     background: #fff;
+    border-radius: 8px;
   }
   .empty-state h2 {
     margin-bottom: 6px;
@@ -500,10 +501,6 @@
   }
   .public-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .public-footnote {
-    margin-top: 20px;
-    line-height: 1.7;
   }
   .login-page {
     @apply flex items-center justify-center;
