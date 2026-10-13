@@ -26,7 +26,7 @@ Use existing master withdrawal, rendition DELETE and retention cleanup before re
 
 ## Producer API: registration
 
-The private producer binding uses the existing HLS Basic credential. These routes do not use the native management Bearer token. Configure `[hls]` normally; no per-codec switches or new startup fields are required. See [the configuration guide](configuration.md#hls-configuration-and-producer-responsibilities).
+The private producer binding uses the existing HLS Basic credential. These routes do not use the native management Bearer token. Configure `[hls]` normally; no per-codec switches or new startup fields are required. See [the configuration guide](config-hls.md#hls-configuration-and-producer-responsibilities).
 
 1. `PUT /internal/v1/hls/streams/STREAM` with an empty body creates a stream and returns its string-valued generation.
 2. `PUT /internal/v1/hls/streams/STREAM/renditions/RENDITION` with `Content-Type: application/json` and `X-HLS-Generation` creates the rendition:

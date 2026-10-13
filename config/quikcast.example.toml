@@ -118,3 +118,4 @@ listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited l
 # max_backoff_ms = 60000
 # stable_connection_ms = 30000
 # jitter_percent = 20
+# max_redirects = 0 # 0 disables (3xx fails); 1–8 follows upstream redirects, credentials never cross origins.

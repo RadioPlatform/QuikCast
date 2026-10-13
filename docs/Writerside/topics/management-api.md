@@ -111,7 +111,7 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 ```
 
 
-Configuration generation starts at 1 and increments only after successful atomic reload. `config_committed_at` is Unix epoch milliseconds. These fields and policy inspection use the same admission snapshot as authentication for that API request. See [SIGHUP reload](configuration.md#atomic-configuration-reload) for field classification, failure behavior, secret rotation and relay handoff. There is no management reload endpoint. The `atomic-config-reload` capability describes snapshot support; the executable provides its Unix signal trigger.
+Configuration generation starts at 1 and increments only after successful atomic reload. `config_committed_at` is Unix epoch milliseconds. These fields and policy inspection use the same admission snapshot as authentication for that API request. See [SIGHUP reload](config-operations.md#atomic-configuration-reload) for field classification, failure behavior, secret rotation and relay handoff. There is no management reload endpoint. The `atomic-config-reload` capability describes snapshot support; the executable provides its Unix signal trigger.
 
 ### POST /api/server/drain
 
@@ -1054,7 +1054,7 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 
 ## Source IP access inspection
 
-Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See [Source ingest IP access control](configuration.md#source-ingest-ip-access-control) for policy, proxy resolution and protocol ordering.
+Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See [Source ingest IP access control](config-access.md#source-ingest-ip-access-control) for policy, proxy resolution and protocol ordering.
 
 ## Signed listener URL authentication
 

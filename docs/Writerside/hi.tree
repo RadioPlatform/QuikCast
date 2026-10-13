@@ -3,7 +3,14 @@
 <instance-profile id="hi" name="Quikcast" start-page="Default-topic.md">
     <toc-element topic="Default-topic.md" toc-title="Overview" />
     <toc-element toc-title="Operator guides">
-        <toc-element topic="configuration.md" />
+        <toc-element toc-title="Configuration">
+            <toc-element topic="configuration.md" />
+            <toc-element topic="config-mounts.md" />
+            <toc-element topic="config-access.md" />
+            <toc-element topic="config-relays.md" />
+            <toc-element topic="config-hls.md" />
+            <toc-element topic="config-operations.md" />
+        </toc-element>
         <toc-element topic="continuous-relays.md" />
         <toc-element topic="hls-audio-containers.md" />
         <toc-element topic="hls-http-semantics.md" />

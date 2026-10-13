@@ -19,6 +19,10 @@ pub struct RelayConfig {
     pub username: Option<String>,
     pub secret_file: Option<PathBuf>,
     pub enabled: bool,
+    /// Follow upstream 3xx redirects, at most this many hops per attempt.
+    /// Zero (default) preserves historical behavior: any 3xx fails the
+    /// attempt. Credentials are never forwarded across origins.
+    pub max_redirects: u8,
     pub connect_timeout_ms: u64,
     pub header_timeout_ms: u64,
     pub audio_timeout_ms: u64,
@@ -37,6 +41,7 @@ impl Default for RelayConfig {
             username: None,
             secret_file: None,
             enabled: true,
+            max_redirects: 0,
             connect_timeout_ms: 10_000,
             header_timeout_ms: 5_000,
             audio_timeout_ms: 10_000,
@@ -48,6 +53,7 @@ impl Default for RelayConfig {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Endpoint {
     pub uri: Uri,
     pub host: String,
@@ -152,23 +158,29 @@ impl RelayConfig {
 }
 impl UpstreamConfig {
     pub(crate) fn endpoint(&self) -> Result<Endpoint, Error> {
+        Endpoint::parse(&self.url)
+    }
+}
+impl Endpoint {
+    /// Shared validation for configured URLs and redirect targets: HTTP/HTTPS
+    /// authority with valid host, no embedded credentials or fragment.
+    pub(crate) fn parse(url: &str) -> Result<Self, Error> {
         let invalid =
             || Error::Configuration("relay URL requires an HTTP/HTTPS authority and valid host");
-        if self.url.len() > 2048 {
+        if url.len() > 2048 {
             return Err(Error::Configuration("relay URL exceeds 2048 bytes"));
         }
-        if self.url.contains('#') {
+        if url.contains('#') {
             return Err(Error::Configuration(
                 "relay URL must not contain a fragment",
             ));
         }
-        if self.url.bytes().any(|b| !b.is_ascii_graphic()) {
+        if url.bytes().any(|b| !b.is_ascii_graphic()) {
             return Err(Error::Configuration(
                 "relay URL must contain only printable non-space ASCII bytes",
             ));
         }
-        let uri: Uri = self
-            .url
+        let uri: Uri = url
             .parse()
             .map_err(|e| Error::caused("invalid relay URL", e))?;
         let tls = match uri.scheme_str() {
@@ -228,6 +240,8 @@ impl UpstreamConfig {
             tls,
         })
     }
+}
+impl UpstreamConfig {
     pub(crate) fn authorization(&self) -> Result<Option<HeaderValue>, Error> {
         match (&self.username, &self.secret_file) {
             (None, None) => Ok(None),
@@ -329,6 +343,9 @@ fn validate_relay(
     if relay.jitter_percent > 50 {
         return Err(Error::validation("jitter_percent", "must be 0..=50"));
     }
+    if relay.max_redirects > 8 {
+        return Err(Error::validation("max_redirects", "must be 0..=8"));
+    }
     for (field, value) in [
         ("connect_timeout_ms", relay.connect_timeout_ms),
         ("header_timeout_ms", relay.header_timeout_ms),
@@ -397,6 +414,36 @@ mod tests {
             structured.upstream_configs()?[1].username.as_deref(),
             Some("two")
         );
+        Ok(())
+    }
+    #[test]
+    fn redirect_budget_parses_and_rejects_overflow() -> Result<(), Error> {
+        let parsed: RelayConfig = toml::from_str(
+            "mount='/radio'\nurl='http://a.example/live'\nmax_redirects=3",
+        )?;
+        assert_eq!(parsed.max_redirects, 3);
+        assert_eq!(RelayConfig::default().max_redirects, 0);
+        let mut config = Config::default();
+        config.mounts.push(crate::config::MountConfig {
+            path: "/radio".into(),
+            fallback: None,
+            username: "source".into(),
+            secret: Some("0123456789abcdef".into()),
+            secret_file: None,
+            listener_limit: None,
+            access: None,
+            source_access: None,
+            listener_auth: Default::default(),
+        });
+        config.relays.push(RelayConfig {
+            mount: "/radio".into(),
+            url: Some("http://a.example/live".into()),
+            max_redirects: 8,
+            ..Default::default()
+        });
+        validate(&config)?;
+        config.relays[0].max_redirects = 9;
+        assert!(validate(&config).is_err());
         Ok(())
     }
     #[test]

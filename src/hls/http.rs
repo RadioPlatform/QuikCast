@@ -704,7 +704,7 @@ impl Hls {
             );
             response.headers_mut().insert(
                 "access-control-allow-headers",
-                http::HeaderValue::from_static("Range, If-None-Match"),
+                http::HeaderValue::from_static("Range, If-None-Match, If-Range"),
             );
             return Ok(response);
         }
@@ -733,12 +733,14 @@ impl Hls {
         }
         let unchanged = if_none_match(&head.headers, &tag);
         let length = bytes.len();
-        // RFC 9110 section 14.2 defines Range only for GET. If-Range is not
-        // implemented: conservatively decline range delivery when it is present.
+        // RFC 9110 section 14.2 defines Range only for GET. If-Range selects
+        // between the requested range and the full representation: a strong
+        // validator match honors the range, any other value sends 200
+        // (section 13.1.5). Dates never match; no Last-Modified is emitted.
         let range = if !unchanged
             && !playlist
             && head.method == Method::GET
-            && !head.headers.contains_key("if-range")
+            && if_range_allows(&head.headers, &tag)
         {
             byte_range(&head.headers, length)
         } else {
@@ -878,6 +880,20 @@ fn if_none_match(headers: &http::HeaderMap, tag: &str) -> bool {
     }
     matched && validators > 0
 }
+// RFC 9110 section 13.1.5: If-Range carries exactly one validator. A strong
+// entity-tag match keeps the requested range; anything else (weak tag, date,
+// multiple fields, mismatch) falls back to the full representation. Absence
+// also keeps the range path. Comparison is byte-exact with no allocation.
+fn if_range_allows(headers: &http::HeaderMap, tag: &str) -> bool {
+    let mut values = headers.get_all("if-range").iter();
+    let Some(value) = values.next() else {
+        return true;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    trim_ows(value.as_bytes()) == tag.as_bytes()
+}
 fn trim_ows(value: &[u8]) -> &[u8] {
     let start = value
         .iter()
@@ -1005,6 +1021,27 @@ mod tests {
         assert_eq!(byte_range(&headers, 10), Ok(Some(0..10)));
         headers.insert(RANGE, "bytes=9-9".parse()?);
         assert_eq!(byte_range(&headers, 10), Ok(Some(9..10)));
+        Ok(())
+    }
+    #[test]
+    fn if_range_keeps_range_only_on_strong_match(
+    ) -> Result<(), http::header::InvalidHeaderValue> {
+        let tag = "\"1-0\"";
+        let allows = |values: &[&str]| -> Result<bool, http::header::InvalidHeaderValue> {
+            let mut headers = http::HeaderMap::new();
+            for value in values {
+                headers.append("if-range", value.parse()?);
+            }
+            Ok(if_range_allows(&headers, tag))
+        };
+        assert!(allows(&[])?);
+        assert!(allows(&[tag])?);
+        assert!(allows(&["  \"1-0\"\t"])?);
+        assert!(!allows(&["\"stale\""])?);
+        assert!(!allows(&["W/\"1-0\""])?);
+        assert!(!allows(&["Wed, 21 Oct 2015 07:28:00 GMT"])?);
+        assert!(!allows(&[tag, tag])?);
+        assert!(!allows(&[""])?);
         Ok(())
     }
     proptest::proptest! {

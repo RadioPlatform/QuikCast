@@ -105,7 +105,7 @@ Three fixed counters track denial categories: `listener_access_denied_ip_total`,
 
 Typed reasons appear in debug-level structured rejection logs with the bounded requested mount. No IP, UA or country value is logged by this feature, and successful decisions are not logged. Debug detail is opt-in and uses the existing bounded nonblocking logging sink.
 
-SIGHUP applies supported policies, credentials, proxies and MMDB changes atomically to new admissions. Existing listeners/sources remain connected. Bindings, mount membership and capacities require restart. See [configuration reload](configuration.md#atomic-configuration-reload). There are no ACL mutation endpoints, external lookup calls, regex rules or source takeover.
+SIGHUP applies supported policies, credentials, proxies and MMDB changes atomically to new admissions. Existing listeners/sources remain connected. Bindings, mount membership and capacities require restart. See [configuration reload](config-operations.md#atomic-configuration-reload). There are no ACL mutation endpoints, external lookup calls, regex rules or source takeover.
 
 ## Signed listener URL authentication
 

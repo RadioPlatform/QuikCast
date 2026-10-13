@@ -1249,6 +1249,59 @@ mod tests {
         assert_eq!(global.used.load(Ordering::Acquire), 0);
         Ok(())
     }
+    #[tokio::test]
+    async fn if_range_selects_partial_or_full_segment() -> Result<(), Error> {
+        use http_body_util::BodyExt;
+        let (hls, _stream, rendition) = setup()?;
+        upload(&hls, &rendition, 0)?;
+        hls.publish(&rendition, publication(0, 0, 0, false))?;
+        let held = rendition
+            .state
+            .lock()
+            .map_err(|_| Error::StateUnavailable)?
+            .segments
+            .get(&0)
+            .ok_or(Error::StateUnavailable)?
+            .bytes
+            .clone();
+        let head = |extra: &str| {
+            crate::protocol::parse(
+                format!(
+                    "GET /hls/station/aac/{}-0.ts HTTP/1.0\r\nRange: bytes=1-4\r\n{extra}\r\n",
+                    rendition.generation
+                )
+                .as_bytes(),
+            )
+        };
+        let full = hls.serve(&head("")?, None)?;
+        assert_eq!(full.status(), http::StatusCode::PARTIAL_CONTENT);
+        let tag = full
+            .headers()
+            .get(http::header::ETAG)
+            .ok_or(Error::StateUnavailable)?
+            .to_str()
+            .map_err(|_| Error::StateUnavailable)?
+            .to_owned();
+        let body = |response: crate::server::HttpBody| async {
+            Ok::<_, Error>(
+                response
+                    .collect()
+                    .await
+                    .map_err(|_| Error::StateUnavailable)?
+                    .to_bytes(),
+            )
+        };
+        let matched = hls.serve(&head(&format!("If-Range: {tag}\r\n"))?, None)?;
+        assert_eq!(matched.status(), http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body(matched.into_body()).await?, held.slice(1..5));
+        let stale = hls.serve(&head("If-Range: \"stale\"\r\n")?, None)?;
+        assert_eq!(stale.status(), http::StatusCode::OK);
+        assert_eq!(body(stale.into_body()).await?, held);
+        let weak = hls.serve(&head(&format!("If-Range: W/{tag}\r\n"))?, None)?;
+        assert_eq!(weak.status(), http::StatusCode::OK);
+        assert_eq!(body(weak.into_body()).await?, held);
+        Ok(())
+    }
     #[test]
     fn stale_generations_and_deleted_identity_retention() -> Result<(), Error> {
         let (hls, stream, rendition) = setup()?;
