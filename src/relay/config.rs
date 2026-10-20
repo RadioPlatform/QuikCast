@@ -418,9 +418,8 @@ mod tests {
     }
     #[test]
     fn redirect_budget_parses_and_rejects_overflow() -> Result<(), Error> {
-        let parsed: RelayConfig = toml::from_str(
-            "mount='/radio'\nurl='http://a.example/live'\nmax_redirects=3",
-        )?;
+        let parsed: RelayConfig =
+            toml::from_str("mount='/radio'\nurl='http://a.example/live'\nmax_redirects=3")?;
         assert_eq!(parsed.max_redirects, 3);
         assert_eq!(RelayConfig::default().max_redirects, 0);
         let mut config = Config::default();

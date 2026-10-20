@@ -688,6 +688,40 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn ip_list_file_edits_apply_on_reload_and_missing_files_preserve_config()
+    -> Result<(), Error> {
+        let files = Files::new()?;
+        std::fs::write(files.0.join("blocked.txt"), "203.0.113.0/24\n")?;
+        files.write(&text("[access]\nip_deny_file='blocked.txt'"))?;
+        let server = Server::from_path(&files.path())?;
+        let old = server.runtime.config.load_full();
+        assert!(
+            old.access
+                .evaluate([203, 0, 113, 8].into(), None, None)
+                .is_err()
+        );
+        std::fs::write(
+            files.0.join("blocked.txt"),
+            "203.0.113.0/24\n198.51.100.9\n",
+        )?;
+        assert_eq!(server.reload_handle().reload().await?, 2);
+        let new = server.runtime.config.load_full();
+        assert!(
+            new.access
+                .evaluate([198, 51, 100, 9].into(), None, None)
+                .is_err()
+        );
+        assert!(
+            old.access
+                .evaluate([198, 51, 100, 9].into(), None, None)
+                .is_ok()
+        );
+        std::fs::remove_file(files.0.join("blocked.txt"))?;
+        assert!(server.reload_handle().reload().await.is_err());
+        assert!(Arc::ptr_eq(&new, &server.runtime.config.load_full()));
+        Ok(())
+    }
+    #[tokio::test]
     async fn same_path_mmdb_refresh_and_corrupt_replacement_are_transactional() -> Result<(), Error>
     {
         let files = Files::new()?;

@@ -19,11 +19,23 @@ const COUNTRY_CODES: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA 
 #[serde(default, deny_unknown_fields)]
 pub struct AccessPolicyConfig {
     pub ip_allow: Vec<String>,
+    pub ip_allow_file: Option<PathBuf>,
     pub ip_deny: Vec<String>,
+    pub ip_deny_file: Option<PathBuf>,
     pub user_agent_allow: Vec<String>,
     pub user_agent_deny: Vec<String>,
     pub countries_allow: Vec<String>,
     pub countries_deny: Vec<String>,
+}
+impl AccessPolicyConfig {
+    pub(crate) fn resolve(&mut self, parent: &std::path::Path) {
+        for file in [&mut self.ip_allow_file, &mut self.ip_deny_file]
+            .into_iter()
+            .flatten()
+        {
+            *file = parent.join(&*file);
+        }
+    }
 }
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -109,8 +121,6 @@ impl Policy {
             return Ok(Self::default());
         };
         for (field, values, max) in [
-            ("ip_allow", &c.ip_allow, MAX_RULES),
-            ("ip_deny", &c.ip_deny, MAX_RULES),
             ("user_agent_allow", &c.user_agent_allow, MAX_RULES),
             ("user_agent_deny", &c.user_agent_deny, MAX_RULES),
             ("countries_allow", &c.countries_allow, 249),
@@ -154,8 +164,16 @@ impl Policy {
             }))
         };
         Ok(Self {
-            ip_allow: parse_access_networks(&c.ip_allow, &format!("{scope}.ip_allow"))?,
-            ip_deny: parse_access_networks(&c.ip_deny, &format!("{scope}.ip_deny"))?,
+            ip_allow: parse_access_networks(
+                &c.ip_allow,
+                c.ip_allow_file.as_deref(),
+                &format!("{scope}.ip_allow"),
+            )?,
+            ip_deny: parse_access_networks(
+                &c.ip_deny,
+                c.ip_deny_file.as_deref(),
+                &format!("{scope}.ip_deny"),
+            )?,
             ua_allow: uas(&c.user_agent_allow, "user_agent_allow")?,
             ua_deny: uas(&c.user_agent_deny, "user_agent_deny")?,
             country_allow: countries(&c.countries_allow, "countries_allow")?,
@@ -413,6 +431,13 @@ mod tests {
             "test.access",
         )
     }
+    fn temp_dir(tag: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let dir = std::env::temp_dir().join(format!("quikcast-{tag}-{}", u64::from_le_bytes(id)));
+        std::fs::create_dir(&dir)?;
+        Ok(dir)
+    }
     fn decision(
         text: &str,
         ip: &str,
@@ -589,7 +614,9 @@ mod tests {
             } else {
                 "exact:curl"
             };
-            let max = if field.starts_with("countries") {
+            let max = if field.starts_with("ip_") {
+                crate::client::MAX_IP_RULES
+            } else if field.starts_with("countries") {
                 249
             } else {
                 MAX_RULES
@@ -608,6 +635,86 @@ mod tests {
                 .len(),
             1
         );
+        Ok(())
+    }
+    #[test]
+    fn ip_list_file_merges_comments_whitespace_and_deduplicates() -> TestResult {
+        let dir = temp_dir("access-list-merge")?;
+        let list = dir.join("blocked.txt");
+        std::fs::write(
+            &list,
+            "# blocked ranges\n\n  203.0.113.20  \n203.0.113.0/24\n#203.0.114.1\n::ffff:192.0.2.0/120\n",
+        )?;
+        let p = policy(&format!(
+            "ip_deny=['198.51.100.1','203.0.113.20']\nip_deny_file='{}'",
+            list.display()
+        ))?;
+        assert_eq!(p.ip_deny.len(), 4);
+        for denied in ["198.51.100.1", "203.0.113.20", "203.0.113.7", "192.0.2.1"] {
+            assert_eq!(
+                p.evaluate(denied.parse()?, None, &mut || Country::Unknown),
+                Err(Denial::IpDenied),
+                "{denied}"
+            );
+        }
+        assert_eq!(
+            p.evaluate("198.51.100.2".parse()?, None, &mut || Country::Unknown),
+            Ok(())
+        );
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn ip_list_file_errors_identify_path_and_line() -> TestResult {
+        let dir = temp_dir("access-list-errors")?;
+        let list = dir.join("blocked.txt");
+        std::fs::write(&list, "203.0.113.0/24\nnot-an-ip\n")?;
+        let error = policy(&format!("ip_deny_file='{}'", list.display()))
+            .err()
+            .ok_or("invalid file rule accepted")?
+            .to_string();
+        assert!(error.contains("test.access.ip_deny_file"), "{error}");
+        assert!(error.contains(&format!("{}:2", list.display())), "{error}");
+        assert!(error.contains("not-an-ip"), "{error}");
+        let missing = dir.join("missing.txt");
+        let error = policy(&format!("ip_deny_file='{}'", missing.display()))
+            .err()
+            .ok_or("missing list file accepted")?
+            .to_string();
+        assert!(error.contains("failed to read"), "{error}");
+        let oversized = dir.join("oversized.txt");
+        std::fs::write(&oversized, vec![b'#'; 2 * 1024 * 1024])?;
+        let error = policy(&format!("ip_deny_file='{}'", oversized.display()))
+            .err()
+            .ok_or("oversized list file accepted")?
+            .to_string();
+        assert!(error.contains("exceeds"), "{error}");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn ip_list_file_entries_count_toward_combined_bound() -> TestResult {
+        let dir = temp_dir("access-list-bound")?;
+        let list = dir.join("blocked.txt");
+        let lines = vec!["203.0.113.1"; crate::client::MAX_IP_RULES - 1].join("\n");
+        std::fs::write(&list, format!("{lines}\n"))?;
+        let p = policy(&format!(
+            "ip_deny=['198.51.100.1']\nip_deny_file='{}'",
+            list.display()
+        ))?;
+        assert_eq!(p.ip_deny.len(), 2);
+        std::fs::write(&list, format!("{lines}\n203.0.114.1\n"))?;
+        let error = policy(&format!(
+            "ip_deny=['198.51.100.1']\nip_deny_file='{}'",
+            list.display()
+        ))
+        .err()
+        .ok_or("combined bound exceeded accepted")?
+        .to_string();
+        assert!(error.contains("test.access.ip_deny"), "{error}");
+        assert!(error.contains("list bound exceeded"), "{error}");
+        assert!(error.contains("10000"), "{error}");
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
     #[test]
@@ -901,6 +1008,41 @@ mod tests {
         );
         let server = crate::server::Server::new(c)?;
         assert!(server.runtime.config.load().access.geoip_loaded());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn ip_list_paths_resolve_beside_configuration() -> TestResult {
+        let dir = temp_dir("access-list-relative")?;
+        std::fs::write(dir.join("blocked.txt"), "# loaded\n203.0.113.0/24\n")?;
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[access]\nip_deny_file='blocked.txt'\n[[mounts]]\npath='/radio'\nsecret='0123456789abcdef'\n[mounts.access]\nip_allow_file='blocked.txt'\n[mounts.source_access]\nip_deny_file='blocked.txt'\n",
+        )?;
+        let c = Config::load(&path)?;
+        let expected = dir.join("blocked.txt");
+        assert_eq!(
+            c.access
+                .as_ref()
+                .and_then(|a| a.policy.ip_deny_file.as_deref()),
+            Some(expected.as_path())
+        );
+        assert_eq!(
+            c.mounts[0]
+                .access
+                .as_ref()
+                .and_then(|a| a.ip_allow_file.as_deref()),
+            Some(expected.as_path())
+        );
+        assert_eq!(
+            c.mounts[0]
+                .source_access
+                .as_ref()
+                .and_then(|a| a.ip_deny_file.as_deref()),
+            Some(expected.as_path())
+        );
+        assert!(crate::server::Server::new(c).is_ok());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

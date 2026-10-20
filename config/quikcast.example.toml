@@ -28,6 +28,7 @@ log_filter = "quikcast=info"
 # Optional global listener restrictions; see the listener-access operator guide.
 # [access]
 # ip_deny = ["203.0.113.0/24"]
+# ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; merges with inline rules.
 # user_agent_deny = ["exact:blocked-client"]
 # Omit geoip_database to use the embedded ip-location-db user-country database.
 # geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
@@ -90,6 +91,7 @@ listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited l
 # [mounts.source_access]
 # ip_allow = ["127.0.0.1", "::1"]
 # ip_deny = ["203.0.113.0/24"]
+# ip_deny_file = "lists/blocked.txt" # Same syntax/bounds as ip_deny; up to 10000 rules combined.
 
 # Optional relay: uncomment to relay an upstream into /radio.mp3.
 # This reserves /radio.mp3 for the relay instead of your encoder.

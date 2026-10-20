@@ -282,9 +282,7 @@ impl Hls {
         let codec = input.format.codec(&input.codecs)?;
         let base = 2
             * self.config.max_segments
-            * (size_of::<Segment>()
-                + 40
-                + if input.format == Format::Fmp4 { 64 } else { 0 })
+            * (size_of::<Segment>() + 40 + if input.format == Format::Fmp4 { 64 } else { 0 })
             + 32 * 1024;
         let minimum = (2 * input.window_segments + 1 + self.config.max_uploads)
             * (self.config.max_segment_bytes

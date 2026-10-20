@@ -1024,8 +1024,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn if_range_keeps_range_only_on_strong_match(
-    ) -> Result<(), http::header::InvalidHeaderValue> {
+    fn if_range_keeps_range_only_on_strong_match() -> Result<(), http::header::InvalidHeaderValue> {
         let tag = "\"1-0\"";
         let allows = |values: &[&str]| -> Result<bool, http::header::InvalidHeaderValue> {
             let mut headers = http::HeaderMap::new();

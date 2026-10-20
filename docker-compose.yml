@@ -1,0 +1,33 @@
+# Quikcast — local test / Dokploy Compose.
+#
+# Local test:
+#   mkdir -p secrets.docker
+#   openssl rand -base64 32 | tr -d '\n' > secrets.docker/radio-source
+#   docker compose up --build
+#   # stream:  ffmpeg / BUTT -> http://localhost:8000/radio.mp3 (user `source`)
+#   # listen:  http://localhost:8000/radio.mp3
+#   # health (from inside the container, admin is loopback-only):
+#   docker compose exec quikcast curl -fsS http://127.0.0.1:9090/health/live
+#
+# Dokploy Compose: paste this file, then in the Dokploy UI mount your real
+# quikcast.toml at /etc/quikcast/quikcast.toml and your secret files at
+# /etc/quikcast/secrets/. Expose port 8000 only — 9090 must stay internal
+# (startup rejects a non-loopback admin_listen, see src/config.rs).
+
+services:
+  quikcast:
+    build: .
+    image: quikcast:latest
+    restart: unless-stopped
+    ports:
+      # Public streaming listener. Do NOT publish 9090.
+      - "8000:8000"
+    volumes:
+      - ./config/quikcast.docker.toml:/etc/quikcast/quikcast.toml:ro
+      - ./secrets.docker:/etc/quikcast/secrets:ro
+    environment:
+      QUIKCAST_CONFIG: /etc/quikcast/quikcast.toml
+      RUST_LOG: quikcast=info
+    # SIGHUP applies policy/proxy/fallback/credential/relay/HLS-CORS changes
+    # without restart: docker compose kill -s HUP quikcast
+    stop_grace_period: 15s

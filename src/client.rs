@@ -68,17 +68,68 @@ impl Network {
         }
     }
 }
+/// Maximum entries accepted per IP list, counting inline and file rules together.
+pub(crate) const MAX_IP_RULES: usize = 10_000;
+/// Bound for the raw bytes of an IP list file; 10k rules fit well within this.
+const MAX_IP_LIST_FILE_BYTES: usize = 1024 * 1024;
+fn list_bound_exceeded(field: &str) -> Error {
+    Error::AccessConfiguration(format!(
+        "{field}: list bound exceeded (maximum {MAX_IP_RULES} entries)"
+    ))
+}
 /// Shared bounded configuration parsing for listener and source IP rules.
-pub(crate) fn parse_access_networks(values: &[String], field: &str) -> Result<Vec<Network>, Error> {
-    if values.len() > crate::access::MAX_RULES {
-        return Err(Error::AccessConfiguration(format!(
-            "{field}: list bound exceeded (maximum 256 entries)"
-        )));
+/// An optional list file merges with `values`; file lines use the same
+/// exact-IP/CIDR syntax with `#` comment and blank lines ignored.
+pub(crate) fn parse_access_networks(
+    values: &[String],
+    file: Option<&std::path::Path>,
+    field: &str,
+) -> Result<Vec<Network>, Error> {
+    if values.len() > MAX_IP_RULES {
+        return Err(list_bound_exceeded(field));
     }
+    let mut entries = values.len();
     let mut networks = Vec::with_capacity(values.len());
     for (index, value) in values.iter().enumerate() {
         let network = Network::parse(value)
             .map_err(|e| e.context(format!("{field}[{index}]: invalid IP/CIDR {value:?}")))?;
+        if !networks.contains(&network) {
+            networks.push(network);
+        }
+    }
+    let Some(path) = file else {
+        return Ok(networks);
+    };
+    let file_field = format!("{field}_file");
+    let bytes = crate::secrets::read(path, &file_field, MAX_IP_LIST_FILE_BYTES)?;
+    if bytes.len() > MAX_IP_LIST_FILE_BYTES {
+        return Err(Error::AccessConfiguration(format!(
+            "{file_field}: {} exceeds {MAX_IP_LIST_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|e| {
+        Error::caused(
+            format!("{file_field}: {} is not valid UTF-8", path.display()),
+            e,
+        )
+    })?;
+    for (index, raw) in text.lines().enumerate() {
+        let value = raw.trim();
+        if value.is_empty() || value.starts_with('#') {
+            continue;
+        }
+        entries += 1;
+        if entries > MAX_IP_RULES {
+            return Err(list_bound_exceeded(field));
+        }
+        let network = Network::parse(value).map_err(|e| {
+            e.context(format!(
+                "{file_field}: {}:{}: invalid IP/CIDR {value:?}",
+                path.display(),
+                index + 1
+            ))
+        })?;
         if !networks.contains(&network) {
             networks.push(network);
         }

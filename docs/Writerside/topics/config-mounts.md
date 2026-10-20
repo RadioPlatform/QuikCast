@@ -34,7 +34,7 @@ Default: **omitted**. Optional nested listener policy with IP/CIDR, User-Agent a
 
 ### `[mounts.source_access]`
 
-Default: **omitted**. Optional IP-only restrictions on inbound encoder admission, separate from listener `[mounts.access]`. Supports `ip_allow` and `ip_deny`, 256 entries each; no global source ACL, UA or country fields. See [Source ingest IP access control](config-access.md#source-ingest-ip-access-control) for detailed fields, protocol/auth ordering, examples and exclusions.
+Default: **omitted**. Optional IP-only restrictions on inbound encoder admission, separate from listener `[mounts.access]`. Supports `ip_allow` and `ip_deny` plus optional `ip_allow_file`/`ip_deny_file` list files, 10,000 entries each counting inline and file rules together; no global source ACL, UA or country fields. See [Source ingest IP access control](config-access.md#source-ingest-ip-access-control) for detailed fields, protocol/auth ordering, examples and exclusions.
 
 ### `listener_limit`
 

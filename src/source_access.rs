@@ -10,7 +10,19 @@ use std::net::IpAddr;
 #[serde(default, deny_unknown_fields)]
 pub struct SourceAccessConfig {
     pub ip_allow: Vec<String>,
+    pub ip_allow_file: Option<std::path::PathBuf>,
     pub ip_deny: Vec<String>,
+    pub ip_deny_file: Option<std::path::PathBuf>,
+}
+impl SourceAccessConfig {
+    pub(crate) fn resolve(&mut self, parent: &std::path::Path) {
+        for file in [&mut self.ip_allow_file, &mut self.ip_deny_file]
+            .into_iter()
+            .flatten()
+        {
+            *file = parent.join(&*file);
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct SourcePolicy {
@@ -34,8 +46,16 @@ impl SourcePolicy {
         };
         let scope = format!("mounts[{mount}].source_access");
         Ok(Self {
-            allow: parse_access_networks(&config.ip_allow, &format!("{scope}.ip_allow"))?,
-            deny: parse_access_networks(&config.ip_deny, &format!("{scope}.ip_deny"))?,
+            allow: parse_access_networks(
+                &config.ip_allow,
+                config.ip_allow_file.as_deref(),
+                &format!("{scope}.ip_allow"),
+            )?,
+            deny: parse_access_networks(
+                &config.ip_deny,
+                config.ip_deny_file.as_deref(),
+                &format!("{scope}.ip_deny"),
+            )?,
         })
     }
     pub(crate) fn evaluate(&self, ip: Option<IpAddr>) -> Result<(), SourceDenial> {
@@ -130,6 +150,51 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn file_rules_merge_and_report_line_errors() -> TestResult {
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let dir =
+            std::env::temp_dir().join(format!("quikcast-source-access-{}", u64::from_le_bytes(id)));
+        std::fs::create_dir(&dir)?;
+        std::fs::write(dir.join("allow.txt"), "# comment\n\n  203.0.113.20  \n")?;
+        let allow = build(&format!(
+            "ip_allow_file='{}'",
+            dir.join("allow.txt").display()
+        ))?;
+        assert_eq!(allow.evaluate(Some("203.0.113.20".parse()?)), Ok(()));
+        assert_eq!(
+            allow.evaluate(Some("203.0.113.21".parse()?)),
+            Err(SourceDenial::IpNotAllowed)
+        );
+        std::fs::write(dir.join("deny.txt"), "203.0.113.10\n")?;
+        let both = build(&format!(
+            "ip_deny=['203.0.113.11']\nip_deny_file='{}'",
+            dir.join("deny.txt").display()
+        ))?;
+        assert_eq!(both.deny.len(), 2);
+        assert_eq!(
+            both.evaluate(Some("203.0.113.10".parse()?)),
+            Err(SourceDenial::IpDenied)
+        );
+        assert_eq!(
+            both.evaluate(Some("203.0.113.11".parse()?)),
+            Err(SourceDenial::IpDenied)
+        );
+        std::fs::write(dir.join("bad.txt"), "203.0.113.0/24\n2001::db8::1\n")?;
+        let error = build(&format!("ip_deny_file='{}'", dir.join("bad.txt").display()))
+            .err()
+            .ok_or("invalid source list rule accepted")?
+            .to_string();
+        assert!(
+            error.contains("mounts[/radio].source_access.ip_deny_file"),
+            "{error}"
+        );
+        assert!(error.contains("bad.txt:2"), "{error}");
+        assert!(error.contains("2001::db8::1"), "{error}");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
     fn syntax_and_bounds_fail_before_bind_with_mount_and_field() -> TestResult {
         for field in ["ip_allow", "ip_deny"] {
             for value in [
@@ -153,7 +218,7 @@ mod tests {
                     "{error}"
                 );
             }
-            let rules = vec!["'127.0.0.1'"; 257].join(",");
+            let rules = vec!["'127.0.0.1'"; crate::client::MAX_IP_RULES + 1].join(",");
             let error = build(&format!("{field}=[{rules}]"))
                 .err()
                 .ok_or("bound exceeded accepted")?
@@ -163,7 +228,13 @@ mod tests {
                     && error.contains(field)
                     && error.contains("bound exceeded")
             );
-            assert!(build(&format!("{field}=[{}]", vec!["'127.0.0.1'"; 256].join(","))).is_ok());
+            assert!(
+                build(&format!(
+                    "{field}=[{}]",
+                    vec!["'127.0.0.1'"; crate::client::MAX_IP_RULES].join(",")
+                ))
+                .is_ok()
+            );
         }
         Ok(())
     }

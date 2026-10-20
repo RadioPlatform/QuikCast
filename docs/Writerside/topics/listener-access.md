@@ -45,7 +45,7 @@ ip_allow = ["10.0.0.0/8", "192.168.0.0/16", "fd00::/8"]
 user_agent_allow = ["exact:station-player", "prefix:RadioPlayer/"]
 ```
 
-Create the referenced source secret files according to the [configuration guide](configuration.md). All six list fields are accepted globally and per continuous mount: `ip_allow`, `ip_deny`, `user_agent_allow`, `user_agent_deny`, `countries_allow`, `countries_deny`. Only the global `[access]` table accepts `geoip_database`. Relative database paths resolve beside the TOML configuration. A mount cannot disable or override global restrictions.
+Create the referenced source secret files according to the [configuration guide](configuration.md). All six list fields are accepted globally and per continuous mount: `ip_allow`, `ip_deny`, `user_agent_allow`, `user_agent_deny`, `countries_allow`, `countries_deny`. The two IP fields also accept optional `ip_allow_file`/`ip_deny_file` companions: newline-delimited IP/CIDR files with `#` comment lines that merge with the inline list and are re-read on SIGHUP. Only the global `[access]` table accepts `geoip_database`. Relative database and list-file paths resolve beside the TOML configuration. A mount cannot disable or override global restrictions.
 
 ## IP and trusted proxies
 
@@ -95,7 +95,7 @@ Source ingest, `/api/metadata`, native management, internal HLS producers and in
 
 ## Bounds and visibility
 
-Each IP and UA allow/deny list is limited to **256 entries**, independently for global and each mount policy. Each country allow/deny list is limited to **249 entries**. Bounds count input entries before deduplication. Typed duplicate networks (including differing CIDR host bits), UA rules and normalized country codes are deduplicated. Overlapping networks remain separate; there is no CIDR-merging optimizer.
+Each IP allow/deny list is limited to **10,000 entries**, counting inline and file rules together; each UA allow/deny list is limited to **256 entries**; each country allow/deny list is limited to **249 entries**. Global and every mount policy are bounded independently, and each IP list file is bounded to **1 MiB**. Bounds count input entries before deduplication. Typed duplicate networks (including differing CIDR host bits), UA rules and normalized country codes are deduplicated. Overlapping networks remain separate; there is no CIDR-merging optimizer.
 
 The existing configuration file ceiling is 128 KiB. The shared MMDB is limited to **128 MiB** and country-schema validation to **2 million network records**. These limits are intended for country databases, not general-purpose firewall datasets.
 

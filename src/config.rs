@@ -232,6 +232,12 @@ impl Config {
                 if let Some(file) = &mut mount.secret_file {
                     *file = parent.join(&*file);
                 }
+                if let Some(access) = &mut mount.access {
+                    access.resolve(parent);
+                }
+                if let Some(source_access) = &mut mount.source_access {
+                    source_access.resolve(parent);
+                }
             }
         }
         if let (Some(parent), Some(hls)) = (path.parent(), &mut config.hls) {
@@ -266,10 +272,11 @@ impl Config {
                 }
             }
         }
-        if let (Some(parent), Some(access)) = (path.parent(), &mut config.access)
-            && let Some(file) = &mut access.geoip_database
-        {
-            *file = parent.join(&*file);
+        if let (Some(parent), Some(access)) = (path.parent(), &mut config.access) {
+            access.policy.resolve(parent);
+            if let Some(file) = &mut access.geoip_database {
+                *file = parent.join(&*file);
+            }
         }
         Ok(config)
     }

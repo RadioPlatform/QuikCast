@@ -10,13 +10,13 @@ Listener access configuration restricts public playback using the resolved clien
 
 `[access]` defines the server-wide policy. `[mounts.access]` adds restrictions to the most recently declared `[[mounts]]` entry. Every continuous listener must pass **global policy AND requested-mount policy**. A mount cannot override a global deny, disable the global policy or bypass a global allow requirement.
 
-All six list fields below are available in both tables. Their defaults are **`[]`**. `geoip_database` is available only in the global table and defaults to **omitted (use the bundled database)**. There is no `enabled`, `override`, `disable_global`, rule-order or boolean-expression setting.
+All six list fields below are available in both tables, plus optional `ip_allow_file` and `ip_deny_file` companions. Their defaults are **`[]`** and **omitted**. `geoip_database` is available only in the global table and defaults to **omitted (use the bundled database)**. There is no `enabled`, `override`, `disable_global`, rule-order or boolean-expression setting.
 
 Place root settings before named tables. Put each `[mounts.access]` immediately after its owning mount's fields; begin the next mount with another `[[mounts]]`. Once `[mounts.access]` is open, `listener_limit`, `fallback` and source credential fields would be interpreted as access keys and rejected. Do not repeat `[access]` to add another field; merge into the existing table.
 
 ### `ip_deny`
 
-Default: **`[]`**. At most **256** entries per policy. A matching address or CIDR rejects the request, even if it also matches `ip_allow`. Matching uses typed IP/network values, not string prefixes.
+Default: **`[]`**. At most **10,000** entries per policy, counting inline and file rules together. A matching address or CIDR rejects the request, even if it also matches `ip_allow`. Matching uses typed IP/network values, not string prefixes.
 
 ```toml
 [access]
@@ -32,7 +32,7 @@ The example documentation addresses illustrate syntax; replace them with the add
 
 ### `ip_allow`
 
-Default: **`[]`**. At most **256** entries per policy, with the same address/CIDR syntax and validation as `ip_deny`. A nonempty list requires the resolved client IP to match at least one entry. An empty list imposes no positive IP requirement.
+Default: **`[]`**. At most **10,000** entries per policy, counting inline and file rules together, with the same address/CIDR syntax and validation as `ip_deny`. A nonempty list requires the resolved client IP to match at least one entry. An empty list imposes no positive IP requirement.
 
 ```toml
 [[mounts]]
@@ -44,6 +44,24 @@ ip_allow = ["10.0.0.0/8", "192.168.0.0/16", "fd00::/8"]
 ```
 
 If the global policy also has `ip_allow`, the client must match the global list and this mount's list. The two lists are not combined into a larger alternative allow set. IP allow does not bypass country or UA restrictions.
+
+### `ip_allow_file` and `ip_deny_file` {id="ip-list-files"}
+
+Default: **omitted**. Optional path to a newline-delimited rule file for the matching list. Relative paths resolve beside the TOML configuration. File lines use the same exact-address/CIDR syntax and validation as the inline lists. Blank lines and lines beginning with `#` are ignored, and surrounding whitespace is trimmed; there are no inline trailing comments.
+
+```toml
+[access]
+ip_deny = ["203.0.113.10"]
+ip_deny_file = "lists/blocked-networks.txt"
+```
+
+```text
+# lists/blocked-networks.txt
+198.51.100.0/24
+2001:db8:dead::/48
+```
+
+File rules merge with the inline list into one deduplicated list, and the combined input counts toward the same **10,000-entry** ceiling. Missing, unreadable, non-UTF-8 or oversized files reject configuration before binding. A malformed line rejects with the file path and line number. Files are read during configuration preparation, not watched: SIGHUP re-reads each list file, and a rejected reload preserves the previous policy.
 
 ### Resolved IP, trusted proxies and mapped IPv4
 
@@ -204,7 +222,7 @@ Listener ACLs do not apply to source ingest, `/api/metadata`, native management,
 
 ### Deduplication, bounds and inspection
 
-Each IP and UA allow/deny list has its own **256-entry** ceiling; each country allow/deny list has its own **249-entry** ceiling. Global and every mount are bounded independently. Limits count supplied entries **before deduplication**, so repeating a rule does not permit exceeding a list ceiling. Typed equivalent IP networks, identical UA rules and normalized country codes are deduplicated at startup. Overlapping networks remain separate.
+Each IP allow/deny list has its own **10,000-entry** ceiling, counting inline and file rules together; each UA allow/deny list has its own **256-entry** ceiling; each country allow/deny list has its own **249-entry** ceiling. Global and every mount are bounded independently. Limits count supplied entries **before deduplication**, so repeating a rule does not permit exceeding a list ceiling. Typed equivalent IP networks, identical UA rules and normalized country codes are deduplicated at startup. Overlapping networks remain separate. Each IP list file is additionally bounded to **1 MiB**.
 
 The full configuration still has its **128 KiB** file ceiling. The **256-byte** UA value ceiling, **128 MiB** database ceiling and **2 million** country-validation-record ceiling are fixed implementation limits, not additional TOML settings.
 
@@ -219,11 +237,11 @@ Debug-level structured rejection logs contain the bounded requested path and typ
 
 Each continuous mount may optionally restrict inbound encoders with `[mounts.source_access]`. This is defense-in-depth **in addition to source authentication**. An allowed IP still needs that mount's correct username/password. A client with correct credentials but a denied IP cannot claim the mount.
 
-Only `ip_allow` and `ip_deny` are accepted. There is no global `[source_access]` table, and no source User-Agent, country or MMDB field. Listener `[access]`/`[mounts.access]` and source `[mounts.source_access]` are separate policies.
+Only `ip_allow`, `ip_deny`, `ip_allow_file` and `ip_deny_file` are accepted. There is no global `[source_access]` table, and no source User-Agent, country or MMDB field. Listener `[access]`/`[mounts.access]` and source `[mounts.source_access]` are separate policies. The file companions use the same syntax, merge, relative-path, reload and failure semantics as [`ip_allow_file` and `ip_deny_file`](#ip-list-files).
 
 ### `source_access.ip_allow`
 
-Default: **`[]`**. At most **256 entries per mount**, counting input before deduplication. A nonempty list requires the encoder's canonical resolved client IP to match at least one exact address or CIDR. An empty or omitted list imposes no positive IP requirement.
+Default: **`[]`**. At most **10,000 entries per mount**, counting inline and file rules together before deduplication. A nonempty list requires the encoder's canonical resolved client IP to match at least one exact address or CIDR. An empty or omitted list imposes no positive IP requirement.
 
 ```toml
 listen = "127.0.0.1:8000"
@@ -245,7 +263,7 @@ Create the source credential file according to [Credentials and secret files](co
 
 ### `source_access.ip_deny`
 
-Default: **`[]`**. At most **256 entries per mount**. Any matching deny rejects, even if the same address also matches `ip_allow`.
+Default: **`[]`**. At most **10,000 entries per mount**, counting inline and file rules together. Any matching deny rejects, even if the same address also matches `ip_allow`.
 
 ```toml
 [[mounts]]
@@ -265,7 +283,7 @@ Omitting `[mounts.source_access]`, declaring an empty table, or using two empty 
 
 Both fields reuse the listener ACL's typed IP/network parser. IPv4 and IPv6 exact addresses and CIDRs are accepted. Bare addresses behave as `/32` and `/128`; ordinary prefix ranges are **0–32** and **0–128**. CIDR host bits are masked; equivalent networks and exact-address representations are deduplicated. Overlapping CIDRs remain separate.
 
-Invalid addresses, malformed IPv6, invalid prefixes and lists exceeding 256 input entries reject configuration **before binding**. The startup error identifies the mount, `source_access` field, invalid IP/CIDR or exceeded bound. Examples that reject include `999.1.1.1`, `10.0.0.0/99`, `hello` and `2001:db8::/200`. Hostnames, ports, reverse DNS, DNSBL and dynamic DNS rules are not supported.
+Invalid addresses, malformed IPv6, invalid prefixes and lists exceeding the 10,000-entry combined ceiling reject configuration **before binding**. The startup error identifies the mount, `source_access` field, list file with line number, invalid IP/CIDR or exceeded bound. Examples that reject include `999.1.1.1`, `10.0.0.0/99`, `hello` and `2001:db8::/200`. Hostnames, ports, reverse DNS, DNSBL and dynamic DNS rules are not supported.
 
 IPv4-mapped IPv6 uses the same behavior as listener access: `::ffff:192.0.2.10` normalizes to IPv4 and matches `192.0.2.0/24`. Mapped CIDRs with prefixes 96–128 normalize to IPv4 prefixes 0–32; mapped prefixes below 96 reject configuration. Source matching uses this canonical identity, not raw forwarded strings.
 

@@ -130,10 +130,7 @@ fn origin(endpoint: &Endpoint) -> (Option<&str>, Option<&str>) {
 /// scheme-relative targets resolve against the current origin. Anything else
 /// (relative paths, other schemes, embedded credentials) fails the attempt
 /// rather than guessing a destination. Fragments are stripped, never sent.
-fn resolve_redirect(
-    base: &Endpoint,
-    headers: &http::HeaderMap,
-) -> Result<Endpoint, Failure> {
+fn resolve_redirect(base: &Endpoint, headers: &http::HeaderMap) -> Result<Endpoint, Failure> {
     let location = headers
         .get(http::header::LOCATION)
         .ok_or(Failure::Redirect)?
@@ -558,7 +555,10 @@ mod tests {
             resolve(Some("https://cdn.example:8443/live"))?,
             "https://cdn.example:8443/live"
         );
-        assert_eq!(resolve(Some("//cdn.example/live"))?, "http://cdn.example/live");
+        assert_eq!(
+            resolve(Some("//cdn.example/live"))?,
+            "http://cdn.example/live"
+        );
         assert_eq!(
             resolve(Some("/live?q=1"))?,
             "http://origin.example/live?q=1"
@@ -590,21 +590,26 @@ mod tests {
         // serving only when authorization survives the hop.
         let server = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = server.local_addr()?.port();
-        let task = tokio::spawn(serve(server, 2, |head| {
-            if head.contains("authorization: Basic dTpw") {
-                Ok(())
-            } else {
-                Err("origin missed credentials".into())
-            }
-        }, |head| {
-            if head.contains("GET /start ") {
-                b"HTTP/1.1 301 Moved Permanently\r\nLocation: /stream\r\nContent-Length: 0\r\n\r\n"
+        let task = tokio::spawn(serve(
+            server,
+            2,
+            |head| {
+                if head.contains("authorization: Basic dTpw") {
+                    Ok(())
+                } else {
+                    Err("origin missed credentials".into())
+                }
+            },
+            |head| {
+                if head.contains("GET /start ") {
+                    b"HTTP/1.1 301 Moved Permanently\r\nLocation: /stream\r\nContent-Length: 0\r\n\r\n"
                     .to_vec()
-            } else {
-                b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc"
-                    .to_vec()
-            }
-        }));
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc"
+                        .to_vec()
+                }
+            },
+        ));
         let transport = Transport::new()?;
         let config = RelayConfig {
             max_redirects: 3,
@@ -623,7 +628,10 @@ mod tests {
         .await
         .map_err(|f| io::Error::other(f.label()))?;
         assert_eq!(response.status(), http::StatusCode::OK);
-        assert_eq!(response.into_body().collect().await?.to_bytes(), b"abc".as_slice());
+        assert_eq!(
+            response.into_body().collect().await?.to_bytes(),
+            b"abc".as_slice()
+        );
         timeout(Duration::from_secs(5), task).await???;
         Ok(())
     }
@@ -632,29 +640,40 @@ mod tests {
         use http_body_util::BodyExt;
         let target = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let target_port = target.local_addr()?.port();
-        let target_task = tokio::spawn(serve(target, 1, |head| {
-            if head.contains("authorization:") {
-                Err("credentials crossed origins".into())
-            } else {
-                Ok(())
-            }
-        }, |_| {
-            b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc".to_vec()
-        }));
+        let target_task = tokio::spawn(serve(
+            target,
+            1,
+            |head| {
+                if head.contains("authorization:") {
+                    Err("credentials crossed origins".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc"
+                    .to_vec()
+            },
+        ));
         let redirect = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let redirect_port = redirect.local_addr()?.port();
-        let redirect_task = tokio::spawn(serve(redirect, 1, |head| {
-            if head.contains("authorization: Basic dTpw") {
-                Ok(())
-            } else {
-                Err("redirect missed credentials".into())
-            }
-        }, move |_| {
-            format!(
+        let redirect_task = tokio::spawn(serve(
+            redirect,
+            1,
+            |head| {
+                if head.contains("authorization: Basic dTpw") {
+                    Ok(())
+                } else {
+                    Err("redirect missed credentials".into())
+                }
+            },
+            move |_| {
+                format!(
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/stream\r\nContent-Length: 0\r\n\r\n"
             )
             .into_bytes()
-        }));
+            },
+        ));
         let transport = Transport::new()?;
         let config = RelayConfig {
             max_redirects: 3,
@@ -673,7 +692,10 @@ mod tests {
         .await
         .map_err(|f| io::Error::other(f.label()))?;
         assert_eq!(response.status(), http::StatusCode::OK);
-        assert_eq!(response.into_body().collect().await?.to_bytes(), b"abc".as_slice());
+        assert_eq!(
+            response.into_body().collect().await?.to_bytes(),
+            b"abc".as_slice()
+        );
         timeout(Duration::from_secs(5), redirect_task).await???;
         timeout(Duration::from_secs(5), target_task).await???;
         Ok(())
@@ -685,18 +707,28 @@ mod tests {
         let port_a = listener_a.local_addr()?.port();
         let listener_b = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let port_b = listener_b.local_addr()?.port();
-        let task_a = tokio::spawn(serve(listener_a, 1, |_| Ok(()), move |_| {
-            format!(
+        let task_a = tokio::spawn(serve(
+            listener_a,
+            1,
+            |_| Ok(()),
+            move |_| {
+                format!(
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port_b}/b\r\nContent-Length: 0\r\n\r\n"
             )
             .into_bytes()
-        }));
-        let task_b = tokio::spawn(serve(listener_b, 1, |_| Ok(()), move |_| {
-            format!(
+            },
+        ));
+        let task_b = tokio::spawn(serve(
+            listener_b,
+            1,
+            |_| Ok(()),
+            move |_| {
+                format!(
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port_a}/a\r\nContent-Length: 0\r\n\r\n"
             )
             .into_bytes()
-        }));
+            },
+        ));
         let transport = Transport::new()?;
         let looping = RelayConfig {
             max_redirects: 8,
@@ -705,7 +737,13 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            open_url(&transport, &looping, &format!("http://127.0.0.1:{port_a}/a"), None).await,
+            open_url(
+                &transport,
+                &looping,
+                &format!("http://127.0.0.1:{port_a}/a"),
+                None
+            )
+            .await,
             Err(Failure::Redirect)
         ));
         timeout(Duration::from_secs(5), task_a).await???;
@@ -713,17 +751,22 @@ mod tests {
         // Endless same-server chain exhausts the hop budget.
         let endless = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let endless_port = endless.local_addr()?.port();
-        let endless_task = tokio::spawn(serve(endless, 2, |_| Ok(()), move |head| {
-            let path = if head.contains("GET /one ") {
-                "/two"
-            } else {
-                "/three"
-            };
-            format!(
+        let endless_task = tokio::spawn(serve(
+            endless,
+            2,
+            |_| Ok(()),
+            move |head| {
+                let path = if head.contains("GET /one ") {
+                    "/two"
+                } else {
+                    "/three"
+                };
+                format!(
                 "HTTP/1.1 301 Moved Permanently\r\nLocation: http://127.0.0.1:{endless_port}{path}\r\nContent-Length: 0\r\n\r\n"
             )
             .into_bytes()
-        }));
+            },
+        ));
         let budgeted = RelayConfig {
             max_redirects: 1,
             connect_timeout_ms: 2000,
@@ -744,9 +787,14 @@ mod tests {
         // Default opt-out preserves historical behavior: 3xx fails the attempt.
         let single = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let single_port = single.local_addr()?.port();
-        let single_task = tokio::spawn(serve(single, 1, |_| Ok(()), |_| {
-            b"HTTP/1.1 301 Moved Permanently\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n".to_vec()
-        }));
+        let single_task = tokio::spawn(serve(
+            single,
+            1,
+            |_| Ok(()),
+            |_| {
+                b"HTTP/1.1 301 Moved Permanently\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n".to_vec()
+            },
+        ));
         assert!(matches!(
             open_url(
                 &transport,
@@ -765,13 +813,19 @@ mod tests {
         // Absolute-path locations resolve against the requesting origin.
         let relative = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let relative_port = relative.local_addr()?.port();
-        let relative_task = tokio::spawn(serve(relative, 2, |_| Ok(()), move |head| {
-            if head.contains("GET /start ") {
-                b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /stream\r\nContent-Length: 0\r\n\r\n".to_vec()
-            } else {
-                b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc".to_vec()
-            }
-        }));
+        let relative_task = tokio::spawn(serve(
+            relative,
+            2,
+            |_| Ok(()),
+            move |head| {
+                if head.contains("GET /start ") {
+                    b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /stream\r\nContent-Length: 0\r\n\r\n".to_vec()
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc"
+                        .to_vec()
+                }
+            },
+        ));
         let response = open_url(
             &transport,
             &budgeted,

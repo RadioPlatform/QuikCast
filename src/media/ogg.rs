@@ -29,6 +29,10 @@ pub(crate) struct Ogg {
     sequence: u32,
     ended: bool,
     continued: bool,
+    // Icecast serves cached header pages and then the current live page, so the
+    // first page after headers may jump ahead in sequence and continue a packet.
+    joined: bool,
+    flac_continued_skipped: bool,
     codec: Option<Codec>,
     packets: u16,
     prefix: [u8; 51],
@@ -78,6 +82,8 @@ impl Ogg {
             sequence: 0,
             ended: false,
             continued: false,
+            joined: false,
+            flac_continued_skipped: false,
             codec: None,
             packets: 0,
             prefix: [0; 51],
@@ -288,6 +294,8 @@ impl Ogg {
             self.sequence = 0;
             self.ended = false;
             self.continued = false;
+            self.joined = false;
+            self.flac_continued_skipped = false;
             self.previous_codec = self.codec;
             self.codec = None;
             self.flac_info = None;
@@ -305,10 +313,20 @@ impl Ogg {
         } else if flags & 2 != 0 || self.serial != Some(serial) {
             return Err(Error::MalformedMedia);
         }
-        if sequence != self.sequence || (flags & 1 != 0) != self.continued {
+        // A relay attaches to a live stream after the producer's headers, so the
+        // first page received after them legitimately jumps ahead in sequence and
+        // may resume a packet that started before the attachment. Every following
+        // page must be contiguous again.
+        let joined = !start && self.joined;
+        if !start && !joined && (sequence != self.sequence || (flags & 1 != 0) != self.continued) {
             return Err(Error::MalformedMedia);
         }
-        self.sequence = self.sequence.wrapping_add(1); // Ogg page counters are modulo 2^32.
+        if joined && flags & 1 != 0 && self.codec == Some(Codec::Flac) {
+            self.flac_continued_skipped = true;
+            self.packet_len = 0;
+            self.prefix_len = 0;
+        }
+        self.sequence = sequence.wrapping_add(1); // Ogg page counters are modulo 2^32.
         let was_ready = self.ready();
         let segments = usize::from(self.page[26]);
         let mut offset = 27 + segments;
@@ -341,18 +359,26 @@ impl Ogg {
                 if self.packet_len > MAX_FLAC_PACKET {
                     return Err(Error::MalformedMedia);
                 }
-                if self.prefix_len == 0 && length != 0 {
-                    if self.page[offset] != 255 {
-                        return Err(Error::MalformedMedia);
+                if self.flac_continued_skipped {
+                    if length < 255 {
+                        self.flac_continued_skipped = false;
+                        self.prefix_len = 0;
+                        self.packet_len = 0;
                     }
-                    self.prefix_len = 1;
-                }
-                if length < 255 {
-                    if self.packet_len < 8 || self.prefix_len == 0 {
-                        return Err(Error::MalformedMedia);
+                } else {
+                    if self.prefix_len == 0 && length != 0 {
+                        if self.page[offset] != 255 {
+                            return Err(Error::MalformedMedia);
+                        }
+                        self.prefix_len = 1;
                     }
-                    self.prefix_len = 0;
-                    self.packet_len = 0;
+                    if length < 255 {
+                        if self.packet_len < 8 || self.prefix_len == 0 {
+                            return Err(Error::MalformedMedia);
+                        }
+                        self.prefix_len = 0;
+                        self.packet_len = 0;
+                    }
                 }
             }
             self.continued = length == 255;
@@ -380,6 +406,11 @@ impl Ogg {
         } else {
             None
         };
+        if !was_ready && self.ready() {
+            self.joined = true;
+        } else if was_ready && segments != 0 {
+            self.joined = false;
+        }
         if flags & 4 != 0 {
             if !self.ready() || self.continued {
                 return Err(Error::MalformedMedia);
@@ -479,6 +510,73 @@ mod tests {
         assert!(
             parser
                 .feed(&page(serial, 2, 1, &[255, 245], &[0; 500]), |_| Ok(()))
+                .is_err()
+        );
+        Ok(())
+    }
+    fn pages(input: &[u8]) -> Vec<&[u8]> {
+        let mut result = Vec::new();
+        let mut offset = 0;
+        while offset < input.len() {
+            let header = 27 + usize::from(input[offset + 26]);
+            let size = header
+                + input[offset + 27..offset + header]
+                    .iter()
+                    .map(|b| usize::from(*b))
+                    .sum::<usize>();
+            result.push(&input[offset..offset + size]);
+            offset += size;
+        }
+        result
+    }
+    fn resequence(source: &[u8], sequence: u32, continued: bool) -> Vec<u8> {
+        let mut bytes = source.to_vec();
+        bytes[18..22].copy_from_slice(&sequence.to_le_bytes());
+        if continued {
+            bytes[5] |= 1;
+        }
+        let crc = checksum(&bytes);
+        bytes[22..26].copy_from_slice(&crc.to_le_bytes());
+        bytes
+    }
+    #[test]
+    fn relay_attachment_resyncs_after_cached_headers() -> Result<(), Error> {
+        for (input, expected) in [(OPUS, "opus"), (VORBIS, "vorbis")] {
+            let source = pages(input);
+            for continued in [false, true] {
+                let mut stream = source[0].to_vec();
+                stream.extend_from_slice(source[1]);
+                stream.extend_from_slice(&resequence(source[5], 90_000, continued));
+                stream.extend_from_slice(&resequence(source[6], 90_001, false));
+                for chunk in [1, 7, 255, 4096, stream.len()] {
+                    let mut parser = Ogg::new()?;
+                    let mut delivered = Vec::new();
+                    let mut joins = 0;
+                    for bytes in stream.chunks(chunk) {
+                        parser.feed(bytes, |page| {
+                            delivered.extend_from_slice(page.bytes);
+                            joins += usize::from(page.joinable);
+                            Ok(())
+                        })?;
+                    }
+                    assert_eq!(delivered, stream);
+                    assert_eq!(parser.codec(), Some(expected));
+                    assert!(joins > 0);
+                }
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn sequence_gaps_after_the_attachment_page_remain_fatal() -> Result<(), Error> {
+        let source = pages(OPUS);
+        let mut parser = Ogg::new()?;
+        parser.feed(source[0], |_| Ok(()))?;
+        parser.feed(source[1], |_| Ok(()))?;
+        parser.feed(&resequence(source[2], 50, false), |_| Ok(()))?;
+        assert!(
+            parser
+                .feed(&resequence(source[3], 99, false), |_| Ok(()))
                 .is_err()
         );
         Ok(())
@@ -689,6 +787,35 @@ mod flac_tests {
         panic!("unbounded FLAC audio packet");
     }
     #[test]
+    fn relay_attachment_resyncs_after_headers_and_skips_continued_packet() -> Result<(), Error> {
+        let source = pages(REAL);
+        let mut stream = source[0].to_vec();
+        stream.extend_from_slice(source[1]);
+        let mut join = source[2].to_vec();
+        join[5] |= 1;
+        join[18..22].copy_from_slice(&500u32.to_le_bytes());
+        checksum_page(&mut join);
+        stream.extend_from_slice(&join);
+        let mut next = source[3].to_vec();
+        next[18..22].copy_from_slice(&501u32.to_le_bytes());
+        checksum_page(&mut next);
+        stream.extend_from_slice(&next);
+        for chunk in [1, 7, 162, 4096, stream.len()] {
+            let mut parser = Ogg::new()?;
+            let mut delivered = Vec::new();
+            for bytes in stream.chunks(chunk) {
+                parser.feed(bytes, |page| {
+                    delivered.extend_from_slice(page.bytes);
+                    Ok(())
+                })?;
+            }
+            assert_eq!(delivered, stream);
+            assert_eq!(parser.codec(), Some("flac"));
+            assert!(parser.audio_properties().is_some());
+        }
+        Ok(())
+    }
+    #[test]
     fn flac_chains_reset_properties_and_reject_codec_changes() -> Result<(), Error> {
         let mut p = Ogg::new()?;
         for (input, rate) in [(REAL, 48000), (MONO, 44100), (REAL, 48000)] {
@@ -741,11 +868,15 @@ mod flac_tests {
         corrupted[200] ^= 1;
         assert!(Ogg::new()?.feed(&corrupted, |_| Ok(())).is_err());
         let real_pages = pages(REAL);
-        let mut sequence = real_pages[2].to_vec();
-        sequence[18] = 9;
-        checksum_page(&mut sequence);
+        let mut attached = real_pages[2].to_vec();
+        attached[18] = 9;
+        checksum_page(&mut attached);
         let mut p = Ogg::new()?;
         p.feed(&REAL[..162], |_| Ok(()))?;
+        p.feed(&attached, |_| Ok(()))?;
+        let mut sequence = real_pages[3].to_vec();
+        sequence[18] = 11;
+        checksum_page(&mut sequence);
         assert!(p.feed(&sequence, |_| Ok(())).is_err());
         Ok(())
     }
@@ -761,8 +892,10 @@ mod flac_tests {
                 if initialized{p.feed(REAL, |_|Ok(()))?;}
                 for part in b.chunks(split) {
                     if p.feed(part, |page|{output.extend(page.bytes);Ok(())}).is_err(){ok=false;break;}
-                    assert!(p.page.len()<=MAX_PAGE);assert!(p.headers.len()<=MAX_HEADERS);
-                    assert!(p.prefix_len<=51);assert!(p.packets<=MAX_FLAC_HEADERS+1);
+                    assert!(p.page.len()<=MAX_PAGE);
+                    assert!(p.headers.len()<=MAX_HEADERS);
+                    assert!(p.prefix_len<=51);
+                    assert!(p.packets<=MAX_FLAC_HEADERS+1);
                 }
                 if ok{ok=p.finish().is_ok();}
                 Ok((ok,output,p.audio_properties()))

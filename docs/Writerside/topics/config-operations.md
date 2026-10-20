@@ -95,7 +95,7 @@ Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with 
 | `log_filter` | No | Yes | Installed tracing subscriber/filter is fixed; the startup environment override still applies. |
 | `trusted_proxies` | Yes | No | New requests use the atomically prepared manual/provider matcher; failed reloads retain both previous lists. |
 | `[access]` presence | Yes | No | Global listener policy belongs to the admission snapshot. |
-| `access.ip_allow`, `access.ip_deny` | Yes | No | Compile complete bounded numeric network lists before publication. |
+| `access.ip_allow`, `access.ip_deny`, `access.ip_allow_file`, `access.ip_deny_file` | Yes | No | Compile complete bounded numeric network lists before publication; list files are re-read. |
 | `access.user_agent_allow`, `access.user_agent_deny` | Yes | No | Compile supported bounded UA rules before publication. |
 | `access.countries_allow`, `access.countries_deny` | Yes | No | Validate country lists together with the candidate MMDB. |
 | `access.geoip_database` | Yes | No | Open and verify a fresh reader, including when the path is unchanged. |
@@ -106,8 +106,8 @@ Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with 
 | `sources.defaults` | Yes | No | Future dynamic generations use the committed descriptive defaults. |
 | `mounts.username`, `mounts.secret`, `mounts.secret_file` | Yes | No | New source and legacy metadata authentications use freshly prepared credentials. |
 | `mounts.listener_limit` | No | Yes | Local listener permits and active reservations cannot be replaced safely. |
-| `[mounts.access]` presence and all six policy lists | Yes | No | Requested-mount listener checks use the new snapshot. |
-| `[mounts.source_access]` presence, `ip_allow`, `ip_deny` | Yes | No | New raw and framed source admissions use the new source policy. |
+| `[mounts.access]` presence, all six policy lists and the IP list files | Yes | No | Requested-mount listener checks use the new snapshot. |
+| `[mounts.source_access]` presence, `ip_allow`, `ip_deny`, `ip_allow_file`, `ip_deny_file` | Yes | No | New raw and framed source admissions use the new source policy. |
 | `limits.ring_bytes` | No | Yes | Existing generation rings and byte reservations retain their capacity. |
 | `limits.ring_entries` | No | Yes | Existing fixed ring slots and reservations retain their capacity. |
 | `limits.join_bytes` | No | Yes | Existing generation join windows retain their configured size. |
@@ -277,7 +277,7 @@ Check only the claimed mount's `[mounts.source_access]` IP rules and its canonic
 
 ### Access policy or GeoIP rejects startup
 
-Check the policy field named in the startup error, mount-local `source_access` IP rules and bounds, IP/CIDR syntax, UA mode and 1–256-byte value, ISO alpha-2 codes or `XK` (Kosovo) and per-list bounds. Mount country restrictions use the bundled database unless the global database path overrides it; a mount cannot declare its own. Resolve relative paths beside the TOML file and verify readability, MMDB integrity/country schema and fixed database validation limits. A configured unusable database rejects startup even with no active country restrictions. Quikcast does not silently disable the policy or download a replacement.
+Check the policy field named in the startup error, mount-local `source_access` IP rules and bounds, IP/CIDR syntax, optional list-file paths with their reported line numbers, UA mode and 1–256-byte value, ISO alpha-2 codes or `XK` (Kosovo) and per-list bounds. Mount country restrictions use the bundled database unless the global database path overrides it; a mount cannot declare its own. Resolve relative database and list-file paths beside the TOML file and verify readability, list-file syntax, MMDB integrity/country schema and fixed database validation limits. A configured unusable database rejects startup even with no active country restrictions. Quikcast does not silently disable the policy or download a replacement.
 
 ### Listener is refused or disconnects
 
@@ -304,8 +304,8 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Station metadata aggregate: **8 KiB**; unsupported fields are not mirrored arbitrarily.
 - Local MP3/AAC ICY interval: **16,000 audio bytes**, track title at most **1,024 bytes**.
 - Shared Ogg page bound: **65,307 bytes**, initialization: **65,536 bytes**. Ogg FLAC has its own fixed mapping count/packet limits; native FLAC keys do not alter them.
-- Source IP allow and deny lists: **256 entries each per mount**, counting input before deduplication; no global source ACL.
-- Listener IP/UA allow and deny lists: **256 entries each**, independently per global/mount policy; country lists: **249 entries each**, counting input before deduplication.
+- Source IP allow and deny lists: **10,000 entries each per mount**, counting inline and file input before deduplication; optional list files; no global source ACL.
+- Listener IP allow/deny lists: **10,000 entries each**, counting inline and file input before deduplication, independently per global/mount policy; UA lists: **256 entries each**; country lists: **249 entries each**.
 - UA rule values: **1–256 bytes**, case-sensitive exact/prefix/substring only.
 - Shared country MMDB: **128 MiB**, at most **2 million network records** during country-schema validation; loaded once before binding.
 - Two retained continuous generations per configured mount.
