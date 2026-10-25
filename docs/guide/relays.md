@@ -95,6 +95,10 @@ Set `enabled = false` on a relay to have it start stopped.
 
 ## Relay an HLS stream
 
+::: warning HLS relays are not reliable yet
+Treat this feature as **experimental**. It has only been tested against generated test streams, not against a range of real stations, so some streams will not work, and a stream that works today can stop working when the station changes its packaging. You may hear gaps, repeated or skipped audio, or the relay may reconnect. Use an Icecast or SHOUTcast URL for the same station whenever one exists, and do not depend on an HLS relay for anything that must stay on air.
+:::
+
 Many stations publish only HLS (a `.m3u8` playlist with small audio segments). Point a relay at the playlist and Quikcast republishes it on your mount as an ordinary continuous stream, so your listeners and players do not need to know it started as HLS.
 
 ```toml
@@ -134,7 +138,10 @@ Good to know:
 - **Credentials stay home.** A username and password are sent only to the host that served the playlist, never to a different host (a CDN) that serves its segments.
 - **Song titles are not carried over.** HLS timed metadata is ignored, so the mount shows no track titles and no station name.
 - **One format per generation.** If the upstream switches codec (AAC to MP3, say), the relay starts a new generation so listeners get the right content type.
-- **Size limits.** Playlists up to 128 KiB (1,024 segments) and segments up to 1 MiB, which covers audio-only HLS comfortably.
+- **Size limits.** Playlists up to 128 KiB (1,024 segments) and segments up to 1 MiB. Larger playlists or segments fail the relay.
+- **No quality switching.** The relay follows one variant for the whole connection. It does not adapt to bandwidth.
+- **Gaps are possible.** If the relay falls behind the upstream's live window, or a segment expires before it is fetched, that audio is skipped.
+- **Add a backup.** List a second upstream (ideally a plain Icecast or SHOUTcast URL) so the relay can fail over. See [Add backup upstreams](#add-backup-upstreams).
 
 ## Old SHOUTcast servers
 

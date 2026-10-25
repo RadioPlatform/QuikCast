@@ -27,7 +27,7 @@ features:
     linkText: Connect an encoder
   - icon: 📻
     title: Many streams, one server
-    details: Run as many streams as you like, add backups that take over when a source drops, or rebroadcast another station, including HLS and SHOUTcast.
+    details: Run as many streams as you like, add backups that take over when a source drops, or rebroadcast another station (Icecast and SHOUTcast; HLS is experimental).
     link: /guide/mounts
     linkText: Streams and mounts
   - icon: 🌐

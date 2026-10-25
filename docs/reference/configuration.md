@@ -618,7 +618,7 @@ Where to pull audio from. Use **one** of the three forms:
 
 All forms need absolute `http://` or `https://` URLs of at most 2,048 bytes. Queries are fine. Fragments, `user:pass@` in the URL, whitespace and other schemes are rejected. Pointing a relay at this same server is rejected. Duplicates are rejected.
 
-The upstream may be a plain stream (MP3, AAC, Ogg, FLAC), an old SHOUTcast server, or an audio-only **HLS playlist**: see [Relay another station](/guide/relays#relay-an-hls-stream).
+The upstream may be a plain stream (MP3, AAC, Ogg, FLAC), an old SHOUTcast server, or an audio-only **HLS playlist** (experimental and not reliable; see [Relay another station](/guide/relays#relay-an-hls-stream)).
 
 The first entry is the **primary**. If it fails, Quikcast tries the next entry immediately. After the last entry fails, it waits for the backoff delay and starts again at the primary. A working backup stays selected until it fails: there is no automatic return to the primary.
 
@@ -655,7 +655,7 @@ How many upstream redirects (301, 302, 303, 307, 308) to follow per attempt. `0`
 
 > **Type** `string` · **Default** `"highest"` · **Values** `"highest"`, `"lowest"` · **Applies** reload (restarts the relay)
 
-When a relay's upstream is an HLS **master playlist** offering several bitrates, this chooses which audio-only variant to follow. `"highest"` gives the best quality; `"lowest"` uses the least bandwidth. Variants that contain video are never chosen. It has no effect on non-HLS upstreams.
+When a relay's upstream is an HLS **master playlist** offering several bitrates, this chooses which audio-only variant to follow. `"highest"` gives the best quality; `"lowest"` uses the least bandwidth. Variants that contain video are never chosen. It has no effect on non-HLS upstreams. HLS relaying is experimental; see the [warning](/guide/relays#relay-an-hls-stream).
 
 ```toml
 [[relays]]
