@@ -21,7 +21,7 @@ def verify():
         raw=(out/(name+'.listener.response.bin')).read_bytes();audio=(out/(name+'.audio')).read_bytes()
         assert raw.partition(b'\r\n\r\n')[2]==audio and len(audio)==case['delivered_bytes']
     for release in ['2.4.4','2.5.0']:verify_reference(ROOT/'fixtures/icecast'/(release+'-media-complete'))
-    matrix=json.loads((ROOT/'docs/milestone-5-compatibility.json').read_text())
+    matrix=json.loads((ROOT/'docs/internal/milestone-5-compatibility.json').read_text())
     for row in matrix['rows']:
         assert row['classification'] in ['observed-supported','observed-rejected','version-dependent','unresolved']
         for evidence in row['evidence']:

@@ -73,7 +73,7 @@ def main():
         raise ValueError("Liquidsoap metadata update did not succeed")
     for release in ["2.4.4", "2.5.0"]:
         verify_reference(ROOT / "fixtures/icecast" / (release + "-metadata-edges"))
-    matrix = json.loads((ROOT / "docs/milestone-4-compatibility.json").read_text())
+    matrix = json.loads((ROOT / "docs/internal/milestone-4-compatibility.json").read_text())
     for row in matrix["rows"]:
         for evidence in row["evidence"]:
             item = json.loads((ROOT / "docs" / evidence["summary"]).read_text())[evidence["case"]]

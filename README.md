@@ -16,33 +16,33 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 
 ## Get started
 
-1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux, macOS and Windows.
-2. Copy the included `config/quikcast.example.toml` to `quikcast.toml`. Configure your stream, listening address and source password file using the [setup and configuration guide](docs/Writerside/topics/configuration.md).
-3. Start Quikcast:
+1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux, macOS and Windows. You can also run the [Docker image](docs/guide/installation.md#docker) or build from source.
+2. Create a password file and a three-line `quikcast.toml`:
+
+   ```toml
+   [[mounts]]
+   path = "/radio.mp3"
+   secret_file = "secrets/radio-source"
+   ```
+
+3. Check and start it:
 
    ```sh
+   ./quikcast --config quikcast.toml --check
    ./quikcast --config quikcast.toml
    ```
 
-   On Windows, use `quikcast.exe --config quikcast.toml`.
+4. Connect an encoder such as BUTT to port `8000`, mount `/radio.mp3`, username `source`, and open `http://localhost:8000/radio.mp3` in a player.
 
-4. Connect an encoder such as BUTT using the address, port, username, password and stream path you configured. The example uses port `8000`, username `source` and stream path `/radio.mp3`.
-5. While your encoder is broadcasting, open `http://localhost:8000/radio.mp3` in a compatible player. Replace `localhost` with your server address for remote listeners.
+The [quickstart](docs/guide/quickstart.md) walks through it step by step. The download includes the operator console and country database, so you need no Rust, Python or Node.js to run it. Linux downloads require glibc 2.35 or newer (Ubuntu 22.04 or equivalent).
 
-The example listens on the local machine. For remote access, follow the configuration guide to set up the listening address and HTTPS. Stop the server with Ctrl+C.
+## Documentation
 
-The downloaded binary includes the operator UI and country database. No Rust, Python or Node.js installation is needed to run it. Linux downloads require Ubuntu 22.04 or an equivalent system with glibc 2.35 or newer.
+The documentation lives in [`docs/`](docs/) and is built with VitePress (`cd docs && npm ci && npm run dev`).
 
-## Guides
-
-- [Configuration and setup](docs/Writerside/topics/configuration.md) — streams, passwords, listening addresses and settings.
-- [Operator console](docs/Writerside/topics/operator-ui.md) — public status and private stream management.
-- [Relaying streams](docs/Writerside/topics/continuous-relays.md) — upstream streams and backup connections.
-- [Fallback streams](docs/Writerside/topics/fallback-mounts.md) — keep serving audio when a source is unavailable.
-- [Listener access](docs/Writerside/topics/listener-access.md) — IP, country and player restrictions.
-- [Expiring listener links](docs/Writerside/topics/signed-listener-urls.md) — control access with signed URLs.
-- [HLS audio](docs/Writerside/topics/hls-audio-containers.md) — supported formats and publishing audio.
-- [Management API](docs/Writerside/topics/management-api.md) — inspect streams and manage connections.
-- [Monitoring](docs/Writerside/topics/observability.md) — health checks, metrics and logs.
-
-For source builds and development details, see the [engineering documentation](docs/Writerside/topics/engineering.md).
+- **Guide:** [What is Quikcast?](docs/guide/introduction.md), [Install](docs/guide/installation.md), [Quickstart](docs/guide/quickstart.md), [Connect an encoder](docs/guide/connect-encoder.md)
+- **Streaming:** [Mounts](docs/guide/mounts.md), [Backup streams](docs/guide/fallback.md), [Relays](docs/guide/relays.md), [HLS](docs/guide/hls.md)
+- **Security:** [Access control](docs/guide/access-control.md), [Signed links](docs/guide/signed-urls.md), [HTTPS and proxies](docs/guide/https-and-proxies.md)
+- **Running it:** [Operator console](docs/guide/operator-console.md), [Monitoring](docs/guide/monitoring.md), [Production checklist](docs/guide/production.md), [Troubleshooting](docs/guide/troubleshooting.md)
+- **Reference:** [Configuration](docs/reference/configuration.md), [Management API](docs/reference/management-api.md), [Metrics](docs/reference/metrics.md)
+- **Contributing:** [Architecture](docs/contributing/architecture.md), [Development](docs/contributing/development.md)

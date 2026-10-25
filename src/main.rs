@@ -1,6 +1,18 @@
 use quikcast::server::Server;
 use std::{path::PathBuf, process::ExitCode};
 
+const USAGE: &str = "Usage: quikcast [--config PATH] [--check]
+
+Options:
+  --config PATH   Configuration file (or set QUIKCAST_CONFIG)
+  --check         Validate the configuration, then exit without starting
+  -h, --help      Show this help
+  -V, --version   Show the version
+
+Signals:
+  SIGHUP          Reload the configuration
+  SIGINT, SIGTERM Shut down gracefully";
+
 fn main() -> ExitCode {
     match start() {
         Ok(()) => ExitCode::SUCCESS,
@@ -25,8 +37,14 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             ));
         } else if arg == "--check" || arg == "check-config" {
             check = true;
+        } else if arg == "--help" || arg == "-h" {
+            println!("{USAGE}");
+            return Ok(());
+        } else if arg == "--version" || arg == "-V" {
+            println!("quikcast {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
         } else {
-            return Err("usage: quikcast [--config PATH] [--check]".into());
+            return Err(format!("unknown argument {arg:?}\n\n{USAGE}").into());
         }
     }
     let path = match path {

@@ -39,5 +39,6 @@ for name in NAMES:
         lines += ['The single Python event loop is generator-limited at this scale. Exact byte completion, if passed, does not establish the requested sustained source rate or deployment capacity. Inspect scheduling lag and measured rate above.', '']
     lines += [evidence_link(name, 'summary.json', 'Summary') + ' · ' + evidence_link(name, 'load.json', 'Exact byte totals') + ' · ' + evidence_link(name, 'after_disconnect.json', 'Owner release'), '']
 lines += ['## Memory series', '', '![Raw RSS, payload backing and container charges](milestone-3-memory.png)', '', 'The initial RSS steps remain visible. A later quiet reproduction records per-mapping RSS and huge-page promotion; see the memory finding in the review notes. No smoothing or subtraction hides allocator/kernel overhead. Other workloads have different rates/rings/generator revisions; compare them as separate scenarios.', '']
-shutil.copy2(EVIDENCE / 'memory.png', ROOT / 'docs/Writerside/images/milestone-3-memory.png')
-(ROOT / 'docs/Writerside/topics/milestone-3-results.md').write_text('\n'.join(lines) + '\n')
+(ROOT / 'docs/internal/images').mkdir(parents=True, exist_ok=True)
+shutil.copy2(EVIDENCE / 'memory.png', ROOT / 'docs/internal/images/milestone-3-memory.png')
+(ROOT / 'docs/internal/milestone-3-results.md').write_text('\n'.join(lines) + '\n')

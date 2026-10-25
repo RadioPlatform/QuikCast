@@ -384,9 +384,10 @@ impl Config {
                 return Err(Error::validation(field, reason));
             }
         }
-        let capacity = l
-            .dynamic_capacity(self.mounts.len())
-            .map_err(|e| e.context("limits.retained_audio_budget"))?;
+        let capacity = l.dynamic_capacity(self.mounts.len()).map_err(|e| match e {
+            Error::ConfigValidation { .. } => e,
+            e => e.context("limits.retained_audio_budget"),
+        })?;
         if self.sources.allow_dynamic_mounts && capacity == 0 {
             return Err(Error::Configuration(
                 "sources.allow_dynamic_mounts: limits.retained_audio_budget has no dynamic mount capacity",
@@ -697,12 +698,17 @@ impl Limits {
             });
         let generation = generation.ok_or(Error::Configuration("audio reservation overflow"))?;
         let required = required.ok_or(Error::Configuration("audio reservation overflow"))?;
-        let remaining =
-            l.retained_audio_budget
-                .checked_sub(required)
-                .ok_or(Error::Configuration(
-                    "retained audio budget cannot cover admission reservations",
-                ))?;
+        let remaining = l.retained_audio_budget.checked_sub(required).ok_or_else(|| {
+            Error::validation(
+                "limits.retained_audio_budget",
+                format!(
+                    "retained audio budget cannot cover admission reservations: {static_mounts} mount(s) and max_listeners = {} need about {} MiB but retained_audio_budget is {} MiB; lower limits.max_listeners or raise limits.retained_audio_budget",
+                    l.max_listeners,
+                    required.div_ceil(1024 * 1024),
+                    l.retained_audio_budget / (1024 * 1024),
+                ),
+            )
+        })?;
         Ok((remaining / generation / 2).min(l.max_connections))
     }
 }
