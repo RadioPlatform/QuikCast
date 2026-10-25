@@ -204,7 +204,7 @@ Default: **12,000**. Range **1–100,000**. Active inbound TCP connection cap on
 
 ### `max_handshakes`
 
-Default: **128**. Range **1 through `max_connections`**. Bounds concurrently pending initial request/header handshakes on the public binding. The administrative binding has an independent fixed reserve of 16 handshakes, giving a total bound of `max_handshakes + 16`. Both use the configured header deadline. It is not a TLS handshake limit: inbound TLS happens at the external proxy. Excess admission is refused rather than placed into an unlimited handshake queue.
+Default: **128**. Range **1 through `max_connections`**. Bounds concurrently pending initial request/header handshakes on the public binding. The administrative binding has an independent fixed reserve of 16 handshakes, giving a total bound of `max_handshakes + 16`. Both use the configured header deadline. With native `[tls]`, the TLS handshake also counts against this limit and `header_timeout_ms`; with an external TLS proxy it does not. Excess admission is refused rather than placed into an unlimited handshake queue.
 
 ### `max_listeners`
 

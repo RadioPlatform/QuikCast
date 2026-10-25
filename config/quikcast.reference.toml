@@ -1,0 +1,201 @@
+# Quikcast configuration reference: EVERY option, with its default.
+#
+# This file is documentation, not a working config: several options exclude each
+# other (for example a relay owns its mount, so it has no encoder), and some
+# need files you must create. Copy only what you use. For a starting point use
+# config/quikcast.example.toml.
+#
+# Rules that apply everywhere
+#   * Unknown keys are rejected at startup (typos cannot be silently ignored).
+#   * Every *_file path resolves relative to THIS file's directory.
+#   * Secrets: 16-512 bytes; one final newline is stripped. Usernames: 1-64
+#     ASCII graphic bytes, no whitespace or ":". Use distinct secrets per scope.
+#   * Validate without starting:   quikcast --config quikcast.toml --check
+#   * Reload with SIGHUP what the table below marks "reload"; everything else
+#     needs a restart. A failed reload keeps the active configuration.
+#   * QUIKCAST_CONFIG=PATH is an alternative to --config.
+
+# ---------------------------------------------------------------------------
+# Listeners and logging                                       (restart)
+# ---------------------------------------------------------------------------
+listen = "127.0.0.1:8000"       # Public: listeners, encoders, HLS. Use 0.0.0.0:8000 in Docker.
+admin_listen = "127.0.0.1:9090" # Health, metrics, management API. MUST be loopback.
+log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Unix only.
+
+# ---------------------------------------------------------------------------
+# Native HTTPS on the public listener                         (reload certs; restart to enable/disable)
+# ---------------------------------------------------------------------------
+# Omit to serve plain HTTP (terminate TLS in a proxy instead).
+# [tls]
+# cert_file = "secrets/tls/fullchain.pem" # PEM chain, leaf first, up to 8 certs, <= 256 KiB
+# key_file = "secrets/tls/privkey.pem"    # PEM private key, <= 64 KiB
+
+# ---------------------------------------------------------------------------
+# Real client addresses behind proxies                        (reload)
+# ---------------------------------------------------------------------------
+# [trusted_proxies]
+# ips = ["127.0.0.1", "10.0.0.0/8", "2001:db8::/32"] # up to 64 IPs/CIDRs; XFF is honoured only from these
+# providers = ["cloudflare"]  # bundled Cloudflare ranges; trusts CF-Connecting-IP from direct CF peers
+# proxy_protocol = false      # true: public peers (must match ips/providers) send PROXY v1/v2 first
+
+# ---------------------------------------------------------------------------
+# Management API (private, on admin_listen)                   (reload)
+# ---------------------------------------------------------------------------
+# Fail-closed: without this section every /api request is rejected.
+# [management]
+# token_file = "secrets/management-token" # exactly ONE of token_file / token
+# token = "inline-machine-secret"         # prefer token_file
+
+# ---------------------------------------------------------------------------
+# Operator console                                            (reload)
+# ---------------------------------------------------------------------------
+# [ui]
+# enabled = false
+# mode = "private"              # "private": login + controls. "public": sanitized status only, no login
+# username = "admin"
+# password_file = "secrets/ui-password"
+# secure_cookie = true          # keep true behind HTTPS
+# public_mounts = ["/radio.mp3"] # mount names a public status page may disclose
+
+# ---------------------------------------------------------------------------
+# Capacity limits                                             (restart)
+# ---------------------------------------------------------------------------
+# Values shown are the defaults. Change only what you must; startup rejects
+# combinations whose memory budgets do not fit.
+# [limits]
+# ring_bytes = 4194304               # per-mount live audio ring
+# ring_entries = 4096
+# join_bytes = 65536                 # what a new listener is caught up with
+# flac_initialization_bytes = 65536  # native FLAC marker + metadata incl. artwork
+# flac_frame_bytes = 1048576         # one unresolved native FLAC frame
+# max_connections = 12000            # public sockets (admin has its own reserve of 32)
+# max_handshakes = 128               # connections still sending request headers / TLS
+# max_listeners = 10000              # all mounts together
+# listeners_per_mount = 10000        # default per mount (0 = up to max_listeners)
+# retained_audio_budget = 1073741824 # bytes of retained audio, all mounts
+# relay_allocation_budget = 33554432 # 2 MiB per relay, at most 16 relays
+# header_timeout_ms = 5000
+# source_timeout_ms = 10000          # idle encoder
+# write_timeout_ms = 10000           # stalled listener
+# shutdown_timeout_ms = 10000
+
+# ---------------------------------------------------------------------------
+# Mounts (encoder-fed streams). 1-64 static mounts.           (restart to add/remove; credentials reload)
+# ---------------------------------------------------------------------------
+[[mounts]]
+path = "/radio.mp3"                  # canonical: leading "/", no trailing "/", no duplicates
+username = "source"                  # default "source"
+secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
+# secret = "0123456789abcdef"        # inline alternative (prefer secret_file)
+# fallback = "/backup.mp3"           # another configured mount; chains up to 8 long
+# listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
+
+# Listener authentication for this mount: signed, expiring URLs.
+# [mounts.listener_auth]
+# type = "signed_url"                # or "none" (default, public)
+# secret_file = "secrets/radio-signing-key"
+# max_ttl_seconds = 86400            # longest accepted expiry
+# clock_skew_seconds = 0
+
+# Listener restrictions for this mount (ANDed with the global [access]).
+# [mounts.access]
+# ip_allow = ["203.0.113.0/24"]
+# ip_allow_file = "lists/allow.txt"  # file must contain at least one rule
+# ip_deny = ["198.51.100.7"]
+# ip_deny_file = "lists/blocked.txt" # empty deny file is fine
+# user_agent_allow = ["prefix:VLC/"] # rules: "exact:X", "prefix:X", "substring:X" (case-sensitive, <=256 bytes)
+# user_agent_deny = ["exact:bad-monitor"]
+# countries_allow = ["GH", "NG"]     # ISO 3166 alpha-2
+# countries_deny = ["XX"]
+
+# Which IPs may connect an ENCODER to this mount (credentials still apply).
+# [mounts.source_access]
+# ip_allow = ["127.0.0.1", "::1"]
+# ip_allow_file = "lists/encoders.txt"
+# ip_deny = []
+# ip_deny_file = "lists/blocked.txt"
+
+# A second mount; each [[mounts]] header starts a new one and its sub-tables follow it.
+# [[mounts]]
+# path = "/backup.mp3"
+# secret_file = "secrets/backup-source"
+
+# ---------------------------------------------------------------------------
+# Global listener restrictions                                (reload)
+# ---------------------------------------------------------------------------
+# IP/CIDR lists hold up to 10,000 distinct rules (inline + file together).
+# File format: one IP or CIDR per line, "#" comments and blank lines ignored.
+# [access]
+# ip_allow = []
+# ip_allow_file = "lists/allow.txt"
+# ip_deny = ["203.0.113.0/24"]
+# ip_deny_file = "lists/blocked.txt"
+# user_agent_allow = []              # up to 256 rules
+# user_agent_deny = ["exact:blocked-client"]
+# countries_allow = []               # up to 249 codes
+# countries_deny = []
+# geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb" # omit: use the embedded database
+
+# ---------------------------------------------------------------------------
+# Dynamic continuous sources (encoders may create mounts)     (reload credentials; restart for capacity)
+# ---------------------------------------------------------------------------
+# [sources]
+# allow_dynamic_mounts = false       # true requires the credentials below
+# username = "source"
+# secret_file = "secrets/dynamic-source" # or secret = "..."
+# [sources.defaults]                 # station metadata for sources that send none
+# name = "Quikcast Stream"
+# description = ""
+# genre = ""
+# url = ""
+# public = false
+
+# ---------------------------------------------------------------------------
+# Continuous relays (pull an upstream into a configured mount)  (reload; max 16)
+# ---------------------------------------------------------------------------
+# The mount must exist under [[mounts]]; the relay then owns it (no encoder).
+# [[relays]]
+# mount = "/radio.mp3"
+# enabled = true
+#
+# Choose exactly ONE of url / urls / upstreams:
+# url = "https://upstream.example/live"
+# urls = ["https://primary.example/live", "https://backup.example/live"] # 1-8, ordered, sticky backups
+# upstreams = [                                                         # 1-8, per-entry credentials
+#   { url = "https://primary.example/live" },
+#   { url = "https://backup.example/live", username = "other", secret_file = "secrets/backup-password" },
+# ]
+#
+# username = "remote-user"           # Basic auth upstream. With url/urls: used for all.
+# secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
+#
+# max_redirects = 0                  # 0: a 3xx fails the attempt; 1-8: follow; credentials never cross origins
+# connect_timeout_ms = 10000
+# header_timeout_ms = 5000
+# audio_timeout_ms = 10000
+# initial_backoff_ms = 1000
+# max_backoff_ms = 60000
+# stable_connection_ms = 30000       # a connection this long resets backoff
+# jitter_percent = 20                # 0-50
+
+# ---------------------------------------------------------------------------
+# Independent MPEG-TS / packed-audio / fMP4 HLS               (reload credentials, CORS, auth; restart for capacities)
+# ---------------------------------------------------------------------------
+# [hls]
+# username = "hls"
+# secret_file = "secrets/hls-ingest" # or secret = "...". MUST differ from every mount secret
+# cors_origin = "https://player.example" # omit: no CORS
+# max_streams = 16
+# renditions_per_stream = 8
+# max_renditions = 64
+# max_segment_bytes = 2097152        # safety ceiling, not an expected size
+# max_segments = 1024
+# max_uploads = 4
+# rendition_budget = 134217728
+# allocation_budget = 536870912
+# Signed-URL protection per HLS stream (up to 64; key is "/hls/STREAM"):
+# [hls.listener_auth."/hls/private"]
+# type = "signed_url"
+# secret_file = "secrets/hls-private-signing-key"
+# max_ttl_seconds = 86400
+# clock_skew_seconds = 0

@@ -58,7 +58,7 @@ Default: **536,870,912 bytes (512 MiB)**. Global HLS allocation ceiling, at most
 
 Default: **omitted**, disabling HLS CORS headers/preflight support. Optional string of at most **256 bytes**, either `"*"` or one exact HTTP/HTTPS origin such as `"https://player.example.com"` or `"http://localhost:5173"`.
 
-No path, trailing slash, query, fragment, userinfo, whitespace, comma-separated origin list, or wildcard subdomain expression. `"https://player.example.com/"` rejects; use `"https://player.example.com"`. This applies to public HLS responses, not to continuous audio, source credentials or management authorization. With CORS disabled, HLS OPTIONS returns 405; ordinary GET/HEAD delivery still works. Enabled preflight permits Range and If-None-Match; responses expose ETag, Accept-Ranges and Content-Range.
+No path, trailing slash, query, fragment, userinfo, whitespace, comma-separated origin list, or wildcard subdomain expression. `"https://player.example.com/"` rejects; use `"https://player.example.com"`. This applies to public HLS responses, not to continuous audio, source credentials or management authorization. With CORS disabled, HLS OPTIONS returns 405; ordinary GET/HEAD delivery still works. Enabled preflight permits Range, If-None-Match and If-Range; responses expose ETag, Accept-Ranges and Content-Range.
 
 ### External producer inputs are not TOML settings
 

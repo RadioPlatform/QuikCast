@@ -28,7 +28,7 @@ urls = [
 # secret_file = "shared-upstream-password"
 ```
 
-Use `upstreams` when each candidate needs independent credentials. Relay-level `username` and `secret_file` must be omitted with this syntax; each entry either supplies both authentication fields or neither. Candidates do not inherit each other's credentials.
+Use `upstreams` when each candidate needs independent credentials. Each entry either supplies both authentication fields or neither; candidates never inherit each other's credentials. Relay-level `username` and `secret_file` are optional with this syntax and act only as the default for entries that supply neither.
 
 ```toml
 [[relays]]
@@ -121,7 +121,7 @@ Eight entries still reserve **one 2 MiB worker**, not eight workers. Only the se
 
 Only successful HTTP status 200 continuous audio responses are admitted. Remote errors/HTML/compression/untrusted framing fail that relay locally, as do redirects when `max_redirects` is `0` and redirect loops, exhausted budgets or invalid targets when it is enabled. Legacy `ICY 200 OK` status syntax is not accepted. HTTP/HTTPS relays have separate transport/parser bounds; native `audio/flac` is explicitly rejected on relay response admission. Ogg payloads use the shared current parser, but recent Ogg FLAC source implementation is not evidence of a separately qualified Ogg FLAC relay/client deployment; do not infer new interoperability guarantees from it.
 
-Outbound HTTPS verifies certificate chain and hostname/IP using bundled WebPKI roots. There are no config fields for disabling verification, a custom/private CA bundle, client certificates or TLS versions. Native inbound TLS is a separate, external proxy responsibility.
+Outbound HTTPS verifies certificate chain and hostname/IP using bundled WebPKI roots. There are no config fields for disabling verification, a custom/private CA bundle, client certificates or TLS versions. This concerns outbound relay connections only; inbound HTTPS for your listeners is configured separately with [`[tls]`](configuration-reference.md#tls).
 
 Relays request identity content encoding and ICY metadata. Valid remote MP3/AAC metadata is separated from audio, normalized and serialized anew for local listeners. Ogg metadata stays in-band. Bad optional station/text metadata is ignored or counted; corrupt framing/truncated ICY ends the attempt rather than guessing audio boundaries.
 

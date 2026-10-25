@@ -5,6 +5,7 @@
     <toc-element toc-title="Operator guides">
         <toc-element toc-title="Configuration">
             <toc-element topic="configuration.md" />
+            <toc-element topic="configuration-reference.md" />
             <toc-element topic="config-mounts.md" />
             <toc-element topic="config-access.md" />
             <toc-element topic="config-relays.md" />

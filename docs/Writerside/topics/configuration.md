@@ -1,5 +1,7 @@
 # Quikcast configuration guide
 
+> Looking for every setting with its default, accepted values and reload behaviour? See the [configuration reference](configuration-reference.md).
+
 This guide covers server setup, streams, credentials, access restrictions, relays, HLS and configuration reloads.
 
 Quikcast reads one UTF-8 TOML file at startup and rereads the same canonical file on SIGHUP for supported runtime changes. It serves externally encoded continuous audio, pulls configured continuous relays, and independently serves externally produced MPEG-TS, packed AAC/MP3 and fMP4 AAC/FLAC HLS assets. The daemon does not run FFmpeg, encode, decode, transcode, remux, generate HLS from a continuous mount, or run an AutoDJ.
@@ -184,7 +186,7 @@ HLS playback URLs appear only after an external producer registers streams/rendi
 
 Default: **`"127.0.0.1:8000"`**. Numeric IP address and port for public continuous source/listener traffic and HLS delivery. It is a socket address, not a hostname or URL.
 
-Examples: `"127.0.0.1:8000"` for local/proxy-only access, `"0.0.0.0:8000"` for all IPv4 interfaces, and `"[::1]:8000"` for IPv6 loopback. Do not assume an IPv6 wildcard also accepts IPv4 identically on every OS. Native inbound TLS is not configured here; these listeners speak HTTP/plain TCP.
+Examples: `"127.0.0.1:8000"` for local/proxy-only access, `"0.0.0.0:8000"` for all IPv4 interfaces, and `"[::1]:8000"` for IPv6 loopback. Do not assume an IPv6 wildcard also accepts IPv4 identically on every OS. These listeners speak plain HTTP unless you add a [`[tls]`](configuration-reference.md#tls) table, which secures the public listener only.
 
 Port `0` asks the OS to choose an ephemeral port. Startup logs show the actual binding. There is no enforced fixed lower port; OS privileges and conflicts still determine whether binding succeeds.
 
