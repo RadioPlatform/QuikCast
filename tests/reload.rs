@@ -17,7 +17,7 @@ const TOKEN: &str = "management-token-0123456789abcdef";
 const NEW_TOKEN: &str = "new-management-token-0123456789abcdef";
 const HLS: &str = "hls-producer-secret-0123456789abcdef";
 const NEW_HLS: &str = "new-hls-producer-secret-0123456789abcdef";
-const AUDIO: &[u8] = include_bytes!("../fixtures/icecast/2.5.0/tone.mp3");
+const AUDIO: &[u8] = include_bytes!("../fixtures/audio/tone.mp3");
 struct Files(PathBuf);
 impl Files {
     fn new() -> Result<Self> {

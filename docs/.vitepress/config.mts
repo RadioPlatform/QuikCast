@@ -61,6 +61,7 @@ export default withMermaid(defineConfig({
             { text: 'Operator console', link: '/guide/operator-console' },
             { text: 'Monitoring', link: '/guide/monitoring' },
             { text: 'Production checklist', link: '/guide/production' },
+            { text: 'Deploy on Dokploy', link: '/guide/dokploy' },
             { text: 'Troubleshooting', link: '/guide/troubleshooting' },
           ],
         },

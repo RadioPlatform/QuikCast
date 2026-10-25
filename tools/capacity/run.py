@@ -166,7 +166,7 @@ def main(args):
         roles=['source-generator','listener-generator']+(['relay-origin'] if args.relays else [])
         if args.codec=='mp3':
             override=out/'verify-compose.yaml'
-            override.write_text('services:\n  listener-generator:\n    command: ["127.0.0.1:8000", "/results/control.json", "/results/listeners.jsonl", "/fixtures/icecast/2.5.0/tone.mp3"]\n')
+            override.write_text('services:\n  listener-generator:\n    command: ["127.0.0.1:8000", "/results/control.json", "/results/listeners.jsonl", "/fixtures/audio/tone.mp3"]\n')
             compose+=['-f',str(override)]
         dc('up','-d',*roles,timeout=60)
         for role in roles: ids[role]=dc('ps','-q',role).strip();save(out/'ownership.json',ids)

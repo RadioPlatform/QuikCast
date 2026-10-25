@@ -428,8 +428,8 @@ impl Ogg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const OPUS: &[u8] = include_bytes!("../../fixtures/icecast/2.4.4-media-complete/opus.ogg");
-    const VORBIS: &[u8] = include_bytes!("../../fixtures/icecast/2.4.4-media-complete/vorbis.ogg");
+    const OPUS: &[u8] = include_bytes!("../../fixtures/audio/opus.ogg");
+    const VORBIS: &[u8] = include_bytes!("../../fixtures/audio/vorbis.ogg");
     fn page(serial: u32, sequence: u32, flags: u8, laces: &[u8], payload: &[u8]) -> Vec<u8> {
         let mut result = vec![0; 27];
         result[..4].copy_from_slice(b"OggS");
@@ -606,7 +606,7 @@ mod flac_tests {
     use super::*;
     const REAL: &[u8] = include_bytes!("../../fixtures/ogg-flac/ffmpeg.ogg");
     const MONO: &[u8] = include_bytes!("../../fixtures/ogg-flac/ffmpeg-mono.ogg");
-    const OPUS: &[u8] = include_bytes!("../../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    const OPUS: &[u8] = include_bytes!("../../fixtures/audio/opus.ogg");
     fn pages(input: &[u8]) -> Vec<&[u8]> {
         let mut result = Vec::new();
         let mut offset = 0;

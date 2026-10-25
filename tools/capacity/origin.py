@@ -5,7 +5,7 @@ from control import current
 async def main():
     control=pathlib.Path(sys.argv[1]);out=open(sys.argv[2],'x');stop=asyncio.Event();state={'active':0,'attempts':0,'bytes':0,'errors':0,'control_errors':[],'lag_max_seconds':0}
     availability={'primary':True,'backup':True}
-    tone=pathlib.Path('/fixtures/icecast/2.5.0/tone.mp3').read_bytes()
+    tone=pathlib.Path('/fixtures/audio/tone.mp3').read_bytes()
     async def handle(reader,writer,role):
         state['attempts']+=1;state['active']+=1
         try:

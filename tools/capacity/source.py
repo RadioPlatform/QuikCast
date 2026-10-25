@@ -4,10 +4,10 @@ import asyncio, base64, json, pathlib, signal, sys, time
 SECRET = 'disposable-capacity-source-credential'
 AUTH = base64.b64encode(('source:'+SECRET).encode()).decode()
 CODECS = {
-    'mp3': ('/fixtures/icecast/2.5.0/tone.mp3', 'audio/mpeg', 'mp3'),
-    'aac': ('/fixtures/icecast/2.4.4-media-complete/aac.adts', 'audio/aac', 'adts'),
-    'vorbis': ('/fixtures/icecast/2.4.4-media-complete/vorbis.ogg', 'application/ogg', 'ogg'),
-    'opus': ('/fixtures/icecast/2.4.4-media-complete/opus.ogg', 'application/ogg', 'ogg'),
+    'mp3': ('/fixtures/audio/tone.mp3', 'audio/mpeg', 'mp3'),
+    'aac': ('/fixtures/audio/aac.adts', 'audio/aac', 'adts'),
+    'vorbis': ('/fixtures/audio/vorbis.ogg', 'application/ogg', 'ogg'),
+    'opus': ('/fixtures/audio/opus.ogg', 'application/ogg', 'ogg'),
     'flac': ('/fixtures/flac/ffmpeg-native.flac', 'audio/flac', 'flac'),
     'ogg-flac': ('/fixtures/ogg-flac/ffmpeg.ogg', 'application/ogg', 'ogg'),
 }

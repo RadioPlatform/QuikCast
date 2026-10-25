@@ -1,2 +1,0 @@
-[2026-10-07  01:14:38] WARN CONFIG/_parse_root Warning, <hostname> not configured, using default value "localhost". This will cause problems, e.g. with YP directory listings.
-[2026-10-07  01:14:38] WARN fserve/fserve_recheck_mime_types Cannot open mime types file /etc/mime.types

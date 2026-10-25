@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const TOKEN: &str = "relay-test-management-token-0123456789";
 const SECRET: &str = "relay-local-mount-secret-0123456789";
-const MP3: &[u8] = include_bytes!("../fixtures/icecast/2.5.0/tone.mp3");
+const MP3: &[u8] = include_bytes!("../fixtures/audio/tone.mp3");
 struct Harness {
     public: SocketAddr,
     admin: SocketAddr,
@@ -446,17 +446,17 @@ async fn aac_and_ogg_formats_use_existing_source_validation_and_late_join() -> R
     for (mime, audio, codec) in [
         (
             "audio/aac",
-            include_bytes!("../fixtures/icecast/2.4.4-media-complete/aac.adts").as_slice(),
+            include_bytes!("../fixtures/audio/aac.adts").as_slice(),
             "aac",
         ),
         (
             "audio/ogg",
-            include_bytes!("../fixtures/icecast/2.4.4-media-complete/vorbis.ogg").as_slice(),
+            include_bytes!("../fixtures/audio/vorbis.ogg").as_slice(),
             "vorbis",
         ),
         (
             "audio/ogg",
-            include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg").as_slice(),
+            include_bytes!("../fixtures/audio/opus.ogg").as_slice(),
             "opus",
         ),
     ] {
@@ -1034,7 +1034,7 @@ async fn failover_cross_codec_reconnect_has_new_mime_initialization_and_metadata
     let next = selected(&server, 1).await?;
     assert_ne!(first["generation"], next["generation"]);
     assert_eq!(next["upstream_usable"], false);
-    let fixture = include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    let fixture = include_bytes!("../fixtures/audio/opus.ogg");
     let mut position = 0;
     let mut last = 0;
     while position < fixture.len() {

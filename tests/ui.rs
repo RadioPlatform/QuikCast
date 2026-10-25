@@ -10,7 +10,7 @@ use tokio::{
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const PASSWORD: &str = "operator-secret-0123456789";
-const AUDIO: &[u8] = include_bytes!("../fixtures/icecast/2.5.0/tone.mp3");
+const AUDIO: &[u8] = include_bytes!("../fixtures/audio/tone.mp3");
 struct File(PathBuf);
 impl File {
     fn new() -> Result<Self> {

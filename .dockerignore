@@ -1,8 +1,6 @@
 target
 secrets
 **/secrets
-tools/icecast-reference/vendor
-tools/icecast-reference/.build
 evidence
 __pycache__
 .git

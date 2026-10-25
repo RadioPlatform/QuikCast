@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECRET: &str = "0123456789abcdef-machine-credential";
-const AUDIO: &[u8] = include_bytes!("../fixtures/icecast/2.5.0/tone.mp3");
+const AUDIO: &[u8] = include_bytes!("../fixtures/audio/tone.mp3");
 
 struct TestServer {
     address: SocketAddr,
@@ -735,11 +735,11 @@ async fn ogg_late_join_headers_chains_and_corruption_isolation() -> TestResult {
     for (mime, input) in [
         (
             "audio/ogg",
-            include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg").as_slice(),
+            include_bytes!("../fixtures/audio/opus.ogg").as_slice(),
         ),
         (
             "application/ogg",
-            include_bytes!("../fixtures/icecast/2.4.4-media-complete/vorbis.ogg").as_slice(),
+            include_bytes!("../fixtures/audio/vorbis.ogg").as_slice(),
         ),
     ] {
         let mut settings = config();
@@ -820,7 +820,7 @@ async fn ogg_late_join_headers_chains_and_corruption_isolation() -> TestResult {
 }
 #[tokio::test]
 async fn adts_passthrough_and_frame_aligned_late_join() -> TestResult {
-    let input = include_bytes!("../fixtures/icecast/2.4.4-media-complete/aac.adts");
+    let input = include_bytes!("../fixtures/audio/aac.adts");
     let mut settings = config();
     settings.limits.join_bytes = 4096;
     let server = TestServer::start(settings).await?;
@@ -2297,8 +2297,8 @@ async fn ogg_flac_fanout_late_join_chains_reconnect_and_management() -> TestResu
 #[tokio::test]
 async fn malformed_ogg_flac_is_local_and_existing_ogg_codecs_remain_exact() -> TestResult {
     for opus in [
-        include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg").as_slice(),
-        include_bytes!("../fixtures/icecast/2.4.4-media-complete/vorbis.ogg").as_slice(),
+        include_bytes!("../fixtures/audio/opus.ogg").as_slice(),
+        include_bytes!("../fixtures/audio/vorbis.ogg").as_slice(),
     ] {
         let mut options = config();
         options.limits.join_bytes = 65536;
@@ -2431,7 +2431,7 @@ async fn fallback_http_identity_accounting_incompatible_recovery_and_source_loss
         .await?;
     assert!(head(&mut primary).await?.starts_with(b"HTTP/1.0 200"));
     let mut fresh = migration_listener(&server, "/station.mp3").await?;
-    let aac = include_bytes!("../fixtures/icecast/2.4.4-media-complete/aac.adts");
+    let aac = include_bytes!("../fixtures/audio/aac.adts");
     primary.write_all(&aac[..4096]).await?;
     timeout(Duration::from_secs(2), fresh.read_exact(&mut bytes)).await??;
     backup.write_all(&AUDIO[4096..8192]).await?;
@@ -2448,7 +2448,7 @@ async fn fallback_http_identity_accounting_incompatible_recovery_and_source_loss
 }
 #[tokio::test]
 async fn fallback_actual_ogg_headers_initialization_and_uninitialized_primary() -> TestResult {
-    let input = include_bytes!("../fixtures/icecast/2.4.4-media-complete/opus.ogg");
+    let input = include_bytes!("../fixtures/audio/opus.ogg");
     let pages = ogg_pages(input);
     let mut settings = fallback_settings();
     settings.limits.join_bytes = 65536;
