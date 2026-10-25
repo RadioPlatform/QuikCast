@@ -39,6 +39,9 @@ function harness(mode = "public") {
     setAttribute(name, value) {
       this[name] = value;
     }
+    removeAttribute(name) {
+      delete this[name];
+    }
     addEventListener(name, action) {
       this.events[name] = action;
     }
@@ -750,4 +753,125 @@ test("protected and offline mounts cannot be test-played and say why", async () 
     }),
     "No source is connected.",
   );
+});
+
+const keys = (key, extra = {}) => ({ key, preventDefault() {}, ...extra });
+async function listenersPage() {
+  const h = harness("private");
+  routes(h, {
+    "/ui/api/mounts": [
+      { path: "/radio", state: "live" },
+      { path: "/jazz", state: "live" },
+      { path: "/news", state: "live" },
+    ],
+    "/ui/api/listeners?mount=%2Fradio&limit=100": {
+      items: [],
+      next_after: null,
+    },
+    "/ui/api/listeners?mount=%2Fnews&limit=100": {
+      items: [],
+      next_after: null,
+    },
+    "/ui/api/listeners?mount=%2Fjazz&limit=100": {
+      items: [],
+      next_after: null,
+    },
+  });
+  vm.runInContext('page = "Listeners"; listenerMount = "/radio";', h.context);
+  await vm.runInContext("refresh()", h.context);
+  const content = h.nodes["#content"];
+  const trigger = content
+    .querySelectorAll("button")
+    .find((n) => n.id === "listener-mount");
+  const list = content
+    .querySelectorAll("ul")
+    .find((n) => n.id === "listener-mount-list");
+  return { h, content, trigger, list };
+}
+test("the mount picker is a custom combobox, not a native select", async () => {
+  const { content, trigger, list } = await listenersPage();
+  assert.equal(content.querySelectorAll("select").length, 0);
+  assert.equal(trigger.role, "combobox");
+  assert.equal(trigger["aria-haspopup"], "listbox");
+  assert.equal(trigger["aria-expanded"], "false");
+  assert.equal(trigger.textContent, "/radio");
+  assert.equal(list.hidden, true);
+  assert.equal(list.role, "listbox");
+  const options = list.querySelectorAll("li");
+  assert.deepEqual(
+    [...options.map((o) => o.textContent)],
+    ["/radio", "/jazz", "/news"],
+  );
+  assert.deepEqual(
+    [...options.map((o) => o["aria-selected"])],
+    ["true", "false", "false"],
+  );
+});
+test("keyboard: arrows move, Enter chooses, Escape and Tab close without changing", async () => {
+  const { h, trigger, list } = await listenersPage();
+  trigger.events.keydown(keys("ArrowDown"));
+  assert.equal(list.hidden, false);
+  assert.equal(trigger["aria-expanded"], "true");
+  trigger.events.keydown(keys("ArrowDown"));
+  trigger.events.keydown(keys("ArrowDown"));
+  trigger.events.keydown(keys("ArrowDown")); // clamps at the last option
+  assert.equal(trigger["aria-activedescendant"], "listener-mount-option-2");
+  trigger.events.keydown(keys("Home"));
+  assert.equal(trigger["aria-activedescendant"], "listener-mount-option-0");
+  trigger.events.keydown(keys("End"));
+  trigger.events.keydown(keys("Escape"));
+  assert.equal(list.hidden, true);
+  assert.equal(vm.runInContext("listenerMount", h.context), "/radio");
+  trigger.events.keydown(keys("Enter"));
+  trigger.events.keydown(keys("ArrowDown"));
+  trigger.events.keydown(keys("Tab"));
+  assert.equal(list.hidden, true);
+  assert.equal(vm.runInContext("listenerMount", h.context), "/radio");
+  // Choosing: open, move to /jazz, Enter.
+  trigger.events.keydown(keys(" "));
+  trigger.events.keydown(keys("ArrowDown"));
+  trigger.events.keydown(keys("Enter"));
+  assert.equal(list.hidden, true);
+  assert.equal(trigger.textContent, "/jazz");
+  assert.equal(vm.runInContext("listenerMount", h.context), "/jazz");
+  assert.equal(vm.runInContext("listenerAfter", h.context), "");
+});
+test("clicking an option chooses it; pressing it never steals focus from the trigger", async () => {
+  const { h, trigger, list } = await listenersPage();
+  trigger.events.click();
+  assert.equal(list.hidden, false);
+  const option = list.querySelectorAll("li")[2];
+  let prevented = false;
+  option.events.mousedown({ preventDefault: () => (prevented = true) });
+  assert.equal(prevented, true);
+  option.events.click();
+  assert.equal(vm.runInContext("listenerMount", h.context), "/news");
+  assert.equal(h.document.activeElement, trigger);
+  assert.equal(list.hidden, true);
+  // Re-choosing the current value is not a change.
+  const before = vm.runInContext("revision", h.context);
+  trigger.events.click();
+  list.querySelectorAll("li")[2].events.click();
+  assert.equal(vm.runInContext("revision", h.context), before);
+});
+test("type-ahead jumps to the next matching option and wraps", async () => {
+  const { trigger, list } = await listenersPage();
+  trigger.events.keydown(keys("j"));
+  assert.equal(list.hidden, false);
+  assert.equal(trigger["aria-activedescendant"], "listener-mount-option-1");
+  trigger.events.keydown(keys("n"));
+  assert.equal(trigger["aria-activedescendant"], "listener-mount-option-1"); // "jn" matches nothing
+  trigger.events.keydown(keys("x", { ctrlKey: true })); // shortcuts are ignored
+  assert.equal(trigger["aria-activedescendant"], "listener-mount-option-1");
+});
+test("background refresh pauses while a list is open and resumes when it closes", async () => {
+  const { h, trigger, list } = await listenersPage();
+  const before = h.context.routeLog.length;
+  trigger.events.click();
+  await vm.runInContext("refresh()", h.context);
+  assert.equal(h.context.routeLog.length, before, "no request while open");
+  trigger.events.blur(); // clicking elsewhere
+  assert.equal(list.hidden, true);
+  await vm.runInContext("refresh()", h.context);
+  assert.ok(h.context.routeLog.length > before, "polling resumes after close");
 });

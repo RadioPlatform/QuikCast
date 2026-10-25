@@ -372,6 +372,134 @@ async function mutate(path, method, label) {
     schedule(0);
   }
 }
+// ---- custom select (ARIA "select-only combobox") --------------------------
+// While a list is open, background refreshes pause so it is never rebuilt
+// underneath the person choosing.
+let openSelect = null;
+function selectBox({ id, options, selected, onChange }) {
+  const wrap = element("div", undefined, "select");
+  const trigger = element("button", undefined, "select-trigger");
+  trigger.type = "button";
+  trigger.id = id;
+  trigger.dataset.focus = id;
+  trigger.setAttribute("role", "combobox");
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", id + "-list");
+  const shown = element("span", undefined, "select-value");
+  trigger.append(shown);
+  const list = element("ul", undefined, "select-list");
+  list.id = id + "-list";
+  list.hidden = true;
+  list.setAttribute("role", "listbox");
+  let active = Math.max(
+    0,
+    options.findIndex((o) => o.value === selected),
+  );
+  let typed = "";
+  let typedTimer;
+  const items = options.map((option, index) => {
+    const item = element("li", option.label, "select-option");
+    item.id = id + "-option-" + index;
+    item.setAttribute("role", "option");
+    // Keep keyboard focus on the trigger when an option is pressed.
+    item.addEventListener("mousedown", (event) => event.preventDefault());
+    item.addEventListener("mousemove", () => highlight(index));
+    item.addEventListener("click", () => choose(index));
+    list.append(item);
+    return item;
+  });
+  function paint() {
+    shown.textContent = options[active]?.label ?? "";
+    items.forEach((item, index) => {
+      item.className = "select-option" + (index === active ? " is-active" : "");
+      item.setAttribute(
+        "aria-selected",
+        String(options[index].value === selected),
+      );
+    });
+    trigger.setAttribute("aria-activedescendant", items[active]?.id ?? "");
+  }
+  function highlight(index) {
+    active = Math.min(Math.max(index, 0), items.length - 1);
+    paint();
+    items[active]?.scrollIntoView?.({ block: "nearest" });
+  }
+  function close() {
+    list.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (openSelect?.close === close) openSelect = null;
+    const chosen = options.findIndex((o) => o.value === selected);
+    if (chosen >= 0) active = chosen;
+    paint();
+  }
+  function open() {
+    openSelect?.close();
+    list.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    openSelect = { close };
+    highlight(active);
+  }
+  function choose(index) {
+    const next = options[index]?.value;
+    const changed = next !== selected;
+    if (changed) selected = next;
+    close();
+    trigger.focus();
+    if (changed) onChange(next);
+  }
+  trigger.addEventListener("click", () => (list.hidden ? open() : close()));
+  trigger.addEventListener("blur", () => {
+    if (!list.hidden) close();
+  });
+  trigger.addEventListener("keydown", (event) => {
+    const isOpen = !list.hidden;
+    const key = event.key;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      event.preventDefault();
+      if (!isOpen) return open();
+      return highlight(active + (key === "ArrowDown" ? 1 : -1));
+    }
+    if (key === "Home" || key === "End") {
+      if (!isOpen) return;
+      event.preventDefault();
+      return highlight(key === "Home" ? 0 : items.length - 1);
+    }
+    if (key === "Enter" || key === " ") {
+      event.preventDefault();
+      return isOpen ? choose(active) : open();
+    }
+    if (key === "Escape") {
+      if (!isOpen) return;
+      event.preventDefault();
+      return close();
+    }
+    if (key === "Tab") {
+      if (isOpen) close();
+      return;
+    }
+    if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // Type-ahead: a quick run of letters jumps to the next matching option.
+      typed += key.toLowerCase();
+      clearTimeout(typedTimer);
+      typedTimer = setTimeout(() => {
+        typed = "";
+      }, 700);
+      const order = options.map((_, i) => (active + 1 + i) % options.length);
+      // Mount paths start with "/", which nobody types; match what follows it.
+      const hit = order.find((i) =>
+        options[i].label.toLowerCase().replace(/^\/+/, "").startsWith(typed),
+      );
+      if (hit !== undefined) {
+        if (!isOpen) open();
+        highlight(hit);
+      }
+    }
+  });
+  paint();
+  wrap.append(trigger, list);
+  return wrap;
+}
 const tech = (text) => element("code", value(text));
 const control = (label, path, method) => {
   const node = button(label, () => mutate(path, method, label), true);
@@ -1177,20 +1305,16 @@ async function render() {
     const toolbar = element("div", undefined, "toolbar");
     const label = element("label", "Mount");
     label.htmlFor = "listener-mount";
-    const select = element("select", undefined, "input");
-    select.id = "listener-mount";
-    select.dataset.focus = "listener-mount";
-    for (const m of mounts) {
-      const opt = element("option", m.path);
-      opt.value = m.path;
-      select.append(opt);
-    }
-    select.value = listenerMount;
-    select.addEventListener("change", () => {
-      listenerMount = select.value;
-      listenerAfter = "";
-      revision++;
-      schedule(0);
+    const select = selectBox({
+      id: "listener-mount",
+      options: mounts.map((m) => ({ value: m.path, label: m.path })),
+      selected: listenerMount,
+      onChange: (path) => {
+        listenerMount = path;
+        listenerAfter = "";
+        revision++;
+        schedule(0);
+      },
     });
     toolbar.append(label, select);
     view.append(toolbar);
@@ -1291,7 +1415,7 @@ function schedule(delay = 3000) {
   if (!document.hidden) timer = setTimeout(refresh, delay);
 }
 async function refresh() {
-  if (busy || document.hidden) {
+  if (busy || document.hidden || openSelect) {
     schedule();
     return;
   }
