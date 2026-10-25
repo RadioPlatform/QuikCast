@@ -145,5 +145,6 @@ Streams from older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` 
 - **HTTPS upstreams are always verified** against the public certificate authorities. There is no switch to disable verification, add a private CA or use client certificates.
 - **Only HTTP and HTTPS upstreams** that return a normal `200` response (or the old SHOUTcast `ICY 200 OK`) are supported.
 - **Formats:** MP3, AAC, Ogg Vorbis, Opus and Ogg FLAC streams, native FLAC (`audio/flac`), and audio-only HLS (above).
+- **A public upstream cannot point Quikcast at your private network.** If a server on the public internet redirects a relay, or an HLS playlist references a segment, on to a private or local address (`127.0.0.1`, `10.x`, `192.168.x`, `169.254.x`, cloud metadata addresses and similar), Quikcast refuses with `destination_not_allowed` and tries the next upstream. An upstream you configured yourself on a private address is trusted, so a relay to `http://192.168.1.20:8000/live` and anything it redirects to inside that network still work.
 - **Never relay a stream to itself.** Quikcast rejects obvious loops with its own address, but it cannot see loops that pass through a proxy. Keep your topology a tree.
 - **Timeouts and backoff** are tunable per relay. See the [configuration reference](/reference/configuration#relays).

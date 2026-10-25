@@ -679,6 +679,8 @@ All values are milliseconds from 1 to 3,600,000 unless stated.
 | `stable_connection_ms` | `30000` | A connection that lasts this long resets the backoff. |
 | `jitter_percent` | `20` | Random variation applied to waits, `0` to `50`. |
 
+Redirects and HLS references from a **public** upstream may only lead to other public addresses. Targets on loopback, private, link-local or reserved ranges, and `0.0.0.0`/`::`, are refused (`destination_not_allowed`). Upstreams you configure on a private address are trusted, and so is anything they redirect to.
+
 Outbound HTTPS is always verified against the bundled public certificate roots. There is no option to disable verification, add a private CA or use client certificates.
 
 ## `[hls]`

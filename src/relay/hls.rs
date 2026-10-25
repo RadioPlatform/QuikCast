@@ -7,7 +7,7 @@
 use super::{
     Attempt, Failure, Relay,
     config::{Endpoint, HlsVariant},
-    transport::{Resolved, origin, read_limited},
+    transport::{Reach, Resolved, origin, read_limited},
 };
 use crate::{error::DisconnectReason, media::Media, protocol::SourceMetadata, server::Runtime};
 use bytes::Bytes;
@@ -824,6 +824,16 @@ impl Relay {
                 None
             }
         };
+        // A public upstream may not point Quikcast at another origin that is on
+        // a private or local network: addresses a playlist names are untrusted.
+        let public = resolved.public;
+        let reach = |target: &Endpoint| {
+            if public && origin(target) != origin(&auth_origin) {
+                Reach::PublicOnly
+            } else {
+                Reach::Trusted
+            }
+        };
 
         let first = guarded(
             runtime,
@@ -850,6 +860,7 @@ impl Relay {
                     context.tasks,
                     context.own,
                     MAX_PLAYLIST_BYTES,
+                    reach(&playlist_endpoint),
                 ),
             )
             .await?;
@@ -895,6 +906,7 @@ impl Relay {
                         &segment,
                         &mut init,
                         &credentials,
+                        &reach,
                         revision,
                         runtime,
                     ),
@@ -915,6 +927,7 @@ impl Relay {
                         }
                         return Err(Failure::Media);
                     }
+                    Err(Failure::Blocked) => return Err(Failure::Blocked),
                     Err(
                         error @ (Failure::Cancelled | Failure::Administrative | Failure::Internal),
                     ) => {
@@ -1014,6 +1027,7 @@ impl Relay {
                     context.tasks,
                     context.own,
                     MAX_PLAYLIST_BYTES,
+                    reach(&playlist_endpoint),
                 ),
             )
             .await;
@@ -1047,6 +1061,7 @@ impl Relay {
         segment: &Segment,
         init: &mut Option<(Uri, Bytes)>,
         credentials: &impl Fn(&Endpoint) -> Option<&'c http::HeaderValue>,
+        reach: &impl Fn(&Endpoint) -> Reach,
         revision: u64,
         runtime: &Runtime,
     ) -> Result<Audio, Failure> {
@@ -1060,6 +1075,7 @@ impl Relay {
                 context.tasks,
                 context.own,
                 MAX_SEGMENT_BYTES,
+                reach(&target),
             )
             .await?;
         self.count_body(revision, runtime, body.len())?;
@@ -1076,6 +1092,7 @@ impl Relay {
                         context.tasks,
                         context.own,
                         MAX_INIT_BYTES,
+                        reach(&map),
                     )
                     .await?;
                 self.count_body(revision, runtime, bytes.len())?;

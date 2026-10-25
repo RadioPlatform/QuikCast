@@ -336,6 +336,16 @@ fn validate_relay(
         let endpoint = upstream
             .endpoint()
             .map_err(|e| e.context(relay.upstream_url_field(index)))?;
+        if endpoint
+            .host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_unspecified())
+        {
+            return Err(Error::validation(
+                relay.upstream_url_field(index),
+                "relay cannot target an unspecified address (0.0.0.0 or ::)",
+            ));
+        }
         for binding in [config.listen, config.admin_listen] {
             if endpoint.port == binding.port()
                 && endpoint.host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
@@ -480,6 +490,35 @@ mod tests {
         validate(&config)?;
         config.relays[0].max_redirects = 9;
         assert!(validate(&config).is_err());
+        Ok(())
+    }
+    #[test]
+    fn unspecified_upstream_addresses_reject_before_bind() -> Result<(), Error> {
+        for url in [
+            "http://0.0.0.0:9090/live",
+            "http://[::]:9090/live",
+            "http://[::ffff:0.0.0.0]:9090/live",
+        ] {
+            let mut config = Config::default();
+            config.mounts.push(crate::config::MountConfig {
+                path: "/radio".into(),
+                fallback: None,
+                username: "source".into(),
+                secret: Some("0123456789abcdef".into()),
+                secret_file: None,
+                listener_limit: None,
+                access: None,
+                source_access: None,
+                listener_auth: Default::default(),
+            });
+            config.relays.push(RelayConfig {
+                mount: "/radio".into(),
+                url: Some(url.into()),
+                ..Default::default()
+            });
+            let error = validate(&config).err().ok_or(Error::StateUnavailable)?;
+            assert!(error.to_string().contains("unspecified"), "{url}: {error}");
+        }
         Ok(())
     }
     #[test]

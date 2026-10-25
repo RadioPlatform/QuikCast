@@ -43,6 +43,7 @@ pub(crate) enum Failure {
     Capacity,
     Ownership,
     SelfTarget,
+    Blocked,
     Internal,
 }
 impl Failure {
@@ -66,6 +67,7 @@ impl Failure {
             Self::Capacity => "capacity_exhausted",
             Self::Ownership => "local_source_occupied",
             Self::SelfTarget => "self_target",
+            Self::Blocked => "destination_not_allowed",
             Self::Internal => "internal_failure",
         }
     }

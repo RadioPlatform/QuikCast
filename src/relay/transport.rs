@@ -40,11 +40,53 @@ use tokio_rustls::{
 };
 
 /// Attached to a successful response: the URL it finally came from (after any
-/// redirects) and whether the configured credentials were still being sent.
+/// redirects), whether the configured credentials were still being sent, and
+/// whether the server that answered is on the public internet.
 #[derive(Clone)]
 pub(crate) struct Resolved {
     pub endpoint: Endpoint,
     pub authenticated: bool,
+    pub public: bool,
+}
+
+/// Where a request may go. A configured upstream is trusted wherever the
+/// operator pointed it, including a private network. But addresses an upstream
+/// *tells* us to fetch (redirects, HLS playlist references) must not let a
+/// public server steer Quikcast into the local network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Trusted,
+    PublicOnly,
+}
+
+/// Globally routable address: not loopback, private, link-local, unique-local,
+/// carrier-grade NAT, multicast, unspecified or reserved.
+pub(crate) fn is_public_address(address: SocketAddr) -> bool {
+    match address.ip().to_canonical() {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (b == 18 || b == 19))
+                || a >= 240)
+        }
+        IpAddr::V6(ip) => {
+            let first = ip.segments()[0];
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_multicast()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+                || first & 0xffc0 == 0xfec0)
+        }
+    }
 }
 
 /// Reads at most `limit` body bytes within `within`; more is a media failure.
@@ -304,6 +346,8 @@ pub(crate) struct Transport {
     options: ResolverOpts,
     tls: Arc<ClientConfig>,
     hosts: Arc<Hosts>,
+    /// Decides what counts as a public destination; replaced in tests.
+    public: fn(SocketAddr) -> bool,
 }
 impl Transport {
     pub(crate) fn new() -> Result<Self, Error> {
@@ -356,6 +400,7 @@ impl Transport {
             options,
             tls: Arc::new(tls),
             hosts: Arc::new(hosts),
+            public: is_public_address,
         })
     }
     async fn connect(
@@ -363,6 +408,7 @@ impl Transport {
         endpoint: &Endpoint,
         tasks: &TaskScope,
         own: [SocketAddr; 2],
+        reach: Reach,
     ) -> Result<TcpStream, Failure> {
         let addresses: Vec<IpAddr> = match endpoint.host.parse() {
             Ok(ip) => vec![ip],
@@ -385,12 +431,22 @@ impl Transport {
         };
         for ip in addresses {
             let address = SocketAddr::new(ip, endpoint.port);
+            // 0.0.0.0 and :: reach this machine on most systems, whatever its
+            // bind addresses are, so they are never a valid upstream.
+            if ip.to_canonical().is_unspecified() {
+                return Err(Failure::SelfTarget);
+            }
             if own.iter().any(|bind| {
                 bind.port() == address.port()
                     && (bind.ip().to_canonical() == ip.to_canonical()
                         || (bind.ip().is_unspecified() && ip.to_canonical().is_loopback()))
             }) {
                 return Err(Failure::SelfTarget);
+            }
+            // Checked on the very address we connect to, so a hostname that
+            // resolves differently on a second lookup cannot slip past.
+            if reach == Reach::PublicOnly && !(self.public)(address) {
+                return Err(Failure::Blocked);
             }
             if let Ok(stream) = TcpStream::connect(address).await {
                 if own
@@ -415,18 +471,43 @@ impl Transport {
         tasks: &TaskScope,
         own: [SocketAddr; 2],
     ) -> Result<hyper::Response<hyper::body::Incoming>, Failure> {
+        self.open_with(endpoint, config, auth, tasks, own, Reach::Trusted)
+            .await
+    }
+    pub(crate) async fn open_with(
+        &self,
+        endpoint: &Endpoint,
+        config: &RelayConfig,
+        auth: Option<&HeaderValue>,
+        tasks: &TaskScope,
+        own: [SocketAddr; 2],
+        reach: Reach,
+    ) -> Result<hyper::Response<hyper::body::Incoming>, Failure> {
         // Redirect chains are bounded by configuration and loop-checked; each
         // hop revalidates scheme/host/port and re-runs the self-target guard
         // in connect(). Credentials never cross origins: the first origin
         // change drops authorization for the rest of the chain.
+        let initial = endpoint.clone();
         let mut endpoint = endpoint.clone();
         let mut auth = auth.cloned();
         let mut visited = Vec::new();
         let mut hops = 0u8;
+        let mut initial_public = false;
         loop {
-            let response = self
-                .get(&endpoint, config, auth.as_ref(), tasks, own)
+            // A redirect from a public server to another origin must stay public.
+            let hop_reach = if reach == Reach::PublicOnly
+                || (hops > 0 && initial_public && origin(&endpoint) != origin(&initial))
+            {
+                Reach::PublicOnly
+            } else {
+                Reach::Trusted
+            };
+            let (response, public) = self
+                .get(&endpoint, config, auth.as_ref(), tasks, own, hop_reach)
                 .await?;
+            if hops == 0 {
+                initial_public = public;
+            }
             let redirect = matches!(
                 response.status(),
                 http::StatusCode::MOVED_PERMANENTLY
@@ -443,6 +524,7 @@ impl Transport {
                 response.extensions_mut().insert(Resolved {
                     endpoint: endpoint.clone(),
                     authenticated: auth.is_some(),
+                    public,
                 });
                 return Ok(response);
             }
@@ -467,6 +549,7 @@ impl Transport {
         }
     }
     /// GET a small object (playlist, segment) completely, bounded by `limit` bytes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn fetch(
         &self,
         endpoint: &Endpoint,
@@ -475,8 +558,11 @@ impl Transport {
         tasks: &TaskScope,
         own: [SocketAddr; 2],
         limit: usize,
+        reach: Reach,
     ) -> Result<bytes::Bytes, Failure> {
-        let response = self.open(endpoint, config, auth, tasks, own).await?;
+        let response = self
+            .open_with(endpoint, config, auth, tasks, own, reach)
+            .await?;
         read_limited(
             response.into_body(),
             limit,
@@ -491,9 +577,11 @@ impl Transport {
         auth: Option<&HeaderValue>,
         tasks: &TaskScope,
         own: [SocketAddr; 2],
-    ) -> Result<hyper::Response<hyper::body::Incoming>, Failure> {
+        reach: Reach,
+    ) -> Result<(hyper::Response<hyper::body::Incoming>, bool), Failure> {
         let connected = async {
-            let socket = self.connect(endpoint, tasks, own).await?;
+            let socket = self.connect(endpoint, tasks, own, reach).await?;
+            let public = socket.peer_addr().is_ok_and(|a| (self.public)(a));
             let io: Box<dyn RelayIo + Send + Unpin> = if endpoint.tls {
                 let name = ServerName::try_from(endpoint.host.clone()).map_err(|_| Failure::Tls)?;
                 Box::new(
@@ -505,9 +593,12 @@ impl Transport {
             } else {
                 Box::new(socket)
             };
-            Ok::<_, Failure>(Box::new(IcyStatus::new(io)) as Box<dyn RelayIo + Send + Unpin>)
+            Ok::<_, Failure>((
+                Box::new(IcyStatus::new(io)) as Box<dyn RelayIo + Send + Unpin>,
+                public,
+            ))
         };
-        let io = timeout(Duration::from_millis(config.connect_timeout_ms), connected)
+        let (io, public) = timeout(Duration::from_millis(config.connect_timeout_ms), connected)
             .await
             .map_err(|_| Failure::ConnectTimeout)??;
         let mut builder = hyper::client::conn::http1::Builder::new();
@@ -546,7 +637,7 @@ impl Transport {
         .await
         .map_err(|_| Failure::HeaderTimeout)?
         .map_err(|_| Failure::Headers)?;
-        Ok(response)
+        Ok((response, public))
     }
 }
 
@@ -674,6 +765,223 @@ mod tests {
             shim.read_to_string(&mut out).await?;
             assert_eq!(out, input);
         }
+        Ok(())
+    }
+    // ---- destination policy ----
+    static PUBLIC_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    /// Test classifier: an address is "public" when its port was registered.
+    fn public_by_port(address: SocketAddr) -> bool {
+        PUBLIC_PORTS
+            .lock()
+            .is_ok_and(|ports| ports.contains(&address.port()))
+    }
+    fn mark_public(port: u16) {
+        if let Ok(mut ports) = PUBLIC_PORTS.lock() {
+            ports.push(port);
+        }
+    }
+    async fn bind() -> Result<(tokio::net::TcpListener, u16), io::Error> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        Ok((listener, port))
+    }
+    fn redirecting(port: u16) -> impl Fn(&str) -> Vec<u8> + Send + Sync + 'static {
+        move |_| {
+            format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/stream\r\nContent-Length: 0\r\n\r\n")
+                .into_bytes()
+        }
+    }
+    fn audio(_: &str) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 3\r\n\r\nabc".to_vec()
+    }
+    fn follow() -> RelayConfig {
+        RelayConfig {
+            max_redirects: 3,
+            connect_timeout_ms: 2000,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn address_classification_covers_private_and_reserved_ranges() -> TestResult {
+        let public = |text: &str| -> Result<bool, std::net::AddrParseError> {
+            Ok(is_public_address(SocketAddr::new(text.parse()?, 80)))
+        };
+        for private in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.255",
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+            "240.0.0.1",
+            "192.0.0.1",
+            "198.18.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fec0::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(!public(private)?, "{private} must not be public");
+        }
+        for global in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "93.184.216.34",
+            "172.32.0.1",
+            "100.63.255.255",
+            "100.128.0.1",
+            "198.20.0.1",
+            "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(public(global)?, "{global} must be public");
+        }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn unspecified_destinations_are_always_self_targets() -> TestResult {
+        let transport = Transport::new()?;
+        for url in [
+            "http://0.0.0.0:9/x",
+            "http://[::]:9/x",
+            "http://[::ffff:0.0.0.0]:9/x",
+        ] {
+            let scope = TaskScope::default();
+            let endpoint = Endpoint::parse(url).map_err(|_| io::Error::other("endpoint"))?;
+            let result = transport
+                .open(&endpoint, &follow(), None, &scope, own())
+                .await;
+            assert!(matches!(result, Err(Failure::SelfTarget)), "{url}");
+            scope.close().await;
+        }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn a_public_upstream_cannot_redirect_into_a_private_network() -> TestResult {
+        let (public, public_port) = bind().await?;
+        let (private, private_port) = bind().await?;
+        mark_public(public_port);
+        let first = tokio::spawn(serve(public, 1, |_| Ok(()), redirecting(private_port)));
+        let mut transport = Transport::new()?;
+        transport.public = public_by_port;
+        let scope = TaskScope::default();
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{public_port}/start"))
+            .map_err(|_| io::Error::other("endpoint"))?;
+        let result = transport
+            .open(&endpoint, &follow(), None, &scope, own())
+            .await;
+        assert!(
+            matches!(result, Err(Failure::Blocked)),
+            "{:?}",
+            result.err()
+        );
+        // Nothing was ever sent to the private target.
+        let contacted = timeout(Duration::from_millis(300), private.accept()).await;
+        assert!(contacted.is_err(), "private target must not be contacted");
+        scope.close().await;
+        timeout(Duration::from_secs(5), first).await???;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn public_to_public_and_private_to_private_redirects_still_work() -> TestResult {
+        use http_body_util::BodyExt;
+        // Public -> public: allowed.
+        let (a, a_port) = bind().await?;
+        let (b, b_port) = bind().await?;
+        mark_public(a_port);
+        mark_public(b_port);
+        let ta = tokio::spawn(serve(a, 1, |_| Ok(()), redirecting(b_port)));
+        let tb = tokio::spawn(serve(b, 1, |_| Ok(()), audio));
+        let mut transport = Transport::new()?;
+        transport.public = public_by_port;
+        let scope = TaskScope::default();
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{a_port}/start"))
+            .map_err(|_| io::Error::other("endpoint"))?;
+        let response = transport
+            .open(&endpoint, &follow(), None, &scope, own())
+            .await
+            .map_err(|f| io::Error::other(f.label()))?;
+        assert_eq!(
+            response.into_body().collect().await?.to_bytes(),
+            b"abc".as_slice()
+        );
+        scope.close().await;
+        timeout(Duration::from_secs(5), ta).await???;
+        timeout(Duration::from_secs(5), tb).await???;
+        // Private -> private (an operator-configured private upstream): trusted.
+        let (c, c_port) = bind().await?;
+        let (d, d_port) = bind().await?;
+        let tc = tokio::spawn(serve(c, 1, |_| Ok(()), redirecting(d_port)));
+        let td = tokio::spawn(serve(d, 1, |_| Ok(()), audio));
+        let scope = TaskScope::default();
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{c_port}/start"))
+            .map_err(|_| io::Error::other("endpoint"))?;
+        let response = transport
+            .open(&endpoint, &follow(), None, &scope, own())
+            .await
+            .map_err(|f| io::Error::other(f.label()))?;
+        assert_eq!(
+            response.into_body().collect().await?.to_bytes(),
+            b"abc".as_slice()
+        );
+        scope.close().await;
+        timeout(Duration::from_secs(5), tc).await???;
+        timeout(Duration::from_secs(5), td).await???;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn fetch_honours_the_requested_reach_for_referenced_urls() -> TestResult {
+        let (origin_a, port) = bind().await?;
+        let task = tokio::spawn(serve(origin_a, 1, |_| Ok(()), audio));
+        let transport = {
+            let mut t = Transport::new()?;
+            t.public = public_by_port; // port is not registered: this is "private"
+            t
+        };
+        let scope = TaskScope::default();
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/seg"))
+            .map_err(|_| io::Error::other("endpoint"))?;
+        let blocked = transport
+            .fetch(
+                &endpoint,
+                &follow(),
+                None,
+                &scope,
+                own(),
+                1024,
+                Reach::PublicOnly,
+            )
+            .await;
+        assert!(matches!(blocked, Err(Failure::Blocked)));
+        // The same address is fine when the reference came from a trusted origin.
+        let body = transport
+            .fetch(
+                &endpoint,
+                &follow(),
+                None,
+                &scope,
+                own(),
+                1024,
+                Reach::Trusted,
+            )
+            .await
+            .map_err(|f| io::Error::other(f.label()))?;
+        assert_eq!(body.as_ref(), b"abc");
+        scope.close().await;
+        timeout(Duration::from_secs(5), task).await???;
         Ok(())
     }
     #[tokio::test]
