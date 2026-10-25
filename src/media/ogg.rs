@@ -317,11 +317,15 @@ impl Ogg {
         // first page received after them legitimately jumps ahead in sequence and
         // may resume a packet that started before the attachment. Every following
         // page must be contiguous again.
-        let joined = !start && self.joined;
-        if !start && !joined && (sequence != self.sequence || (flags & 1 != 0) != self.continued) {
+        // Only a forward jump is tolerated; a contiguous page is validated strictly.
+        let jumped = !start
+            && self.joined
+            && sequence != self.sequence
+            && sequence.wrapping_sub(self.sequence) < 1 << 31;
+        if !start && !jumped && (sequence != self.sequence || (flags & 1 != 0) != self.continued) {
             return Err(Error::MalformedMedia);
         }
-        if joined && flags & 1 != 0 && self.codec == Some(Codec::Flac) {
+        if jumped && flags & 1 != 0 && self.codec == Some(Codec::Flac) {
             self.flac_continued_skipped = true;
             self.packet_len = 0;
             self.prefix_len = 0;
@@ -408,7 +412,7 @@ impl Ogg {
         };
         if !was_ready && self.ready() {
             self.joined = true;
-        } else if was_ready && segments != 0 {
+        } else if was_ready {
             self.joined = false;
         }
         if flags & 4 != 0 {
@@ -564,6 +568,20 @@ mod tests {
                     assert!(joins > 0);
                 }
             }
+        }
+        Ok(())
+    }
+    #[test]
+    fn backward_or_repeated_sequence_after_headers_is_fatal() -> Result<(), Error> {
+        let source = pages(OPUS);
+        for sequence in [1, 2] {
+            let mut parser = Ogg::new()?;
+            parser.feed(source[0], |_| Ok(()))?;
+            parser.feed(source[1], |_| Ok(()))?;
+            // Contiguous is 2; 1 is a replay, and a continued flag on a
+            // contiguous page must still match the previous packet state.
+            let page = resequence(source[2], sequence, sequence == 2);
+            assert!(parser.feed(&page, |_| Ok(())).is_err(), "{sequence}");
         }
         Ok(())
     }

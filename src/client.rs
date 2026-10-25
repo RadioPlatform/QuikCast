@@ -8,7 +8,7 @@ pub(crate) struct ConnectionInfo {
     pub client_ip: Option<IpAddr>,
     pub user_agent: Option<String>,
 }
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Network {
     address: IpAddr,
     prefix: u8,
@@ -42,6 +42,10 @@ impl Network {
             }
             _ => (address, prefix),
         };
+        Ok(Self::masked(address, prefix))
+    }
+    /// Network of `prefix` bits containing `address`; `prefix` must fit the family.
+    fn masked(address: IpAddr, prefix: u8) -> Self {
         let address = match address {
             IpAddr::V4(ip) => IpAddr::V4(
                 (u32::from(ip) & u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0)).into(),
@@ -51,7 +55,7 @@ impl Network {
                     .into(),
             ),
         };
-        Ok(Self { address, prefix })
+        Self { address, prefix }
     }
     pub(crate) fn contains(&self, ip: IpAddr) -> bool {
         match (self.address, ip) {
@@ -68,6 +72,41 @@ impl Network {
         }
     }
 }
+/// Deduplicated networks indexed by prefix length, so a lookup costs one hash
+/// probe per distinct prefix rather than one comparison per rule.
+#[derive(Default)]
+pub(crate) struct NetworkSet {
+    networks: std::collections::HashSet<Network>,
+    v4_prefixes: std::collections::BTreeSet<u8>,
+    v6_prefixes: std::collections::BTreeSet<u8>,
+}
+impl NetworkSet {
+    fn insert(&mut self, network: Network) {
+        let prefixes = if network.address.is_ipv4() {
+            &mut self.v4_prefixes
+        } else {
+            &mut self.v6_prefixes
+        };
+        prefixes.insert(network.prefix);
+        self.networks.insert(network);
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.networks.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.networks.is_empty()
+    }
+    pub(crate) fn contains(&self, ip: IpAddr) -> bool {
+        let prefixes = if ip.is_ipv4() {
+            &self.v4_prefixes
+        } else {
+            &self.v6_prefixes
+        };
+        prefixes
+            .iter()
+            .any(|prefix| self.networks.contains(&Network::masked(ip, *prefix)))
+    }
+}
 /// Maximum entries accepted per IP list, counting inline and file rules together.
 pub(crate) const MAX_IP_RULES: usize = 10_000;
 /// Bound for the raw bytes of an IP list file; 10k rules fit well within this.
@@ -79,23 +118,21 @@ fn list_bound_exceeded(field: &str) -> Error {
 }
 /// Shared bounded configuration parsing for listener and source IP rules.
 /// An optional list file merges with `values`; file lines use the same
-/// exact-IP/CIDR syntax with `#` comment and blank lines ignored.
+/// exact-IP/CIDR syntax with `#` comment and blank lines ignored. The bound
+/// applies to distinct rules.
 pub(crate) fn parse_access_networks(
     values: &[String],
     file: Option<&std::path::Path>,
     field: &str,
-) -> Result<Vec<Network>, Error> {
+) -> Result<NetworkSet, Error> {
     if values.len() > MAX_IP_RULES {
         return Err(list_bound_exceeded(field));
     }
-    let mut entries = values.len();
-    let mut networks = Vec::with_capacity(values.len());
+    let mut networks = NetworkSet::default();
     for (index, value) in values.iter().enumerate() {
         let network = Network::parse(value)
             .map_err(|e| e.context(format!("{field}[{index}]: invalid IP/CIDR {value:?}")))?;
-        if !networks.contains(&network) {
-            networks.push(network);
-        }
+        networks.insert(network);
     }
     let Some(path) = file else {
         return Ok(networks);
@@ -114,14 +151,11 @@ pub(crate) fn parse_access_networks(
             e,
         )
     })?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw) in text.lines().enumerate() {
         let value = raw.trim();
         if value.is_empty() || value.starts_with('#') {
             continue;
-        }
-        entries += 1;
-        if entries > MAX_IP_RULES {
-            return Err(list_bound_exceeded(field));
         }
         let network = Network::parse(value).map_err(|e| {
             e.context(format!(
@@ -130,9 +164,28 @@ pub(crate) fn parse_access_networks(
                 index + 1
             ))
         })?;
-        if !networks.contains(&network) {
-            networks.push(network);
+        networks.insert(network);
+        if networks.len() > MAX_IP_RULES {
+            return Err(list_bound_exceeded(field));
         }
+    }
+    Ok(networks)
+}
+/// Like [`parse_access_networks`] for allow lists: a list file with no rules is
+/// rejected, because an empty allow list would admit every address.
+pub(crate) fn parse_allow_networks(
+    values: &[String],
+    file: Option<&std::path::Path>,
+    field: &str,
+) -> Result<NetworkSet, Error> {
+    let networks = parse_access_networks(values, file, field)?;
+    if let Some(path) = file
+        && networks.is_empty()
+    {
+        return Err(Error::AccessConfiguration(format!(
+            "{field}_file: {} contains no rules; an empty allow list would admit every address",
+            path.display()
+        )));
     }
     Ok(networks)
 }

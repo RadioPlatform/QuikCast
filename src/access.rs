@@ -1,6 +1,6 @@
 //! Immutable, bounded listener policy. No request-time file or network I/O.
 use crate::{
-    client::{Network, canonical_ip, parse_access_networks},
+    client::{NetworkSet, canonical_ip, parse_access_networks, parse_allow_networks},
     config::Config,
     error::Error,
 };
@@ -46,8 +46,8 @@ pub struct AccessConfig {
 }
 #[derive(Default)]
 pub(crate) struct Policy {
-    ip_allow: Vec<Network>,
-    ip_deny: Vec<Network>,
+    ip_allow: NetworkSet,
+    ip_deny: NetworkSet,
     ua_allow: Vec<UaRule>,
     ua_deny: Vec<UaRule>,
     country_allow: Vec<[u8; 2]>,
@@ -164,7 +164,7 @@ impl Policy {
             }))
         };
         Ok(Self {
-            ip_allow: parse_access_networks(
+            ip_allow: parse_allow_networks(
                 &c.ip_allow,
                 c.ip_allow_file.as_deref(),
                 &format!("{scope}.ip_allow"),
@@ -212,10 +212,10 @@ impl Policy {
         ua: Option<&str>,
         lookup: &mut impl FnMut() -> Country,
     ) -> Result<(), Denial> {
-        if self.ip_deny.iter().any(|n| n.contains(ip)) {
+        if self.ip_deny.contains(ip) {
             return Err(Denial::IpDenied);
         }
-        if !self.ip_allow.is_empty() && !self.ip_allow.iter().any(|n| n.contains(ip)) {
+        if !self.ip_allow.is_empty() && !self.ip_allow.contains(ip) {
             return Err(Denial::IpNotAllowed);
         }
         if self.needs_country() {
@@ -693,16 +693,57 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn empty_allow_file_is_rejected_but_empty_deny_file_is_accepted() -> TestResult {
+        let dir = temp_dir("access-list-empty")?;
+        let list = dir.join("empty.txt");
+        std::fs::write(&list, "# nothing yet\n\n")?;
+        let error = policy(&format!("ip_allow_file='{}'", list.display()))
+            .err()
+            .ok_or("empty allow file accepted")?
+            .to_string();
+        assert!(error.contains("test.access.ip_allow_file"), "{error}");
+        assert!(error.contains("no rules"), "{error}");
+        let p = policy(&format!("ip_deny_file='{}'", list.display()))?;
+        assert!(p.ip_deny.is_empty());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn ip_list_file_tolerates_bom_and_crlf() -> TestResult {
+        let dir = temp_dir("access-list-bom")?;
+        let list = dir.join("blocked.txt");
+        std::fs::write(&list, "\u{feff}203.0.113.0/24\r\n198.51.100.9\r\n")?;
+        let p = policy(&format!("ip_deny_file='{}'", list.display()))?;
+        assert_eq!(p.ip_deny.len(), 2);
+        assert!(p.ip_deny.contains("203.0.113.5".parse()?));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn duplicate_file_rules_do_not_count_toward_bound() -> TestResult {
+        let dir = temp_dir("access-list-dups")?;
+        let list = dir.join("blocked.txt");
+        let lines = vec!["203.0.113.1"; crate::client::MAX_IP_RULES + 5].join("\n");
+        std::fs::write(&list, format!("{lines}\n"))?;
+        let p = policy(&format!("ip_deny_file='{}'", list.display()))?;
+        assert_eq!(p.ip_deny.len(), 1);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
     fn ip_list_file_entries_count_toward_combined_bound() -> TestResult {
         let dir = temp_dir("access-list-bound")?;
         let list = dir.join("blocked.txt");
-        let lines = vec!["203.0.113.1"; crate::client::MAX_IP_RULES - 1].join("\n");
+        let lines = (0..crate::client::MAX_IP_RULES - 1)
+            .map(|i| format!("10.{}.{}.1", i / 256, i % 256))
+            .collect::<Vec<_>>()
+            .join("\n");
         std::fs::write(&list, format!("{lines}\n"))?;
         let p = policy(&format!(
             "ip_deny=['198.51.100.1']\nip_deny_file='{}'",
             list.display()
         ))?;
-        assert_eq!(p.ip_deny.len(), 2);
+        assert_eq!(p.ip_deny.len(), crate::client::MAX_IP_RULES);
         std::fs::write(&list, format!("{lines}\n203.0.114.1\n"))?;
         let error = policy(&format!(
             "ip_deny=['198.51.100.1']\nip_deny_file='{}'",

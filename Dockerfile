@@ -14,6 +14,8 @@
 #   it from inside the container, where /health/live, /health/ready and /metrics live.
 # - The operator UI and country database are embedded in the binary; no Node.js
 #   or extra runtime is needed (ui/style.css is checked in, see ui/build.mjs).
+# - The container runs as the non-root `quikcast` user, so mounted secret files
+#   must be readable by it (e.g. chmod 644, or chown to the container uid).
 # - Secrets resolve relative to the config file (secret_file = "secrets/..."),
 #   so keep quikcast.toml and its secrets/ directory siblings.
 
@@ -21,8 +23,14 @@
 FROM rust:1.99.0-slim-bookworm@sha256:2c3a22f0a5533ea2dd5a16627bc841228151faa2d4de2644ac9987e4a2f1f2fa AS build
 WORKDIR /build
 
-# Cache dependency compilation before copying the full source tree.
+# Cache dependency compilation: build against stub sources first so this layer
+# is reused until Cargo.toml / Cargo.lock change.
 COPY Cargo.toml Cargo.lock ./
+RUN mkdir src \
+    && echo '' > src/lib.rs \
+    && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release --locked --bin quikcast \
+    && rm -rf src target/release/quikcast* target/release/deps/quikcast* target/release/.fingerprint/quikcast*
 COPY src ./src
 COPY assets ./assets
 COPY ui ./ui

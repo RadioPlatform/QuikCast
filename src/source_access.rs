@@ -1,6 +1,6 @@
 //! Mount-local inbound encoder restrictions; credentials remain independently required.
 use crate::{
-    client::{Network, parse_access_networks},
+    client::{NetworkSet, parse_access_networks, parse_allow_networks},
     error::Error,
 };
 use serde::{Deserialize, Serialize};
@@ -26,8 +26,8 @@ impl SourceAccessConfig {
 }
 #[derive(Default)]
 pub(crate) struct SourcePolicy {
-    allow: Vec<Network>,
-    deny: Vec<Network>,
+    allow: NetworkSet,
+    deny: NetworkSet,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceDenial {
@@ -46,7 +46,7 @@ impl SourcePolicy {
         };
         let scope = format!("mounts[{mount}].source_access");
         Ok(Self {
-            allow: parse_access_networks(
+            allow: parse_allow_networks(
                 &config.ip_allow,
                 config.ip_allow_file.as_deref(),
                 &format!("{scope}.ip_allow"),
@@ -67,10 +67,10 @@ impl SourcePolicy {
                 Err(SourceDenial::IpNotAllowed)
             };
         };
-        if self.deny.iter().any(|n| n.contains(ip)) {
+        if self.deny.contains(ip) {
             return Err(SourceDenial::IpDenied);
         }
-        if !self.allow.is_empty() && !self.allow.iter().any(|n| n.contains(ip)) {
+        if !self.allow.is_empty() && !self.allow.contains(ip) {
             return Err(SourceDenial::IpNotAllowed);
         }
         Ok(())

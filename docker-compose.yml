@@ -3,6 +3,7 @@
 # Local test:
 #   mkdir -p secrets.docker
 #   openssl rand -base64 32 | tr -d '\n' > secrets.docker/radio-source
+#   chmod 644 secrets.docker/radio-source   # the container runs as non-root
 #   docker compose up --build
 #   # stream:  ffmpeg / BUTT -> http://localhost:8000/radio.mp3 (user `source`)
 #   # listen:  http://localhost:8000/radio.mp3
