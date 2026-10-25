@@ -1,8 +1,8 @@
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 
-// GitHub Pages serves the site under /QuikCast/. Override with DOCS_BASE=/ for a custom domain.
-const base = process.env.DOCS_BASE ?? '/QuikCast/'
+// The site is served from the root (Cloudflare Workers). Set DOCS_BASE=/sub/ to host it under a sub-path.
+const base = process.env.DOCS_BASE ?? '/'
 
 export default withMermaid(defineConfig({
   title: 'Quikcast',

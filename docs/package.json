@@ -5,11 +5,14 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "deploy": "vitepress build && wrangler deploy",
+    "preview:worker": "vitepress build && wrangler dev"
   },
   "devDependencies": {
     "mermaid": "^11.17.2",
     "vitepress": "^1.6.4",
-    "vitepress-plugin-mermaid": "^2.0.17"
+    "vitepress-plugin-mermaid": "^2.0.17",
+    "wrangler": "^4.152.0"
   }
 }

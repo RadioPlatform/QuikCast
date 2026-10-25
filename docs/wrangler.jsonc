@@ -1,0 +1,12 @@
+{
+  // Cloudflare Workers static assets: serves the built VitePress site, no Worker code needed.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "quikcast-docs",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./.vitepress/dist",
+    "not_found_handling": "404-page"
+  }
+  // Custom domain (the zone must be on your Cloudflare account):
+  // "routes": [{ "pattern": "docs.example.com", "custom_domain": true }]
+}
