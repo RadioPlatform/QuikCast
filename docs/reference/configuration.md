@@ -241,6 +241,22 @@ Path to a file holding the password: at least 15 characters excluding surroundin
 
 Marks the session cookie `Secure`, so browsers only send it over HTTPS. Leave it on in production, including when a proxy terminates TLS. Set it to `false` only for throwaway testing over plain HTTP.
 
+### `public_url`
+
+> **Type** `string` · **Default** none · **Applies** reload
+
+The address listeners use to reach your streams, for example `"https://radio.example.com"`. The console uses it for the **Copy URL** buttons and the built-in test player. Without it, the console guesses: it reuses the address of the page you are on and the public port from `listen`. That guess is right for a direct setup and wrong behind a proxy, a CDN or a different domain, so set it in those cases.
+
+It must be an `http://` or `https://` origin: no path, query, fragment or user name. A trailing slash is removed. Changing it signs out console sessions on the next reload, like any other console setting.
+
+```toml
+[ui]
+enabled = true
+username = "admin"
+password_file = "secrets/ui-password"
+public_url = "https://radio.example.com"
+```
+
 ### `public_mounts`
 
 > **Type** `array of strings` · **Default** `[]` · **Applies** reload

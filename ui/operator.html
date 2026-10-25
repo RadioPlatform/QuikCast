@@ -97,29 +97,59 @@
           ><span>System</span>
         </button>
       </nav>
-      <button type="button" class="logout" id="logout" data-mutation>
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+      <div class="rail-tools">
+        <button
+          type="button"
+          class="theme-toggle"
+          id="theme"
+          aria-label="Theme: automatic"
         >
-          <path d="M9 5H4v14h5 M13 8l4 4-4 4 M8 12h13" /></svg
-        ><span>Log out</span>
-      </button>
-    </aside>
-    <main id="main" class="console-main">
-      <header class="page-heading">
-        <h1 id="title" tabindex="-1">Overview</h1>
-        <p id="updated" class="updated">Connecting…</p>
-      </header>
-      <div id="error" role="alert"></div>
-      <div id="content" aria-live="off" aria-busy="true">
-        <p class="loading" role="status">Loading server state…</p>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg
+          ><span id="theme-label">Auto theme</span>
+        </button>
+        <button type="button" class="logout" id="logout" data-mutation>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 5H4v14h5 M13 8l4 4-4 4 M8 12h13" /></svg
+          ><span>Log out</span>
+        </button>
       </div>
-    </main>
+    </aside>
+    <div class="console-column">
+      <main id="main" class="console-main">
+        <header class="page-heading">
+          <h1 id="title" tabindex="-1">Overview</h1>
+          <p id="updated" class="updated">Connecting…</p>
+        </header>
+        <div id="error" role="alert"></div>
+        <div id="content" aria-live="off" aria-busy="true">
+          <p class="loading" role="status">Loading server state…</p>
+        </div>
+      </main>
+      <div id="player" class="player" hidden>
+        <span id="player-title" class="player-title"></span>
+        <audio id="player-audio" controls preload="none"></audio>
+        <button type="button" class="button button-small" id="player-close">
+          Stop
+        </button>
+        <p id="player-error" class="player-error" role="alert"></p>
+      </div>
+    </div>
   </body>
 </html>

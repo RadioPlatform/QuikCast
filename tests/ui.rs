@@ -463,16 +463,25 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
             .contains("data-mode=\"private\"")
     );
     let r = request(addr, "GET", "/ui/session", &auth, "").await?;
-    let token = serde_json::from_str::<serde_json::Value>(&r.body)?["csrf"]
-        .as_str()
-        .ok_or("csrf")?
-        .to_owned();
+    let session = serde_json::from_str::<serde_json::Value>(&r.body)?;
+    let token = session["csrf"].as_str().ok_or("csrf")?.to_owned();
+    // Facts the console needs to build listen links and the test player.
+    assert_eq!(session["public_url"], serde_json::Value::Null);
+    assert_eq!(session["tls"], false);
+    assert!(session["listen_port"].as_u64().is_some());
+    // Audio playback is allowed for the signed-in console only.
+    let console = request(addr, "GET", "/ui", &auth, "").await?;
+    assert!(console.headers.contains("media-src http: https:"));
+    let login_page = request(addr, "GET", "/ui", "", "").await?;
+    assert!(!login_page.headers.contains("media-src"));
     for path in [
         "/ui/api/server",
         "/ui/api/stats",
         "/ui/api/mounts",
         "/ui/api/relays",
         "/ui/api/listeners?mount=%2Fradio",
+        "/ui/api/history?minutes=5",
+        "/ui/api/history?mount=%2Fradio&minutes=60",
     ] {
         let r = request(addr, "GET", path, &auth, "").await?;
         assert_eq!(r.status, 200);
@@ -795,6 +804,48 @@ async fn relay_reconnect_uses_existing_revision_checked_command() -> Result {
         .await?
         .status,
         409
+    );
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_url_is_normalized_for_console_links_and_validated() -> Result {
+    let file = File::new()?;
+    let with = |url: Option<&str>| {
+        config(UiConfig {
+            enabled: true,
+            username: "admin".into(),
+            password_file: Some(file.0.clone()),
+            public_url: url.map(str::to_owned),
+            ..UiConfig::default()
+        })
+    };
+    for bad in [
+        "",
+        "radio.example.com",
+        "ftp://radio.example.com",
+        "https://user:pw@radio.example.com",
+        "https://radio.example.com/stream",
+        "https://radio.example.com?x=1",
+        "https://radio.example.com#frag",
+        "https://radio example.com",
+    ] {
+        assert!(Server::new(with(Some(bad))).is_err(), "{bad:?}");
+    }
+    let server = Server::new(with(Some("https://radio.example.com:8443/")))?
+        .bind()
+        .await?;
+    let addr = server.address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    let r = login(addr, PASSWORD).await?;
+    let auth = format!("Cookie: {}\r\n", cookie(&r)?);
+    let session = request(addr, "GET", "/ui/session", &auth, "").await?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&session.body)?["public_url"],
+        "https://radio.example.com:8443"
     );
     stop.cancel();
     timeout(Duration::from_secs(3), task).await???;

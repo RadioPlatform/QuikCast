@@ -136,6 +136,9 @@ impl StaticConfig {
     pub(crate) fn log_filter(&self) -> &str {
         &self.log_filter
     }
+    pub(crate) fn listen_port(&self) -> u16 {
+        self.listen.port()
+    }
     fn check(&self, candidate: &Self) -> Result<(), Error> {
         for (changed, field) in [
             (self.listen != candidate.listen, "listen"),

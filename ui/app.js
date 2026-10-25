@@ -17,6 +17,49 @@ let focusHeading = false;
 let renderedRevision = -1;
 const filters = { Mounts: "", Relays: "" };
 const expanded = new Set();
+// Facts from the session endpoint: where listeners actually reach this server.
+let facts = { public_url: null, listen_port: 0, tls: false };
+let historyMinutes = 60;
+const historyCache = new Map();
+const THEMES = { auto: "Auto theme", light: "Light theme", dark: "Dark theme" };
+const THEME_KEY = "quikcast-theme";
+let theme = "auto";
+
+function readTheme() {
+  try {
+    return (
+      (typeof localStorage !== "undefined" &&
+        localStorage.getItem(THEME_KEY)) ||
+      "auto"
+    );
+  } catch {
+    return "auto"; // storage can be blocked; the system preference still applies
+  }
+}
+function applyTheme(next) {
+  theme = THEMES[next] ? next : "auto";
+  const root = document.documentElement;
+  if (root) {
+    if (theme === "auto") delete root.dataset.theme;
+    else root.dataset.theme = theme;
+  }
+  const label = document.querySelector("#theme-label");
+  if (label) label.textContent = THEMES[theme];
+  document
+    .querySelector("#theme")
+    ?.setAttribute("aria-label", THEMES[theme] + ". Activate to change.");
+}
+function cycleTheme() {
+  const order = ["auto", "light", "dark"];
+  const next = order[(order.indexOf(theme) + 1) % order.length];
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(THEME_KEY, next);
+  } catch {
+    // Not persisted; the choice still applies to this page.
+  }
+  applyTheme(next);
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -155,7 +198,8 @@ function stack(primary, secondary) {
   node.append(
     primary instanceof Node ? primary : element("span", value(primary)),
   );
-  if (secondary !== null && secondary !== undefined && secondary !== "")
+  if (secondary instanceof Node) node.append(secondary);
+  else if (secondary !== null && secondary !== undefined && secondary !== "")
     node.append(element("span", value(secondary), "cell-secondary"));
   return node;
 }
@@ -336,6 +380,310 @@ const control = (label, path, method) => {
   return node;
 };
 const mountPath = (path) => path.split("/").map(encodeURIComponent).join("/");
+
+// ---- now playing ----------------------------------------------------------
+function nowPlaying(mount) {
+  const title = mount?.source?.track?.title;
+  return typeof title === "string" && title.trim() ? title : "";
+}
+function stationLine(mount) {
+  const meta = mount?.source?.source_metadata || {};
+  const bitrate = meta.declared_bitrate_kbps;
+  return [
+    meta.name,
+    meta.genre,
+    bitrate ? bitrate + " kbit/s" : "",
+    mount?.source?.codec,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// ---- listen links and the test player ----------------------------------
+// The console may be open on the private admin address, so the public stream
+// address comes from `[ui] public_url` or is derived from the listen port.
+function publicBase(info = facts, here = location) {
+  if (info.public_url) return info.public_url;
+  const port = String(info.listen_port || "");
+  const current = here.port || (here.protocol === "https:" ? "443" : "80");
+  if (!port || port === current) return here.origin || "";
+  const scheme = info.tls ? "https:" : "http:";
+  const standard =
+    (scheme === "https:" && port === "443") ||
+    (scheme === "http:" && port === "80");
+  return scheme + "//" + here.hostname + (standard ? "" : ":" + port);
+}
+const listenUrl = (path) => publicBase() + mountPath(path);
+function flash(node, text) {
+  const original = node.textContent;
+  node.textContent = text;
+  setTimeout(() => {
+    node.textContent = original;
+  }, 1500);
+}
+async function copyText(text, trigger, input) {
+  try {
+    await navigator.clipboard.writeText(text);
+    flash(trigger, "Copied");
+    return;
+  } catch {
+    // Plain-HTTP pages have no clipboard API; fall back to selecting the text.
+  }
+  try {
+    const field = input || document.createElement("textarea");
+    if (!input) {
+      field.value = text;
+      field.setAttribute("readonly", "");
+      document.body.append(field);
+    }
+    field.select();
+    const done = document.execCommand("copy");
+    if (!input) field.remove();
+    flash(trigger, done ? "Copied" : "Press Ctrl+C");
+  } catch {
+    flash(trigger, "Copy failed");
+  }
+}
+function playMount(mount) {
+  const audio = document.querySelector("#player-audio");
+  const bar = document.querySelector("#player");
+  if (!audio || !bar) return;
+  const error = document.querySelector("#player-error");
+  if (error) error.textContent = "";
+  document.querySelector("#player-title").textContent =
+    "Listening to " + mount.path;
+  audio.src = listenUrl(mount.path);
+  bar.hidden = false;
+  audio.play().catch(() => {
+    if (error)
+      error.textContent =
+        "Playback did not start. The stream may be offline, protected, or in a format this browser cannot play.";
+  });
+}
+function stopPlayer() {
+  const audio = document.querySelector("#player-audio");
+  const bar = document.querySelector("#player");
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  if (bar) bar.hidden = true;
+}
+function listenState(mount) {
+  const protectedMount =
+    mount.listener_auth?.type && mount.listener_auth.type !== "none";
+  if (protectedMount)
+    return "Protected by signed links; the console cannot sign them.";
+  if (!mount.source && !mount.fallback) return "No source is connected.";
+  return "";
+}
+function listenControls(mount) {
+  const row = element("div", undefined, "row-actions");
+  const blocked = listenState(mount);
+  const copy = button("Copy URL", () => copyText(listenUrl(mount.path), copy));
+  copy.className = "button button-small";
+  copy.dataset.focus = "copy:" + mount.path;
+  const play = button("Play", () => playMount(mount));
+  play.className = "button button-small";
+  play.dataset.focus = "play:" + mount.path;
+  play.disabled = Boolean(blocked);
+  if (blocked) play.title = blocked;
+  row.append(copy, play);
+  return row;
+}
+
+// ---- listener history -----------------------------------------------------
+// One bar per bucket; taller than the page allows is impossible because heights
+// are percentages of the busiest bucket in view.
+function downsample(samples, buckets) {
+  if (samples.length <= buckets) return samples.slice();
+  const size = Math.ceil(samples.length / buckets);
+  const out = [];
+  for (let at = 0; at < samples.length; at += size) {
+    const group = samples.slice(at, at + size);
+    out.push({
+      at: group[0].at,
+      value: Math.max(...group.map((g) => g.value)),
+      starts: group.reduce((n, g) => n + g.starts, 0),
+    });
+  }
+  return out;
+}
+function rangeLabel(minutes) {
+  if (minutes >= 1440) return "24 hours";
+  if (minutes === 60) return "hour";
+  return minutes >= 60 ? minutes / 60 + " hours" : minutes + " minutes";
+}
+const agoLabel = (minutes) =>
+  (minutes === 60 ? "1 hour" : rangeLabel(minutes)) + " ago";
+async function history(mount) {
+  const key = (mount || "") + "|" + historyMinutes;
+  const hit = historyCache.get(key);
+  if (hit && Date.now() - hit.at < 10000) return hit.data;
+  try {
+    const data = await api(
+      "/ui/api/history?" +
+        (mount ? "mount=" + encodeURIComponent(mount) + "&" : "") +
+        "minutes=" +
+        historyMinutes,
+    );
+    if (historyCache.size > 16) historyCache.clear();
+    historyCache.set(key, { at: Date.now(), data });
+    return data;
+  } catch {
+    // History is a bonus: an older server or a vanished mount must not break the page.
+    return hit ? hit.data : null;
+  }
+}
+function historyChart(data) {
+  const figure = element("figure", undefined, "chart");
+  const recorded = data.minutes.map((m) => ({
+    at: m.start_ms,
+    value: m.peak_listeners,
+    starts: m.listener_starts,
+  }));
+  // The server only has minutes since it started (or since its first listener);
+  // pad the left so the time axis keeps its full width instead of stretching.
+  const lead = Math.max(0, data.window_minutes - recorded.length);
+  const first = recorded[0]?.at ?? Date.now();
+  const samples = Array.from({ length: lead }, (_, i) => ({
+    at: first - (lead - i) * 60000,
+    value: 0,
+    starts: 0,
+  })).concat(recorded);
+  const buckets = downsample(
+    samples,
+    data.window_minutes <= 60 ? 60 : data.window_minutes <= 360 ? 90 : 96,
+  );
+  const peak = Math.max(0, ...buckets.map((b) => b.value));
+  const label =
+    "Listeners over the last " +
+    rangeLabel(data.window_minutes) +
+    ". Peak " +
+    peak +
+    ", latest " +
+    (buckets.at(-1)?.value ?? 0) +
+    ".";
+  if (peak === 0) {
+    figure.append(
+      element(
+        "p",
+        "No listeners in the last " + rangeLabel(data.window_minutes) + ".",
+        "chart-empty",
+      ),
+    );
+  } else {
+    const bars = element("div", undefined, "bars");
+    bars.setAttribute("role", "img");
+    bars.setAttribute("aria-label", label);
+    for (const bucket of buckets) {
+      const bar = element("span", undefined, "bar");
+      bar.style.height =
+        Math.max(bucket.value ? 3 : 1, (bucket.value / peak) * 100) + "%";
+      bar.title =
+        bucket.value +
+        (bucket.value === 1 ? " listener" : " listeners") +
+        " · " +
+        new Date(bucket.at).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      bars.append(bar);
+    }
+    figure.append(bars);
+  }
+  const scale = element("div", undefined, "chart-scale");
+  scale.append(
+    element("span", agoLabel(data.window_minutes)),
+    element("span", "Peak " + peak),
+    element("span", "Now"),
+  );
+  figure.append(scale);
+  return figure;
+}
+function historyPanel(title, data) {
+  const panel = element("section", undefined, "panel");
+  const heading = element("div", undefined, "panel-heading");
+  const group = element("div", undefined, "segmented");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "Time range");
+  for (const [text, minutes] of [
+    ["1 h", 60],
+    ["6 h", 360],
+    ["24 h", 1440],
+  ]) {
+    const choice = button(text, () => {
+      historyMinutes = minutes;
+      revision++;
+      schedule(0);
+    });
+    choice.className = "";
+    choice.dataset.focus = "range:" + minutes;
+    choice.setAttribute("aria-pressed", String(historyMinutes === minutes));
+    group.append(choice);
+  }
+  heading.append(element("h2", title), group);
+  panel.append(heading, historyChart(data));
+  const stats = element("div", undefined, "chart-stats");
+  for (const [text, count] of [
+    ["Peak listeners (24 h)", data.peak_listeners_24h],
+    ["New listeners (24 h)", data.listener_starts_24h],
+    ["Unique listeners (24 h, estimated)", data.unique_listeners_estimate_24h],
+  ]) {
+    const stat = element("div", undefined, "chart-stat");
+    stat.append(element("strong", value(count)), element("span", text));
+    stats.append(stat);
+  }
+  panel.append(stats);
+  return panel;
+}
+// ---- overview "on air" list --------------------------------------------
+function onAirPanel(mounts) {
+  const panel = element("section", undefined, "panel");
+  const heading = element("div", undefined, "panel-heading");
+  heading.append(element("h2", "On air"));
+  panel.append(heading);
+  const live = mounts.filter((m) => m.source);
+  if (!live.length) {
+    panel.append(element("p", "No live sources right now.", "muted"));
+    return panel;
+  }
+  const list = element("ul", undefined, "on-air-list");
+  for (const m of live.slice(0, 8)) {
+    const item = element("li", undefined, "on-air-item");
+    const text = element("div");
+    const link = button(m.path, () => navigate("Mounts", m.path));
+    link.className = "text-button";
+    link.dataset.focus = "onair:" + m.path;
+    const title = nowPlaying(m);
+    text.append(
+      link,
+      element(
+        "div",
+        title || "No track title",
+        "on-air-title" + (title ? "" : " muted"),
+      ),
+      element("div", stationLine(m), "on-air-meta"),
+    );
+    item.append(
+      text,
+      element(
+        "span",
+        m.active_listeners +
+          (m.active_listeners === 1 ? " listener" : " listeners"),
+        "on-air-count",
+      ),
+    );
+    list.append(item);
+  }
+  panel.append(list);
+  if (live.length > 8)
+    panel.append(
+      element("p", live.length - 8 + " more on the Mounts page.", "hint"),
+    );
+  return panel;
+}
 async function render() {
   const view = element("div");
   if (mode === "public") {
@@ -395,9 +743,21 @@ async function render() {
     );
     return view;
   }
-  if (!csrf) csrf = (await api("/ui/session")).csrf;
+  if (!csrf) {
+    const session = await api("/ui/session");
+    csrf = session.csrf;
+    facts = {
+      public_url: session.public_url || null,
+      listen_port: Number(session.listen_port) || 0,
+      tls: Boolean(session.tls),
+    };
+  }
   if (page === "Overview") {
-    const s = await api("/ui/api/stats");
+    const [s, mounts, past] = await Promise.all([
+      api("/ui/api/stats"),
+      api("/ui/api/mounts"),
+      history(""),
+    ]);
     const status = element("div", undefined, "service-status");
     status.append(
       (() => {
@@ -436,7 +796,8 @@ async function render() {
       if (context) metric.append(element("p", context, "muted"));
       metrics.append(metric);
     }
-    view.append(metrics);
+    view.append(metrics, onAirPanel(mounts));
+    if (past) view.append(historyPanel("Listeners", past));
     const groups = element("div", undefined, "overview-groups");
     for (const [title, description, data] of [
       [
@@ -504,6 +865,54 @@ async function render() {
           ),
         );
       view.append(heading);
+      const playing = element("section", undefined, "now-playing");
+      const text = element("div");
+      const track = nowPlaying(m);
+      text.append(
+        element("p", "Now playing", "eyebrow"),
+        element(
+          "p",
+          m.source ? track || "No track title" : "Nothing on air",
+          "now-playing-title" + (track ? "" : " is-idle"),
+        ),
+        element("p", stationLine(m) || "No source connected", "muted"),
+      );
+      playing.append(text);
+      view.append(playing);
+      const listen = element("section", undefined, "listen-box");
+      listen.append(element("h2", "Listen"));
+      const row = element("div", undefined, "listen-row");
+      const url = element("input", undefined, "input");
+      url.readOnly = true;
+      url.value = listenUrl(m.path);
+      url.id = "listen-url";
+      url.dataset.focus = "listen-url";
+      url.setAttribute("aria-label", "Listen URL");
+      url.addEventListener("focus", () => url.select());
+      const copy = button("Copy URL", () => copyText(url.value, copy, url));
+      copy.className = "button button-small";
+      copy.dataset.focus = "copy:" + m.path;
+      const play = button("Play", () => playMount(m));
+      play.className = "button button-small";
+      play.dataset.focus = "play:" + m.path;
+      const why = listenState(m);
+      play.disabled = Boolean(why);
+      if (why) play.title = why;
+      row.append(url, copy, play);
+      listen.append(row);
+      listen.append(
+        element(
+          "p",
+          why ||
+            (facts.public_url
+              ? "Using the public address from the server configuration."
+              : "Address guessed from this page. Behind a proxy or a different domain, set public_url in [ui] so these links are right."),
+          "hint",
+        ),
+      );
+      view.append(listen);
+      const past = await history(m.path);
+      if (past) view.append(historyPanel("Listeners on this mount", past));
       const groups = element("div", undefined, "detail-groups");
       groups.append(
         section(
@@ -518,7 +927,7 @@ async function render() {
                 "Sample rate (Hz)": m.source.sample_rate_hz,
                 Channels: m.source.channels,
                 "Bits per sample": m.source.bits_per_sample,
-                Track: m.source.track,
+                Track: nowPlaying(m) || "—",
               }
             : { Connection: "No active source" },
         ),
@@ -563,10 +972,20 @@ async function render() {
               (m) => {
                 const link = button(m.path, () => navigate("Mounts", m.path));
                 link.className = "text-button";
-                return stack(link, m.last_source_disconnect_reason);
+                return stack(link, listenControls(m));
               },
             ],
-            ["State", (m) => stateText(m.state)],
+            [
+              "State",
+              (m) =>
+                stack(
+                  stateText(m.state),
+                  m.last_source_disconnect_reason
+                    ? "Last ended: " +
+                        m.last_source_disconnect_reason.replaceAll("_", " ")
+                    : "",
+                ),
+            ],
             [
               "Source",
               (m) =>
@@ -574,6 +993,11 @@ async function render() {
                   m.relay ? "Relay" : m.source ? "Push" : "—",
                   m.source?.codec,
                 ),
+            ],
+            [
+              "Now playing",
+              (m) =>
+                stack(nowPlaying(m) || "—", m.source ? stationLine(m) : ""),
             ],
             ["Listeners", (m) => m.active_listeners],
             ["Source age", (m) => age(m.source?.age_ms)],
@@ -589,9 +1013,13 @@ async function render() {
           ],
           mounts,
           (m) =>
-            [m.path, m.state, m.source?.codec, m.relay ? "relay" : "push"].join(
-              " ",
-            ),
+            [
+              m.path,
+              m.state,
+              m.source?.codec,
+              m.relay ? "relay" : "push",
+              nowPlaying(m),
+            ].join(" "),
           "No mounts configured.",
         ),
       );
@@ -942,6 +1370,8 @@ async function refresh() {
     schedule(revision === current ? 3000 : 0);
   }
 }
+applyTheme(readTheme());
+document.querySelector("#theme")?.addEventListener("click", cycleTheme);
 if (mode === "login") {
   document.querySelector("#login").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -963,6 +1393,15 @@ if (mode === "login") {
 } else {
   for (const tab of document.querySelectorAll("[data-page]"))
     tab.addEventListener("click", () => navigate(tab.dataset.page));
+  document
+    .querySelector("#player-close")
+    ?.addEventListener("click", stopPlayer);
+  document.querySelector("#player-audio")?.addEventListener("error", () => {
+    const error = document.querySelector("#player-error");
+    if (error && document.querySelector("#player-audio").getAttribute("src"))
+      error.textContent =
+        "Playback failed. The stream may be offline, protected, or in a format this browser cannot play.";
+  });
   document.querySelector("#logout")?.addEventListener("click", async () => {
     if (busy) return;
     setBusy(true);

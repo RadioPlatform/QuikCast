@@ -13,6 +13,8 @@ export default [
           "fetch",
           "AbortSignal",
           "location",
+          "localStorage",
+          "navigator",
           "confirm",
           "setTimeout",
           "clearTimeout",

@@ -46,6 +46,7 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 # password_file = "secrets/ui-password"
 # secure_cookie = true # Required behind HTTPS in production.
 # public_mounts = ["/radio.mp3"]
+# public_url = "https://radio.example.com" # used for the console's copy-URL and test-play links
 
 # Listener restrictions; see the listener-access operator guide.
 # [access]

@@ -29,17 +29,45 @@ Sign-in cookies are marked `Secure` by default, so browsers only send them over 
 
 ## What you can see and do
 
-The private console has pages for:
+**Overview** shows the server at a glance:
 
-- **Overview**: server state, uptime, sources, listeners.
-- **Mounts**: every stream with its format, source and listener count, and a detail page for each.
-- **Relays** and **HLS**: the state of your relays and HLS streams.
-- **Listeners**: who is connected to a mount, 100 at a time.
-- **System**: limits and server details.
+- Live sources, listeners, relays and HLS streams.
+- **On air**: every live mount with its current track title, station name and listener count.
+- **Listeners**: a chart of the last hour, 6 hours or 24 hours, with the 24-hour peak, new listeners and an estimate of unique listeners. The numbers come from the same in-memory [listener history](/guide/monitoring#listener-history) as the API, so they reset when Quikcast restarts.
 
-Actions available (each asks for confirmation): disconnect a source, disconnect one listener, reconnect a relay, and start a graceful drain of the server. Configuration changes, passwords and HLS publishing are not available in the console on purpose.
+**Mounts** lists every stream with its status, **now playing** title, listener count, traffic and fallback. Each row has **Copy URL** and **Play** buttons. Open a mount for its detail page:
 
-The page refreshes every three seconds while visible.
+- **Now playing**: the track title and the station's name, genre and bitrate as the encoder sent them.
+- **Listen**: the stream address, a **Copy URL** button and a **Play** button.
+- A **listener chart** for that mount alone.
+- Source, delivery and capacity details, and a **Disconnect source** action.
+
+**Relays**, **HLS** and **Listeners** show the state of those parts and who is connected, 100 listeners at a time. **System** shows server details and the **Drain server** action.
+
+Actions (each asks for confirmation): disconnect a source, disconnect one listener, reconnect a relay, and drain the server. Configuration changes, passwords and HLS publishing are not in the console on purpose.
+
+The page refreshes every three seconds while it is visible. Your choices (time range, theme, filters) stay put when it does.
+
+### Test-play a stream
+
+**Play** opens a small player bar at the bottom of the console, so you can check that a stream really works without leaving the page. The bar keeps playing while you move between pages; press **Stop** to close it.
+
+- The audio comes straight from your public listener to your browser. The browser must be able to play the format (Ogg and FLAC support varies; MP3 and AAC are safest).
+- Your own browser counts as a listener, so it appears in the listener lists and counts, and your [access rules](/guide/access-control) apply to it.
+- Streams protected by [signed links](/guide/signed-urls) cannot be played this way (the console does not hold your signing key), and a mount with no source (and no fallback) has nothing to play. The button is disabled and its tooltip says why.
+
+### Copy the right address
+
+The console works out the public address from the page you are viewing and the port in `listen`. Behind a reverse proxy, a CDN or a different domain that guess is wrong, so tell it the real address:
+
+```toml
+[ui]
+public_url = "https://radio.example.com"
+```
+
+### Dark mode
+
+The **theme** button above Log out cycles **Auto**, **Light** and **Dark**. Auto follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
 
 ## Public status page
 

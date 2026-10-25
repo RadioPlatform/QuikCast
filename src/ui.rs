@@ -93,12 +93,39 @@ fn valid_password(bytes: &[u8]) -> bool {
     let first = chars.next();
     !chars.all(|c| Some(c) == first)
 }
+/// Validates `ui.public_url`: an http(s) origin only, normalized without a trailing slash.
+fn public_url(value: &str) -> Result<String, Error> {
+    let invalid = || {
+        Error::Configuration(
+            "ui.public_url must be an http or https origin such as https://radio.example.com",
+        )
+    };
+    if value.is_empty() || value.len() > 256 || value.bytes().any(|b| !b.is_ascii_graphic()) {
+        return Err(invalid());
+    }
+    let uri: http::Uri = value.parse().map_err(|_| invalid())?;
+    let authority = uri.authority().ok_or_else(invalid)?;
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || authority.as_str().contains('@')
+        || uri.query().is_some()
+        || !matches!(uri.path(), "" | "/")
+        || value.contains(['#', '?'])
+    {
+        return Err(invalid());
+    }
+    Ok(format!(
+        "{}://{}",
+        uri.scheme_str().ok_or_else(invalid)?,
+        authority.as_str()
+    ))
+}
 pub(crate) struct Console {
     mode: UiMode,
     username: String,
     password: [u8; 32],
     secure: bool,
     public_mounts: Vec<String>,
+    public_url: Option<String>,
     sessions: Mutex<Sessions>,
     login_throttle: Mutex<LoginThrottle>,
     login_bodies: tokio::sync::Semaphore,
@@ -125,6 +152,7 @@ impl Console {
                 "ui.public_mounts must name existing mounts",
             ));
         }
+        let public_url = config.public_url.as_deref().map(public_url).transpose()?;
         let mut password = [0; 32];
         if config.mode == UiMode::Private {
             if config.username.is_empty()
@@ -153,6 +181,7 @@ impl Console {
             && bool::from(old.password.ct_eq(&password))
             && old.secure == config.secure_cookie
             && old.public_mounts == config.public_mounts
+            && old.public_url == public_url
         {
             return Ok(Some(old.clone()));
         }
@@ -162,6 +191,7 @@ impl Console {
             password,
             secure: config.secure_cookie,
             public_mounts: config.public_mounts.clone(),
+            public_url,
             sessions: Mutex::new(Sessions {
                 entries: HashMap::new(),
             }),
@@ -235,6 +265,7 @@ impl Console {
         .map_err(|_| Error::StateUnavailable)
     }
 }
+const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src http: https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 fn response(
     status: StatusCode,
     body: impl Into<bytes::Bytes>,
@@ -393,14 +424,23 @@ async fn inner(
         }
         "/ui/status" if get => return status(ui, runtime),
         "/ui" if get => {
-            let html = if ui.mode == UiMode::Public {
-                include_bytes!("../ui/public.html").as_slice()
+            let (html, console) = if ui.mode == UiMode::Public {
+                (include_bytes!("../ui/public.html").as_slice(), false)
             } else if ui.session(head).is_some() {
-                include_bytes!("../ui/operator.html").as_slice()
+                (include_bytes!("../ui/operator.html").as_slice(), true)
             } else {
-                include_bytes!("../ui/login.html").as_slice()
+                (include_bytes!("../ui/login.html").as_slice(), false)
             };
-            return Ok(response(StatusCode::OK, html, "text/html; charset=utf-8"));
+            let mut page = response(StatusCode::OK, html, "text/html; charset=utf-8");
+            if console {
+                // Only the signed-in console may play audio, and only after the
+                // operator presses play. Audio elements cannot run code or read data.
+                page.headers_mut().insert(
+                    "content-security-policy",
+                    HeaderValue::from_static(CONSOLE_CSP),
+                );
+            }
+            return Ok(page);
         }
         "/ui/login" if ui.mode == UiMode::Private && head.method == Method::POST => {
             if !browser_request(head)
@@ -472,7 +512,12 @@ async fn inner(
         return Ok(error(StatusCode::UNAUTHORIZED, "Session expired"));
     };
     if head.path == "/ui/session" && get {
-        return json(&serde_json::json!({"csrf":csrf}));
+        return json(&serde_json::json!({
+            "csrf": csrf,
+            "public_url": ui.public_url,
+            "listen_port": runtime.static_config.listen_port(),
+            "tls": config.tls.is_some(),
+        }));
     }
     if !get
         && (!browser_request(head)
@@ -505,6 +550,7 @@ async fn inner(
                 "/relays",
                 "/hls",
                 "/listeners",
+                "/history",
             ]
             .contains(&path)
                 || ["/mounts/", "/hls/"].iter().any(|p| path.starts_with(p)));

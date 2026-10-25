@@ -641,6 +641,9 @@ pub struct UiConfig {
     pub secure_cookie: bool,
     /// Explicit disclosure consent for mount identifiers on the public status page.
     pub public_mounts: Vec<String>,
+    /// Externally visible address of the streaming listener (for example
+    /// `https://radio.example.com`), used for the console's copy and play links.
+    pub public_url: Option<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -657,6 +660,7 @@ impl Default for UiConfig {
             password_file: None,
             secure_cookie: true,
             public_mounts: Vec::new(),
+            public_url: None,
         }
     }
 }

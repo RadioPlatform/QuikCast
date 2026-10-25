@@ -10,6 +10,7 @@ function harness(mode = "public") {
       this.events = {};
       this.children = [];
       this.dataset = {};
+      this.style = {};
       this._text = "";
       this.classList = { add() {} };
     }
@@ -80,8 +81,11 @@ function harness(mode = "public") {
   let maxActive = 0;
   let pending;
   let redirect;
+  const storage = new Map();
+  const copied = [];
   const document = {
-    body: { dataset: { mode } },
+    body: { dataset: { mode }, append() {} },
+    documentElement: { dataset: {} },
     hidden: false,
     querySelector: (id) => nodes[id] || null,
     querySelectorAll: () => [],
@@ -100,6 +104,21 @@ function harness(mode = "public") {
     location: {
       replace: (path) => {
         redirect = path;
+      },
+      origin: "http://127.0.0.1:9090",
+      hostname: "127.0.0.1",
+      port: "9090",
+      protocol: "http:",
+    },
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+    },
+    navigator: {
+      clipboard: {
+        writeText: async (text) => {
+          copied.push(text);
+        },
       },
     },
     setTimeout: (action) => {
@@ -130,6 +149,8 @@ function harness(mode = "public") {
     complete: (response) => pending(response),
     counts: () => ({ requests, active, maxActive }),
     redirect: () => redirect,
+    storage,
+    copied,
   };
 }
 const good = {
@@ -428,4 +449,305 @@ test("selected HLS rendition remains selected after polling with exact object co
     .querySelectorAll("button")
     .find((node) => node.textContent === "radio");
   assert.equal(stream["aria-pressed"], "true");
+});
+
+test("history downsampling keeps the busiest minute and sums new listeners", () => {
+  const h = harness("private");
+  const samples = Array.from({ length: 10 }, (_, i) => ({
+    at: i,
+    value: i === 7 ? 40 : i,
+    starts: 1,
+  }));
+  const out = h.context.downsample(samples, 5);
+  assert.equal(out.length, 5);
+  // Arrays from the vm context have a different prototype; compare plain copies.
+  assert.deepEqual([...out.map((o) => o.value)], [1, 3, 5, 40, 9]);
+  assert.deepEqual([...out.map((o) => o.starts)], [2, 2, 2, 2, 2]);
+  assert.equal(h.context.downsample(samples, 20).length, 10);
+});
+test("listen address comes from public_url, else the listen port, never a guess of the admin port", () => {
+  const h = harness("private");
+  const admin = {
+    origin: "http://127.0.0.1:9090",
+    hostname: "127.0.0.1",
+    port: "9090",
+    protocol: "http:",
+  };
+  const base = (facts, here = admin) => h.context.publicBase(facts, here);
+  assert.equal(
+    base({ public_url: "https://radio.example.com", listen_port: 8000 }),
+    "https://radio.example.com",
+  );
+  assert.equal(
+    base({ listen_port: 8000, tls: false }),
+    "http://127.0.0.1:8000",
+  );
+  assert.equal(
+    base({ listen_port: 8443, tls: true }),
+    "https://127.0.0.1:8443",
+  );
+  assert.equal(base({ listen_port: 443, tls: true }), "https://127.0.0.1");
+  assert.equal(base({ listen_port: 80, tls: false }), "http://127.0.0.1");
+  // Console opened on the public listener itself: same origin.
+  const pub = {
+    origin: "https://radio.example.com",
+    hostname: "radio.example.com",
+    port: "",
+    protocol: "https:",
+  };
+  assert.equal(
+    base({ listen_port: 443, tls: true }, pub),
+    "https://radio.example.com",
+  );
+  assert.equal(
+    base({ listen_port: 8000, tls: false }, { ...admin, hostname: "[::1]" }),
+    "http://[::1]:8000",
+  );
+});
+test("now playing text prefers the track title and describes the station", () => {
+  const h = harness("private");
+  const mount = {
+    source: {
+      codec: "aac-adts",
+      track: { revision: 3, title: "  Artist - Song  " },
+      source_metadata: {
+        name: "Night Radio",
+        genre: "Jazz",
+        declared_bitrate_kbps: 128,
+      },
+    },
+  };
+  assert.equal(h.context.nowPlaying(mount), "  Artist - Song  ");
+  assert.equal(
+    h.context.stationLine(mount),
+    "Night Radio · Jazz · 128 kbit/s · aac-adts",
+  );
+  assert.equal(
+    h.context.nowPlaying({ source: { track: { title: "   " } } }),
+    "",
+  );
+  assert.equal(h.context.nowPlaying({ source: null }), "");
+  assert.equal(h.context.stationLine({ source: null }), "");
+});
+test("theme choice applies to the page, persists, and survives blocked storage", () => {
+  const h = harness("private");
+  assert.equal(h.document.documentElement.dataset.theme, undefined);
+  h.context.applyTheme("dark");
+  assert.equal(h.document.documentElement.dataset.theme, "dark");
+  h.context.applyTheme("auto");
+  assert.equal(h.document.documentElement.dataset.theme, undefined);
+  h.context.applyTheme("sepia"); // unknown values fall back to automatic
+  assert.equal(h.document.documentElement.dataset.theme, undefined);
+  h.context.cycleTheme();
+  assert.equal(h.document.documentElement.dataset.theme, "light");
+  assert.equal(h.storage.get("quikcast-theme"), "light");
+  h.context.cycleTheme();
+  assert.equal(h.document.documentElement.dataset.theme, "dark");
+  h.context.cycleTheme();
+  assert.equal(h.document.documentElement.dataset.theme, undefined);
+  assert.equal(h.storage.get("quikcast-theme"), "auto");
+  // A throwing storage must never break the toggle.
+  vm.runInContext(
+    "localStorage.getItem = () => { throw new Error('blocked'); }; localStorage.setItem = () => { throw new Error('blocked'); };",
+    h.context,
+  );
+  assert.equal(h.context.readTheme(), "auto");
+  h.context.cycleTheme();
+  assert.equal(h.document.documentElement.dataset.theme, "light");
+});
+const statsRow = {
+  state: "accepting",
+  uptime_ms: 5000,
+  active_sources: 1,
+  configured_mounts: 2,
+  active_listeners: 4,
+  relays: { connected: 0, configured: 0, backoff: 0 },
+  hls: { stream_count: 0, rendition_count: 0, object_count: 0 },
+  bytes_ingested_total: 10,
+  bytes_served_total: 20,
+};
+const historyRow = (minutes, peak) => ({
+  mount: null,
+  window_minutes: minutes,
+  retention_minutes: 1440,
+  peak_listeners_24h: 41,
+  listener_starts_24h: 318,
+  unique_listeners_estimate_24h: 207,
+  minutes: Array.from({ length: minutes }, (_, i) => ({
+    start_ms: 1790000000000 + i * 60000,
+    peak_listeners: i % 5 === 0 ? peak : 1,
+    listener_starts: 1,
+  })),
+  hours: [],
+});
+test("overview lists what is on air and charts listener history with exact stats", async () => {
+  const h = harness("private");
+  const live = {
+    ...mountRows[0],
+    active_listeners: 12,
+    source: {
+      codec: "mp3",
+      age_ms: 1000,
+      track: { revision: 1, title: "Daft Punk - Digital Love" },
+      source_metadata: { name: "Night Radio" },
+    },
+  };
+  routes(h, {
+    "/ui/api/stats": statsRow,
+    "/ui/api/mounts": [live, mountRows[1]],
+    "/ui/api/history?minutes=60": historyRow(60, 12),
+  });
+  await vm.runInContext("refresh()", h.context);
+  const text = h.nodes["#content"].textContent;
+  assert.match(text, /On air/);
+  assert.match(text, /Daft Punk - Digital Love/);
+  assert.match(text, /12 listeners/);
+  assert.match(text, /41Peak listeners \(24 h\)/);
+  assert.match(text, /318New listeners \(24 h\)/);
+  assert.match(text, /207Unique listeners \(24 h, estimated\)/);
+  assert.match(text, /Listeners.*1 h6 h24 h.*hour ago/);
+  assert.equal(h.nodes["#content"].querySelectorAll(".bar").length, 60);
+  // Offline mounts are not "on air".
+  assert.doesNotMatch(text, /\/jazz.*listeners/);
+});
+test("history range buttons refetch a longer window and downsample the bars", async () => {
+  const h = harness("private");
+  routes(h, {
+    "/ui/api/stats": statsRow,
+    "/ui/api/mounts": mountRows,
+    "/ui/api/history?minutes=60": historyRow(60, 5),
+    "/ui/api/history?minutes=1440": historyRow(1440, 9),
+  });
+  await vm.runInContext("refresh()", h.context);
+  const day = h.nodes["#content"]
+    .querySelectorAll("button")
+    .find((node) => node.textContent === "24 h");
+  assert.equal(day["aria-pressed"], "false");
+  day.events.click();
+  await vm.runInContext("refresh()", h.context);
+  assert.equal(h.context.routeLog.at(-1), "/ui/api/history?minutes=1440");
+  assert.equal(h.nodes["#content"].querySelectorAll(".bar").length, 96);
+  const pressed = h.nodes["#content"]
+    .querySelectorAll("button")
+    .filter((node) => node["aria-pressed"] === "true");
+  assert.deepEqual(
+    pressed.map((node) => node.textContent),
+    ["24 h"],
+  );
+});
+test("a young server still draws the full time axis, padded on the left", async () => {
+  const h = harness("private");
+  routes(h, {
+    "/ui/api/stats": statsRow,
+    "/ui/api/mounts": mountRows,
+    "/ui/api/history?minutes=60": historyRow(5, 7),
+  });
+  vm.runInContext("historyMinutes = 60", h.context);
+  const data = historyRow(5, 7);
+  data.window_minutes = 60;
+  h.context.routeValues["/ui/api/history?minutes=60"] = data;
+  await vm.runInContext("refresh()", h.context);
+  const bars = h.nodes["#content"].querySelectorAll(".bar");
+  assert.equal(bars.length, 60);
+  assert.equal(bars[0].style.height, "1%");
+  assert.equal(bars.at(-5).style.height, "100%");
+  assert.match(h.nodes["#content"].textContent, /1 hour ago/);
+});
+test("an unavailable history endpoint never breaks the overview", async () => {
+  const h = harness("private");
+  routes(h, { "/ui/api/stats": statsRow, "/ui/api/mounts": mountRows });
+  await vm.runInContext("refresh()", h.context);
+  assert.match(h.nodes["#content"].textContent, /Live sources/);
+  assert.equal(h.nodes["#error"].textContent, "");
+  assert.equal(h.nodes["#content"].querySelectorAll(".bar").length, 0);
+});
+test("mount detail shows now playing, a copyable listen URL and a test player", async () => {
+  const h = harness("private");
+  const mount = {
+    path: "/radio",
+    state: "live",
+    fallback: null,
+    listener_auth: { type: "none" },
+    source: {
+      state: "streaming",
+      codec: "mp3",
+      age_ms: 5000,
+      track: { revision: 2, title: "Aphex Twin - Xtal" },
+      source_metadata: {
+        name: "Night Radio",
+        genre: "Ambient",
+        declared_bitrate_kbps: 192,
+      },
+    },
+    bytes_ingested: 1,
+    bytes_served: 2,
+    active_listeners: 3,
+  };
+  routes(h, {
+    "/ui/api/mounts/radio": mount,
+    "/ui/api/history?mount=%2Fradio&minutes=60": historyRow(60, 3),
+  });
+  vm.runInContext(
+    'page = "Mounts"; mountDetail = "/radio"; facts = { public_url: "https://radio.example.com", listen_port: 8000, tls: true };',
+    h.context,
+  );
+  await vm.runInContext("refresh()", h.context);
+  const content = h.nodes["#content"];
+  assert.match(content.textContent, /Now playing/);
+  assert.match(content.textContent, /Aphex Twin - Xtal/);
+  assert.match(
+    content.textContent,
+    /Night Radio · Ambient · 192 kbit\/s · mp3/,
+  );
+  assert.match(
+    content.textContent,
+    /Using the public address from the server configuration/,
+  );
+  const input = content.querySelectorAll("input")[0];
+  assert.equal(input.value, "https://radio.example.com/radio");
+  assert.equal(input.readOnly, true);
+  const copy = content
+    .querySelectorAll("button")
+    .find((n) => n.textContent === "Copy URL");
+  await copy.events.click();
+  assert.deepEqual(h.copied, ["https://radio.example.com/radio"]);
+  const play = content
+    .querySelectorAll("button")
+    .find((n) => n.textContent === "Play");
+  assert.equal(play.disabled, false);
+  assert.equal(content.querySelectorAll(".bar").length, 60);
+});
+test("protected and offline mounts cannot be test-played and say why", async () => {
+  const h = harness("private");
+  const mounts = [
+    { ...mountRows[0], listener_auth: { type: "signed_url" } },
+    { ...mountRows[1], listener_auth: { type: "none" } },
+    { ...mountRows[0], path: "/ok", listener_auth: { type: "none" } },
+    {
+      ...mountRows[1],
+      path: "/backup-covered",
+      fallback: "/ok",
+      listener_auth: { type: "none" },
+    },
+  ];
+  routes(h, { "/ui/api/mounts": mounts });
+  vm.runInContext('page = "Mounts"', h.context);
+  await vm.runInContext("refresh()", h.context);
+  const plays = h.nodes["#content"]
+    .querySelectorAll("button")
+    .filter((n) => n.textContent === "Play");
+  assert.deepEqual(
+    plays.map((n) => n.disabled),
+    [true, true, false, false],
+  );
+  assert.match(plays[0].title, /signed links/);
+  assert.match(plays[1].title, /No source/);
+  assert.equal(
+    h.context.listenState({
+      source: null,
+      fallback: null,
+      listener_auth: { type: "none" },
+    }),
+    "No source is connected.",
+  );
 });

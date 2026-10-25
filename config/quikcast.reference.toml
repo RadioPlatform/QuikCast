@@ -56,6 +56,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # password_file = "secrets/ui-password"
 # secure_cookie = true          # keep true behind HTTPS
 # public_mounts = ["/radio.mp3"] # mount names a public status page may disclose
+# public_url = "https://radio.example.com" # address for the console's copy-URL and test-play links
 
 # ---------------------------------------------------------------------------
 # Capacity limits                                             (restart)
