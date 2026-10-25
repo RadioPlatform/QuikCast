@@ -25,7 +25,6 @@ export default withMermaid(defineConfig({
     nav: [
       { text: 'Guide', link: '/guide/introduction', activeMatch: '/guide/' },
       { text: 'Reference', link: '/reference/configuration', activeMatch: '/reference/' },
-      { text: 'Contributing', link: '/contributing/architecture', activeMatch: '/contributing/' },
       { text: 'Releases', link: 'https://github.com/RadioPlatform/QuikCast/releases' },
     ],
     sidebar: {
@@ -80,24 +79,9 @@ export default withMermaid(defineConfig({
           ],
         },
       ],
-      '/contributing/': [
-        {
-          text: 'Contributing',
-          items: [
-            { text: 'Architecture', link: '/contributing/architecture' },
-            { text: 'Development', link: '/contributing/development' },
-            { text: 'Writing docs', link: '/contributing/documentation' },
-          ],
-        },
-      ],
     },
-    socialLinks: [{ icon: 'github', link: 'https://github.com/RadioPlatform/QuikCast' }],
     search: { provider: 'local' },
     outline: { level: [2, 3], label: 'On this page' },
-    editLink: {
-      pattern: 'https://github.com/RadioPlatform/QuikCast/edit/main/docs/:path',
-      text: 'Edit this page on GitHub',
-    },
     footer: {
       message: 'Documentation for Quikcast.',
       copyright: 'Examples use placeholder hostnames and credentials. Never reuse them.',

@@ -1,6 +1,6 @@
 # Install
 
-Pick whichever way suits you. All three give you the same single program, `quikcast`. The operator console and the country database are built in, so there is nothing else to install.
+Pick whichever way suits you. Both give you the same single program, `quikcast`. The operator console and the country database are built in, so there is nothing else to install.
 
 ## Download a release (recommended)
 
@@ -39,18 +39,6 @@ docker compose exec quikcast curl -fsS http://127.0.0.1:9090/health/live
 ```
 
 Inside Docker the config must set `listen = "0.0.0.0:8000"`, which `config/quikcast.docker.toml` already does. More on running containers in the [production checklist](/guide/production).
-
-## Build from source
-
-You need a recent stable [Rust toolchain](https://rustup.rs/).
-
-```sh
-git clone https://github.com/RadioPlatform/QuikCast.git
-cd QuikCast
-cargo build --release --locked
-```
-
-The program is `target/release/quikcast`. You do not need Node.js or Python to build or run Quikcast.
 
 ## Check your install
 
