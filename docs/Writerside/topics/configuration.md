@@ -48,7 +48,11 @@ QUIKCAST_CONFIG=secrets/dev/quikcast.toml ./target/debug/quikcast
 
 An explicit `--config PATH` takes precedence over `QUIKCAST_CONFIG`. There is no implicit search for `quikcast.toml`: supply the flag or environment variable. The configuration filename is arbitrary.
 
-The only daemon command-line option is `--config PATH`. Extra arguments reject startup. There is no `--check-config`, `--mount`, `--port`, reload command, or built-in operator CLI. To check acceptance, start an isolated instance using unused bindings and disposable credentials; successful startup and readiness establish that configuration acceptance completed. A port-zero binding is useful for automated checks, not a stable player URL.
+The daemon accepts `--config PATH` and `--check` (alias: the `check-config` word). Extra arguments reject startup. `--check` runs the full startup validation: it parses the file, reads every secret, IP list, TLS certificate and country database, and prepares all policies, then prints `configuration ok` and exits `0` without binding any socket. On failure it prints the same diagnostic as startup and exits `1`. Run it in CI or before sending SIGHUP. There is no `--mount`, `--port`, reload command, or built-in operator CLI.
+
+```sh
+./target/debug/quikcast --config secrets/dev/quikcast.toml --check
+```
 
 To override only logging:
 
@@ -219,13 +223,33 @@ ips = ["127.0.0.1", "10.0.0.0/8", "2001:db8::1", "2001:db8::/32"]
 providers = ["cloudflare"]
 ```
 
-Only `ips` and `providers` are accepted in this table. Unknown providers fail with an indexed diagnostic. Repeated providers and equivalent manual networks are deduplicated during preparation; manual/provider overlap is allowed and retains provider identity.
+Only `ips`, `providers` and `proxy_protocol` are accepted in this table. Unknown providers fail with an indexed diagnostic. Repeated providers and equivalent manual networks are deduplicated during preparation; manual/provider overlap is allowed and retains provider identity.
+
+`proxy_protocol = true` makes the public listener expect a [PROXY protocol](https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt) v1 or v2 header at the start of every connection, before TLS and HTTP. Use it behind a layer-4 load balancer (HAProxy, nginx `stream`, AWS NLB) that cannot add `X-Forwarded-For`. It requires `ips` or `providers`: only peers matching them may send the header, and connections from any other peer are closed without a response. The client address in the header replaces the socket peer for access rules, GeoIP, statistics and logs. `LOCAL` and `UNKNOWN` headers (health checks) keep the socket peer. A missing or malformed header closes the connection. The admin listener never uses PROXY protocol. Changing `proxy_protocol` applies on SIGHUP to new connections.
+
+```toml
+[trusted_proxies]
+ips = ["10.0.0.0/8"]
+proxy_protocol = true
+```
 
 Cloudflare's official [IPv4 ranges](https://www.cloudflare.com/ips-v4) and [IPv6 ranges](https://www.cloudflare.com/ips-v6) are bundled with Quikcast (15 IPv4 and 7 IPv6 ranges, verified 2026-10-10). There is no HTTP fetch at build, startup, runtime, or reload. Future releases can manually update the bundled ranges.
 
 For a direct peer independently matched to the enabled Cloudflare provider, one valid plain IP in `CF-Connecting-IP` takes precedence, followed by the existing trusted `X-Forwarded-For` logic, then the socket peer. Duplicate, malformed, comma-separated, hostname or port-bearing Cloudflare values are ignored safely. Spoofed Cloudflare headers from untrusted clients are ignored. A manual entry alone never grants Cloudflare header authority, even if its address belongs to Cloudflare.
 
 For Cloudflare → HAProxy → Quikcast, trust HAProxy via `ips` and configure it to forward a correct `X-Forwarded-For` chain. The enabled provider can match Cloudflare hops during the existing chain walk, but `CF-Connecting-IP` forwarded through HAProxy is not authoritative: only a direct Cloudflare transport peer qualifies. Only trust actual controlled peers; this changes the shared client identity used by ACLs, GeoIP, inspection, statistics and logs. It does not grant credentials or bypass limits.
+
+### `tls`
+
+Default: disabled; the public listener speaks plain HTTP and an external proxy terminates TLS. Add a `[tls]` table to serve HTTPS directly on `listen`:
+
+```toml
+[tls]
+cert_file = "secrets/tls/fullchain.pem" # PEM chain, leaf first, at most 8 certificates
+key_file = "secrets/tls/privkey.pem"    # PEM private key (PKCS#8, PKCS#1 or SEC1)
+```
+
+Paths resolve relative to the configuration file. Files are read when the configuration is prepared, so a missing, oversized (certificate chain 256 KiB, key 64 KiB), malformed or mismatched pair fails startup or a SIGHUP reload while the previous certificate stays active. A successful SIGHUP swaps the certificate for new connections without dropping existing listeners, so certificate renewals need no restart. Enabling or disabling `[tls]` requires a restart. Only the public listener uses TLS; `admin_listen` stays plain and loopback. TLS 1.2 and 1.3 are offered with ALPN `http/1.1`. Plaintext requests to a TLS listener are closed without a response. The TLS handshake shares the `header_timeout_ms` deadline and the `max_handshakes` budget. Encoders and ICY clients must connect with `https://` (or TLS) to a TLS listener. Set `ui.secure_cookie = true` when the console is served over HTTPS.
 
 ## Credentials and secret files {id="credentials-and-secret-files"}
 

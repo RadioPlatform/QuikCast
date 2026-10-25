@@ -14,6 +14,7 @@ mod listener;
 mod media;
 mod mounts;
 mod protocol;
+mod proxy_protocol;
 mod ring;
 mod secrets;
 mod transport;
@@ -27,6 +28,8 @@ mod relay;
 
 mod access;
 
+mod history;
+
 mod reload;
 mod source_access;
 
@@ -34,4 +37,5 @@ mod listener_auth;
 
 mod ui;
 
+mod tls;
 mod trusted_proxies;

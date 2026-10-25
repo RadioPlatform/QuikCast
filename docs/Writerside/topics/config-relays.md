@@ -40,7 +40,7 @@ upstreams = [
 ]
 ```
 
-These snippets require a separately configured `/remote` mount with its own local credential. Secret paths, including structured-entry paths, resolve relative to the configuration file. Every selected entry uses an absolute **HTTP or HTTPS** continuous stream URL, at most **2,048 bytes**. Default ports are 80 and 443. Explicit port range is **1–65,535**. Hostname/IP syntax must pass the endpoint/TLS server-name validation; host length is at most 253 bytes. Bracket IPv6 URL literals correctly.
+These snippets require a separately configured `/remote` mount with its own local credential. Secret paths, including structured-entry paths, resolve relative to the configuration file. With `upstreams`, relay-level `username`/`secret_file` are the default credentials for entries that set neither; an entry that sets its own credentials overrides them. Every selected entry uses an absolute **HTTP or HTTPS** continuous stream URL, at most **2,048 bytes**. Default ports are 80 and 443. Explicit port range is **1–65,535**. Hostname/IP syntax must pass the endpoint/TLS server-name validation; host length is at most 253 bytes. Bracket IPv6 URL literals correctly.
 
 Queries are allowed when required by the upstream. Fragments, URL userinfo (`user:pass@host`), whitespace/non-ASCII graphic URL bytes, unsupported schemes and invalid ports reject. Supply upstream credentials separately. Upstream redirects need `max_redirects` below; otherwise configure the final stream URL. HLS playlist URLs are not continuous relay inputs.
 

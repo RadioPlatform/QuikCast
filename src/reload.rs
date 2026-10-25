@@ -35,6 +35,7 @@ pub(crate) struct Snapshot {
     pub routes: Routes,
     pub access: Access,
     pub trusted_proxies: TrustedProxies,
+    pub tls: Option<tokio_rustls::TlsAcceptor>,
     pub management: Option<Bearer>,
     pub ui: Option<Arc<crate::ui::Console>>,
     pub hls_credential: Option<Arc<Credential>>,
@@ -54,6 +55,7 @@ pub(crate) struct StaticConfig {
     limits: Limits,
     mounts: BTreeMap<String, Option<usize>>,
     hls: Option<crate::hls::HlsConfig>,
+    tls_enabled: bool,
 }
 impl StaticConfig {
     pub(crate) fn new(config: &Config) -> Self {
@@ -69,6 +71,7 @@ impl StaticConfig {
             management: _,
             ui: _,
             trusted_proxies: _,
+            tls,
             access: _,
         } = config;
         let mounts = mounts
@@ -127,6 +130,7 @@ impl StaticConfig {
             limits: limits.clone(),
             mounts,
             hls,
+            tls_enabled: tls.is_some(),
         }
     }
     pub(crate) fn log_filter(&self) -> &str {
@@ -146,6 +150,10 @@ impl StaticConfig {
             (
                 self.hls != candidate.hls,
                 "hls enablement/capacities/budgets",
+            ),
+            (
+                self.tls_enabled != candidate.tls_enabled,
+                "tls enablement (certificates themselves reload)",
             ),
         ] {
             if changed {
@@ -268,6 +276,7 @@ impl Snapshot {
             routes: Routes::new(&config.mounts, mounts)?,
             access,
             trusted_proxies: config.trusted_proxies.prepare()?,
+            tls: config.tls.as_ref().map(|t| t.acceptor()).transpose()?,
             management: config
                 .management
                 .as_ref()

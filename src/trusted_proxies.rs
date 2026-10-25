@@ -10,6 +10,7 @@ use std::net::IpAddr;
 pub struct TrustedProxiesConfig {
     pub ips: Vec<String>,
     pub providers: Vec<TrustedProxyProvider>,
+    pub proxy_protocol: bool,
 }
 
 // Require a table: Serde's derived struct visitor would also accept sequences.
@@ -31,11 +32,13 @@ impl<'de> Deserialize<'de> for TrustedProxiesConfig {
                     ips: Vec<String>,
                     #[serde(deserialize_with = "providers")]
                     providers: Vec<TrustedProxyProvider>,
+                    proxy_protocol: bool,
                 }
                 let table = Table::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
                 Ok(TrustedProxiesConfig {
                     ips: table.ips,
                     providers: table.providers,
+                    proxy_protocol: table.proxy_protocol,
                 })
             }
         }
@@ -64,13 +67,19 @@ fn providers<'de, D: Deserializer<'de>>(
 pub(crate) struct TrustedProxies {
     manual: Vec<Network>,
     cloudflare: Vec<Network>,
+    proxy_protocol: bool,
 }
 impl TrustedProxies {
+    /// Public-listener peers must be trusted proxies announcing the client with PROXY protocol.
+    pub(crate) fn proxy_protocol(&self) -> bool {
+        self.proxy_protocol
+    }
     #[cfg(test)]
     pub(crate) fn manual(manual: Vec<Network>) -> Self {
         Self {
             manual,
             cloudflare: Vec::new(),
+            proxy_protocol: false,
         }
     }
     pub(crate) fn contains(&self, ip: IpAddr) -> bool {
@@ -113,7 +122,17 @@ impl TrustedProxiesConfig {
         } else {
             Vec::new()
         };
-        Ok(TrustedProxies { manual, cloudflare })
+        if self.proxy_protocol && manual.is_empty() && cloudflare.is_empty() {
+            return Err(Error::validation(
+                "trusted_proxies.proxy_protocol",
+                "requires trusted_proxies.ips or providers naming the proxies that send it",
+            ));
+        }
+        Ok(TrustedProxies {
+            manual,
+            cloudflare,
+            proxy_protocol: self.proxy_protocol,
+        })
     }
 }
 
@@ -188,6 +207,20 @@ mod tests {
     }
 
     #[test]
+    fn proxy_protocol_requires_named_proxies() -> Result {
+        let config: crate::config::Config =
+            toml::from_str("[trusted_proxies]\nproxy_protocol=true")?;
+        assert!(config.trusted_proxies.prepare().is_err());
+        let config: crate::config::Config =
+            toml::from_str("[trusted_proxies]\nips=['10.0.0.0/8']\nproxy_protocol=true")?;
+        assert!(config.trusted_proxies.prepare()?.proxy_protocol());
+        let config: crate::config::Config =
+            toml::from_str("[trusted_proxies]\nips=['10.0.0.0/8']")?;
+        assert!(!config.trusted_proxies.prepare()?.proxy_protocol());
+        Ok(())
+    }
+
+    #[test]
     fn removed_syntax_and_unknown_provider_rejected() -> Result {
         for text in [
             "trusted_proxies=['127.0.0.1/32']",
@@ -249,6 +282,7 @@ mod tests {
         let config = TrustedProxiesConfig {
             ips: vec!["173.245.48.0/20".into(); 2],
             providers: vec![TrustedProxyProvider::Cloudflare; 2],
+            proxy_protocol: false,
         };
         let trusted = config.prepare()?;
         assert_eq!(trusted.manual.len(), 1);
@@ -279,6 +313,7 @@ mod tests {
         let trusted = TrustedProxiesConfig {
             ips: vec!["127.0.0.1".into(), "173.245.48.0/20".into()],
             providers: vec![TrustedProxyProvider::Cloudflare],
+            proxy_protocol: false,
         }
         .prepare()?;
         for peer in [

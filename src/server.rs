@@ -6,7 +6,7 @@ use crate::{
     metrics::Metrics,
     mounts::Mount,
     protocol::{self, Framing, Head},
-    transport::{PrefixIo, WriteProgress},
+    transport::{PrefixIo, Stream, WriteProgress},
 };
 use bytes::Bytes;
 use http::{
@@ -383,6 +383,58 @@ async fn handle(
         .active_handshakes
         .fetch_add(1, Ordering::Relaxed);
     let handshaking = HandshakeCount(runtime.metrics.clone());
+    let mut peer = peer;
+    if !admin {
+        let trusted = &runtime.config.load().trusted_proxies;
+        if trusted.proxy_protocol() {
+            // A listener expecting PROXY protocol never speaks HTTP to other peers.
+            if !trusted.contains(peer.ip()) {
+                runtime.metrics.rejected(&Error::Unauthorized);
+                return Ok(());
+            }
+            match timeout(
+                Duration::from_millis(runtime.limits.header_timeout_ms),
+                crate::proxy_protocol::read(&mut socket),
+            )
+            .await
+            {
+                Ok(Ok(Some(client))) => peer = client,
+                Ok(Ok(None)) => {}
+                Ok(Err(Error::ClientDisconnected)) => return Ok(()),
+                Ok(Err(error)) => {
+                    runtime.metrics.rejected(&error);
+                    return Ok(());
+                }
+                Err(_) => {
+                    runtime.metrics.rejected(&Error::HeaderTimeout);
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let mut socket = match runtime.config.load().tls.clone().filter(|_| !admin) {
+        Some(acceptor) => {
+            let accepted = tokio::select! {
+                biased;
+                _=runtime.shutdown.cancelled()=>return Ok(()),
+                result=timeout(Duration::from_millis(runtime.limits.header_timeout_ms),acceptor.accept(socket))=>result,
+            };
+            match accepted {
+                Ok(Ok(stream)) => Stream::Tls(Box::new(stream)),
+                Ok(Err(error)) => {
+                    // Plaintext, scanners and bad clients all land here; not an HTTP exchange.
+                    runtime.metrics.rejected(&Error::MalformedRequest);
+                    tracing::debug!(%error,remote_ip=%peer.ip(),"TLS handshake failed");
+                    return Ok(());
+                }
+                Err(_) => {
+                    runtime.metrics.rejected(&Error::HeaderTimeout);
+                    return Ok(());
+                }
+            }
+        }
+        None => Stream::Plain(socket),
+    };
     let mut preface = tokio::select! {
         biased;
         _=runtime.shutdown.cancelled()=>return Ok(()),

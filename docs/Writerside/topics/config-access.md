@@ -222,7 +222,7 @@ Listener ACLs do not apply to source ingest, `/api/metadata`, native management,
 
 ### Deduplication, bounds and inspection
 
-Each IP allow/deny list has its own **10,000-entry** ceiling, counting inline and file rules together; each UA allow/deny list has its own **256-entry** ceiling; each country allow/deny list has its own **249-entry** ceiling. Global and every mount are bounded independently. Limits count supplied entries **before deduplication**, so repeating a rule does not permit exceeding a list ceiling. Typed equivalent IP networks, identical UA rules and normalized country codes are deduplicated at startup. Overlapping networks remain separate. Each IP list file is additionally bounded to **1 MiB**.
+Each IP allow/deny list has its own **10,000-entry** ceiling, counting inline and file rules together; each UA allow/deny list has its own **256-entry** ceiling; each country allow/deny list has its own **249-entry** ceiling. Global and every mount are bounded independently. The inline array is bounded as written; the combined IP list is bounded by distinct networks. An `ip_allow_file` or source `ip_allow_file` containing no rules is rejected at startup and reload, because an empty allow list would admit every address; an empty deny file is accepted. List files may start with a UTF-8 byte-order mark. Typed equivalent IP networks, identical UA rules and normalized country codes are deduplicated at startup. Overlapping networks remain separate. Each IP list file is additionally bounded to **1 MiB**.
 
 The full configuration still has its **128 KiB** file ceiling. The **256-byte** UA value ceiling, **128 MiB** database ceiling and **2 million** country-validation-record ceiling are fixed implementation limits, not additional TOML settings.
 
@@ -241,7 +241,7 @@ Only `ip_allow`, `ip_deny`, `ip_allow_file` and `ip_deny_file` are accepted. The
 
 ### `source_access.ip_allow`
 
-Default: **`[]`**. At most **10,000 entries per mount**, counting inline and file rules together before deduplication. A nonempty list requires the encoder's canonical resolved client IP to match at least one exact address or CIDR. An empty or omitted list imposes no positive IP requirement.
+Default: **`[]`**. At most **10,000 entries per mount**, counting distinct inline and file rules together. A nonempty list requires the encoder's canonical resolved client IP to match at least one exact address or CIDR. An empty or omitted list imposes no positive IP requirement.
 
 ```toml
 listen = "127.0.0.1:8000"

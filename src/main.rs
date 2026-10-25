@@ -12,18 +12,36 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<(), Box<dyn std::error::Error>> {
+    let mut path = None;
+    let mut check = false;
     let mut args = std::env::args_os().skip(1);
-    let path = match args.next() {
-        Some(flag) if flag == "--config" => {
-            PathBuf::from(args.next().ok_or("--config requires a path")?)
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            if path.is_some() {
+                return Err("--config given more than once".into());
+            }
+            path = Some(PathBuf::from(
+                args.next().ok_or("--config requires a path")?,
+            ));
+        } else if arg == "--check" || arg == "check-config" {
+            check = true;
+        } else {
+            return Err("usage: quikcast [--config PATH] [--check]".into());
         }
+    }
+    let path = match path {
+        Some(path) => path,
         None => PathBuf::from(
             std::env::var_os("QUIKCAST_CONFIG").ok_or("use --config PATH or QUIKCAST_CONFIG")?,
         ),
-        _ => return Err("usage: quikcast --config PATH".into()),
     };
-    if args.next().is_some() {
-        return Err("unexpected command-line argument".into());
+    if check {
+        // Same validation, secret/list/database loading and snapshot preparation
+        // as startup, without binding any socket.
+        let server = Server::from_path(&path)?;
+        println!("{}: configuration ok", path.display());
+        drop(server);
+        return Ok(());
     }
     let server = Server::from_path(&path)?;
     let filter = tracing_subscriber::EnvFilter::try_new(server.log_filter())?;

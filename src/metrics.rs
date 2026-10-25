@@ -10,6 +10,7 @@ use std::{
 #[derive(Default)]
 pub struct Metrics {
     clock: ProcessClock,
+    pub(crate) history: crate::history::History,
     pub(crate) config_reload_attempts: AtomicU64,
     pub(crate) config_reload_successes: AtomicU64,
     pub(crate) config_reload_failures: AtomicU64,

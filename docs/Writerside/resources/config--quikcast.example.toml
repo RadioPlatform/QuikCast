@@ -1,123 +1,94 @@
-# Supported policy, proxy, fallback, credential, relay and HLS CORS changes apply
-# atomically after SIGHUP. A failed reload preserves the active configuration.
-# Bindings, mount membership and all capacity/budget settings require restart.
+# Quikcast example configuration. Copy beside a secrets/ directory.
+# Secret and list file paths resolve relative to this file.
+# Validate without starting: quikcast --config quikcast.toml --check
+#
+# SIGHUP applies policy, proxy, fallback, credential, relay and HLS CORS changes
+# atomically; a failed reload keeps the active configuration. Bindings, mounts,
+# TLS certificates and all [limits] need a restart.
 # See docs/Writerside/topics/configuration.md#atomic-configuration-reload.
-# Copy beside a secrets/ directory and supply a high-entropy machine credential.
-# Secret paths resolve relative to this configuration file.
-listen = "127.0.0.1:8000"
-admin_listen = "127.0.0.1:9090"
-log_filter = "quikcast=info"
-# Honor X-Forwarded-For only from explicitly trusted infrastructure (optional).
-# [trusted_proxies]
-# ips = ["127.0.0.1"]
-# providers = [] # Set to ["cloudflare"] for direct Cloudflare peers.
 
-# Native management is fail-closed without this dedicated generated secret.
+listen = "127.0.0.1:8000"
+admin_listen = "127.0.0.1:9090" # Must stay loopback: health, metrics, management.
+log_filter = "quikcast=info"
+
+[[mounts]]
+path = "/radio.mp3"
+username = "source"
+secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credential.
+# fallback = "/backup" # Must also be a configured mount; chains of up to eight.
+# listener_limit = 1000 # Omit to inherit limits.listeners_per_mount; 0 = unlimited.
+# [mounts.source_access] # IP-only encoder restriction; credentials still apply.
+# ip_allow = ["127.0.0.1", "::1"]
+# ip_deny_file = "lists/blocked.txt"
+
+# --- Optional features (all disabled when omitted) -------------------------
+
+# Native HTTPS on the public listener. Skip when a proxy terminates TLS.
+# [tls]
+# cert_file = "secrets/tls/fullchain.pem"
+# key_file = "secrets/tls/privkey.pem"
+
+# Real client addresses behind infrastructure you control.
+# [trusted_proxies]
+# ips = ["10.0.0.0/8"]
+# providers = ["cloudflare"] # Direct Cloudflare peers.
+# proxy_protocol = true # Peers above must send PROXY protocol v1/v2 first.
+
+# Native management API (fail-closed without this secret).
 # [management]
 # token_file = "secrets/management-token"
 
-# Optional embedded operator console (disabled by default).
+# Embedded operator console.
 # [ui]
 # enabled = true
 # mode = "private" # "public" serves only sanitized status without login.
 # username = "admin"
 # password_file = "secrets/ui-password"
-# secure_cookie = true # Use HTTPS termination in production.
-# public_mounts = ["/radio.mp3"] # Explicit public disclosure of mount names.
+# secure_cookie = true # Required behind HTTPS in production.
+# public_mounts = ["/radio.mp3"]
 
-# Optional global listener restrictions; see the listener-access operator guide.
+# Listener restrictions; see the listener-access operator guide.
 # [access]
 # ip_deny = ["203.0.113.0/24"]
-# ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; merges with inline rules.
+# ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; up to 10000 rules.
 # user_agent_deny = ["exact:blocked-client"]
-# Omit geoip_database to use the embedded ip-location-db user-country database.
-# geoip_database = "/etc/quikcast/GeoLite2-Country.mmdb"
-# countries_allow = ["GH", "NG"]
+# countries_allow = ["GH", "NG"] # Uses the embedded country database unless geoip_database is set.
 
-[limits]
-ring_bytes = 4194304
-ring_entries = 4096
-join_bytes = 65536
-flac_initialization_bytes = 65536 # Total native marker + metadata, including artwork.
-flac_frame_bytes = 1048576 # One unresolved native frame; parser adds 16-byte lookahead.
-# Public listener limits; admin has an independent 32-connection/16-handshake reserve.
-max_connections = 12000
-max_handshakes = 128
-max_listeners = 10000
-listeners_per_mount = 10000
-retained_audio_budget = 1073741824
-relay_allocation_budget = 33554432 # 2 MiB reserved per relay; at most 16 relays.
-header_timeout_ms = 5000
-source_timeout_ms = 10000
-write_timeout_ms = 10000
-shutdown_timeout_ms = 10000
+# Continuous relay: pulls an upstream into a configured mount (that mount is
+# then owned by the relay, not an encoder).
+# [[relays]]
+# mount = "/radio.mp3"
+# username = "remote-user" # Default credentials for upstreams below with none of their own.
+# secret_file = "secrets/upstream-password"
+# upstreams = [ # 1-8, tried in order; backups are sticky.
+#   { url = "https://primary.example/live" },
+#   { url = "https://backup.example/live", username = "other", secret_file = "secrets/backup-password" },
+# ]
+# max_redirects = 0 # 0: a 3xx fails the attempt; 1-8 follows, credentials never cross origins.
+# Also available: connect_timeout_ms, header_timeout_ms, audio_timeout_ms,
+# initial_backoff_ms, max_backoff_ms, stable_connection_ms, jitter_percent, enabled.
+# (Single `url = "..."` or `urls = [...]` are still accepted instead of upstreams.)
 
-# Optional dynamic continuous sources (disabled when omitted).
-# Configured mounts take precedence; mounts without either source secret inherit this credential.
+# Dynamic continuous sources.
 # [sources]
 # allow_dynamic_mounts = true
 # username = "source"
-# secret_file = "/run/secrets/quikcast-source"
-# [sources.defaults]
-# name = "Quikcast Stream"
-# description = ""
-# genre = ""
-# url = ""
-# public = false
+# secret_file = "secrets/dynamic-source"
 
-[[mounts]]
-path = "/radio.mp3"
-# fallback = "/backup" # Optional: target must also have a configured [[mounts]] entry.
-# At most eight mounts per chain; compatible MP3/AAC-LC listeners migrate and fail back.
-username = "source"
-secret_file = "secrets/radio-source"
-listener_limit = 1 # Omit to inherit limits.listeners_per_mount; 0 = unlimited locally.
-
-# Optional, independent MPEG-TS HLS. Use a DIFFERENT machine secret from sources.
+# Independent MPEG-TS HLS ingest/serving. Use a DIFFERENT secret from sources.
 # [hls]
 # username = "hls"
 # secret_file = "secrets/hls-ingest"
-# max_segment_bytes = 2097152 # Safety ceiling, configurable; not an expected size.
-# max_streams = 16
-# renditions_per_stream = 8
-# max_renditions = 64
-# max_segments = 1024
-# max_uploads = 4
-# rendition_budget = 134217728
-# allocation_budget = 536870912
 # cors_origin = "https://player.example" # Omit to disable CORS.
 
-# Optional IP-only encoder restriction for the preceding mount; credentials still apply.
-# [mounts.source_access]
-# ip_allow = ["127.0.0.1", "::1"]
-# ip_deny = ["203.0.113.0/24"]
-# ip_deny_file = "lists/blocked.txt" # Same syntax/bounds as ip_deny; up to 10000 rules combined.
-
-# Optional relay: uncomment to relay an upstream into /radio.mp3.
-# This reserves /radio.mp3 for the relay instead of your encoder.
-# Replace the upstream URL before enabling.
-# [[relays]]
-# mount = "/radio.mp3"
-# url = "https://upstream.example/live"
-# Choose EXACTLY ONE: legacy url, ordered urls, or structured upstreams (1–8).
-# Remove url above before enabling either alternative. Backups are sticky.
-# urls = ["https://primary.example/live", "https://backup.example/live"]
-# urls shares username/secret_file below. Structured upstreams forbids both below:
-# upstreams = [
-#   { url = "https://primary.example/live", username = "primary-user", secret_file = "secrets/primary-password" },
-#   { url = "https://backup.example/live", username = "backup-user", secret_file = "secrets/backup-password" },
-# ]
-# Remote failure tries the next; exhaustion backs off then retries primary.
-# POST reconnect resets primary. SIGHUP preserves unchanged effective lists;
-# any list/auth edit (even append) restarts that relay from primary.
-# username = "remote-user" # Omit both auth fields for a public upstream.
-# secret_file = "secrets/upstream-password"
-# enabled = true
-# connect_timeout_ms = 10000
+# Capacity limits. These are the defaults; uncomment only what you change.
+# [limits]
+# max_connections = 12000
+# max_listeners = 10000
+# listeners_per_mount = 10000
+# retained_audio_budget = 1073741824 # Bytes of retained audio across all mounts.
+# ring_bytes = 4194304
 # header_timeout_ms = 5000
-# audio_timeout_ms = 10000
-# initial_backoff_ms = 1000
-# max_backoff_ms = 60000
-# stable_connection_ms = 30000
-# jitter_percent = 20
-# max_redirects = 0 # 0 disables (3xx fails); 1–8 follows upstream redirects, credentials never cross origins.
+# source_timeout_ms = 10000
+# write_timeout_ms = 10000
+# shutdown_timeout_ms = 10000

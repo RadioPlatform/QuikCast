@@ -217,7 +217,7 @@ fn config() -> Config {
     config
 }
 async fn verify_http_object(server: &Harness, path: &str, bytes: &[u8], mime: &str) -> Result {
-    let preflight = request(server.public, "OPTIONS", path, "Origin: https://player.example\r\nAccess-Control-Request-Method: GET\r\nAccess-Control-Request-Headers: Range, If-None-Match\r\n", &[]).await?;
+    let preflight = request(server.public, "OPTIONS", path, "Origin: https://player.example\r\nAccess-Control-Request-Method: GET\r\nAccess-Control-Request-Headers: Range, If-None-Match, If-Range\r\n", &[]).await?;
     assert_eq!(preflight.status, 204);
     assert!(
         preflight
@@ -227,7 +227,7 @@ async fn verify_http_object(server: &Harness, path: &str, bytes: &[u8], mime: &s
     assert!(
         preflight
             .headers
-            .contains("access-control-allow-headers: range, if-none-match\r\n")
+            .contains("access-control-allow-headers: range, if-none-match, if-range\r\n")
     );
     let full = request(server.public, "GET", path, "", &[]).await?;
     let tag = full

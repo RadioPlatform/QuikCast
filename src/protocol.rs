@@ -4,7 +4,7 @@ use crate::{
 };
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
-use tokio::{io::AsyncReadExt, net::TcpStream};
+use tokio::io::AsyncReadExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Framing {
@@ -70,7 +70,7 @@ fn decode_form_value(value: &str) -> Result<String, Error> {
     String::from_utf8(out).map_err(|_| Error::MalformedRequest)
 }
 
-pub(crate) async fn preface(socket: &mut TcpStream) -> Result<Preface, Error> {
+pub(crate) async fn preface(socket: &mut crate::transport::Stream) -> Result<Preface, Error> {
     let mut buffer = Vec::with_capacity(HEADER_BYTES);
     let mut scratch = [0_u8; 1024];
     let mut scanned = 0;

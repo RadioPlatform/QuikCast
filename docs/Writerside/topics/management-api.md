@@ -1048,6 +1048,25 @@ See [the continuous relay contract](continuous-relays.md) for every snapshot fie
 
 Configured continuous mount snapshots include `fallback` (canonical target or null). Listener records add `requested_mount` and `serving_mount`. The existing `mount` field continues to mean the serving mount; listener pagination filters that mount's registry. Active counts and body bytes belong to the serving mount only. `/api/stats` and Prometheus expose the fixed unlabeled `fallback_listener_admissions_total`; `/api/server` includes capability `fallback-mounts`. See [Fallback mounts](fallback-mounts.md) for routing, metadata and restoration semantics.
 
+## Listener history {id="listener-history"}
+
+`GET /api/history` reports volatile listener history for the whole server; add `mount=/radio.mp3` for one mount (percent-encode nested paths) and `minutes=N` (1–1440, default 60) to limit the per-minute window. History is held in bounded memory, covers the last 24 hours, and resets on restart. A dynamic mount's history ends when the mount is cleaned up; the server-wide view is unaffected.
+
+```json
+{
+  "mount": null,
+  "window_minutes": 60,
+  "retention_minutes": 1440,
+  "peak_listeners_24h": 41,
+  "listener_starts_24h": 318,
+  "unique_listeners_estimate_24h": 207,
+  "minutes": [{"start_ms": 1790000000000, "peak_listeners": 12, "listener_starts": 3}],
+  "hours": [{"start_ms": 1789999200000, "unique_listeners_estimate": 88}]
+}
+```
+
+`peak_listeners` is the highest concurrent listener count seen in that minute; quiet minutes carry the current audience forward. `listener_starts` counts admissions. Unique counts are HyperLogLog estimates (about 3% error) per hour and merged over 24 hours; client addresses are hashed into the sketch with a per-process random key and are never stored. The `listener-history` capability appears in `/api/server`. Invalid parameters return `400 invalid_request`; an unknown mount returns `404 mount_not_found`.
+
 ## Listener access inspection
 
 `/api/server` advertises `listener-access-control` and includes sanitized global `access` rule counts/country lists, `geoip_loaded`, and `mount_access_enabled`. Continuous mount inspection includes the same sanitized `access` model for that mount's own restrictions. IP and UA rule contents and MMDB paths are omitted. Global policy remains a prerequisite for every mount and public HLS playback. See [Listener access control](listener-access.md) for configuration, limits, deny counters and fallback behavior. These are read-only inspection fields; management authentication is unchanged.

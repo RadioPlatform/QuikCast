@@ -14,7 +14,11 @@
 # - Behind Dokploy/Traefik, set trusted_proxies if you need real client IPs:
 #     [trusted_proxies]
 #     ips = ["10.0.0.0/8"]   # adjust to your Dokploy network
-#   Or providers = ["cloudflare"] when Cloudflare sits in front.
+#   Or providers = ["cloudflare"] when Cloudflare sits in front. A TCP (layer-4)
+#   proxy can instead send PROXY protocol: add proxy_protocol = true there.
+# - Let Traefik terminate TLS, or add [tls] with cert_file/key_file under secrets/.
+# - Validate before deploying: docker run --rm -v ...:/etc/quikcast quikcast --check
+# - [limits] defaults are fine for most stations; see config/quikcast.example.toml.
 
 listen = "0.0.0.0:8000"
 admin_listen = "127.0.0.1:9090"
@@ -33,25 +37,8 @@ log_filter = "quikcast=info"
 # password_file = "secrets/ui-password"
 # public_mounts = ["/radio.mp3"]
 
-[limits]
-ring_bytes = 4194304
-ring_entries = 4096
-join_bytes = 65536
-flac_initialization_bytes = 65536
-flac_frame_bytes = 1048576
-max_connections = 12000
-max_handshakes = 128
-max_listeners = 10000
-listeners_per_mount = 10000
-retained_audio_budget = 1073741824
-relay_allocation_budget = 33554432
-header_timeout_ms = 5000
-source_timeout_ms = 10000
-write_timeout_ms = 10000
-shutdown_timeout_ms = 10000
-
 [[mounts]]
 path = "/radio.mp3"
 username = "source"
-secret_file = "jimmy"
-listener_limit = 10000
+secret_file = "secrets/radio-source"
+# listener_limit = 10000 # Omit to inherit limits.listeners_per_mount.

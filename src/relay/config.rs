@@ -104,12 +104,21 @@ impl RelayConfig {
                     "configure one to eight relay upstreams",
                 ));
             }
-            if self.username.is_some() || self.secret_file.is_some() {
-                return Err(Error::Configuration(
-                    "structured upstreams cannot use relay-level credentials",
-                ));
-            }
-            upstreams.clone()
+            // Relay-level credentials are the default for upstreams that configure none.
+            upstreams
+                .iter()
+                .map(|upstream| {
+                    if upstream.username.is_none() && upstream.secret_file.is_none() {
+                        UpstreamConfig {
+                            url: upstream.url.clone(),
+                            username: self.username.clone(),
+                            secret_file: self.secret_file.clone(),
+                        }
+                    } else {
+                        upstream.clone()
+                    }
+                })
+                .collect()
         };
         let mut seen = HashSet::new();
         for (index, config) in configs.iter().enumerate() {
@@ -387,7 +396,6 @@ mod tests {
             "urls=['https://good.example','ftp://bad.example']",
             "urls=['https://good.example','https://user:password@bad.example']",
             "upstreams=[{url='https://a.example',username='remote'}]",
-            "username='shared'\nsecret_file='shared'\nupstreams=[{url='https://a.example'}]",
         ] {
             let config: RelayConfig = toml::from_str(invalid)?;
             assert!(config.upstream_configs().is_err(), "invalid list accepted");
@@ -414,6 +422,12 @@ mod tests {
             structured.upstream_configs()?[1].username.as_deref(),
             Some("two")
         );
+        let inherited: RelayConfig = toml::from_str(
+            "username='shared'\nsecret_file='shared'\n[[upstreams]]\nurl='https://a.example'\n[[upstreams]]\nurl='https://b.example'\nusername='two'\nsecret_file='two'",
+        )?;
+        let resolved = inherited.upstream_configs()?;
+        assert_eq!(resolved[0].username.as_deref(), Some("shared"));
+        assert_eq!(resolved[1].username.as_deref(), Some("two"));
         Ok(())
     }
     #[test]

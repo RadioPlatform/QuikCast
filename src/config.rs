@@ -7,6 +7,7 @@ pub(crate) const CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_HEADERS: usize = 64;
 
+pub use crate::tls::TlsConfig;
 pub use crate::trusted_proxies::{TrustedProxiesConfig, TrustedProxyProvider};
 
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
@@ -28,6 +29,7 @@ pub struct Config {
     pub management: Option<ManagementConfig>,
     pub ui: UiConfig,
     pub trusted_proxies: TrustedProxiesConfig,
+    pub tls: Option<TlsConfig>,
     pub access: Option<AccessConfig>,
 }
 
@@ -45,6 +47,7 @@ impl Default for Config {
             management: None,
             ui: UiConfig::default(),
             trusted_proxies: TrustedProxiesConfig::default(),
+            tls: None,
             access: None,
         }
     }
@@ -271,6 +274,9 @@ impl Config {
                     *file = parent.join(&*file);
                 }
             }
+        }
+        if let (Some(parent), Some(tls)) = (path.parent(), &mut config.tls) {
+            tls.resolve(parent);
         }
         if let (Some(parent), Some(access)) = (path.parent(), &mut config.access) {
             access.policy.resolve(parent);

@@ -32,7 +32,7 @@ Readiness means configuration/bindings are serving and the server accepts new wo
 
 ## TLS, reverse proxies and forwarded addresses {id="tls-reverse-proxies-and-forwarded-addresses"}
 
-Inbound TLS is terminated by an external proxy. Keep Quikcast's public upstream bound to loopback when the proxy shares its host; keep the admin binding separate. Do not send a public catch-all proxy to `admin_listen`.
+Quikcast can terminate TLS itself with the [`[tls]` table](configuration.md#tls), or you can terminate it in an external proxy. When a proxy terminates TLS, keep Quikcast's public upstream bound to loopback when the proxy shares its host; keep the admin binding separate. Do not send a public catch-all proxy to `admin_listen`.
 
 For an HTTP proxy, source uploads and listener responses require buffering disabled, stream caching disabled and suitable long activity timeouts. The local Nginx rehearsal used the following directives:
 
@@ -54,11 +54,11 @@ Set upload body-size policy deliberately: an endless source is not a small finit
 
 Nginx's proxy and certificate directives are documented in its [proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) and [TLS module](https://nginx.org/en/docs/http/ngx_http_ssl_module.html). Our test used an isolated config and explicitly trusted temporary certificate. It did not configure a production certificate/domain or install system trust.
 
-HTTP chunked PUT was validated through the proxy. A legacy `SOURCE` method or unframed encoder handshake is not automatically supported by an HTTP proxy that accepts ordinary HTTP only. Check actual BUTT/Liquidsoap behavior through the intended path; where necessary, use a properly configured TCP/TLS transport rather than inferring compatibility from HTTP PUT. Native inbound TLS and PROXY protocol are not implemented configuration options.
+HTTP chunked PUT was validated through the proxy. A legacy `SOURCE` method or unframed encoder handshake is not automatically supported by an HTTP proxy that accepts ordinary HTTP only. Check actual BUTT/Liquidsoap behavior through the intended path; where necessary, use a properly configured TCP/TLS transport rather than inferring compatibility from HTTP PUT. Native inbound TLS and PROXY protocol are available (`[tls]`, `trusted_proxies.proxy_protocol`); prefer them over an HTTP proxy for legacy `SOURCE` encoders.
 
 A verified direct Cloudflare provider peer can supply `CF-Connecting-IP` as described above. Otherwise, `X-Forwarded-For` influences client-IP inspection only when the immediate socket peer matches the prepared manual or provider networks; untrusted peers cannot override their client IP. Header bounds: exactly one field, at most **1,024 bytes**, at most **16** comma-separated plain IP addresses. Invalid, empty, oversized, duplicate or port-bearing values fall back to the socket peer.
 
-For trusted peers, walk the chain from right to left while the current hop is trusted, stopping at the first untrusted address. IPv4-mapped IPv6 peers and forwarded hops normalize to IPv4, so an IPv4 CIDR also matches the equivalent mapped address. The canonical resolved identity is used for inspection and listener IP/country policy. No `Forwarded`, `X-Real-IP` or PROXY-protocol interpretation exists. Configure the proxy to replace hostile incoming XFF or append the actual peer appropriately; broad trust networks can create spoofed inspection identities.
+For trusted peers, walk the chain from right to left while the current hop is trusted, stopping at the first untrusted address. IPv4-mapped IPv6 peers and forwarded hops normalize to IPv4, so an IPv4 CIDR also matches the equivalent mapped address. The canonical resolved identity is used for inspection and listener IP/country policy. No `Forwarded` or `X-Real-IP` interpretation exists. PROXY protocol is honoured only when `trusted_proxies.proxy_protocol` is enabled, and then takes the place of the socket peer before these rules run. Configure the proxy to replace hostile incoming XFF or append the actual peer appropriately; broad trust networks can create spoofed inspection identities.
 
 ## Atomic configuration reload {id="atomic-configuration-reload"}
 
@@ -93,7 +93,9 @@ Reloads serialize. Signal bursts coalesce through Tokio's signal delivery, with 
 | `listen` | No | Yes | Bound public socket is retained. |
 | `admin_listen` | No | Yes | Bound administrative socket is retained. |
 | `log_filter` | No | Yes | Installed tracing subscriber/filter is fixed; the startup environment override still applies. |
-| `trusted_proxies` | Yes | No | New requests use the atomically prepared manual/provider matcher; failed reloads retain both previous lists. |
+| `trusted_proxies` | Yes | No | New requests use the atomically prepared manual/provider matcher, including `proxy_protocol`; failed reloads retain both previous lists. |
+| `[tls]` certificate and key files | Yes | No | Reloaded and validated together; failures keep the active certificate. |
+| `[tls]` presence | No | Yes | Enabling or disabling TLS changes the listener protocol. |
 | `[access]` presence | Yes | No | Global listener policy belongs to the admission snapshot. |
 | `access.ip_allow`, `access.ip_deny`, `access.ip_allow_file`, `access.ip_deny_file` | Yes | No | Compile complete bounded numeric network lists before publication; list files are re-read. |
 | `access.user_agent_allow`, `access.user_agent_deny` | Yes | No | Compile supported bounded UA rules before publication. |
@@ -304,8 +306,8 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Station metadata aggregate: **8 KiB**; unsupported fields are not mirrored arbitrarily.
 - Local MP3/AAC ICY interval: **16,000 audio bytes**, track title at most **1,024 bytes**.
 - Shared Ogg page bound: **65,307 bytes**, initialization: **65,536 bytes**. Ogg FLAC has its own fixed mapping count/packet limits; native FLAC keys do not alter them.
-- Source IP allow and deny lists: **10,000 entries each per mount**, counting inline and file input before deduplication; optional list files; no global source ACL.
-- Listener IP allow/deny lists: **10,000 entries each**, counting inline and file input before deduplication, independently per global/mount policy; UA lists: **256 entries each**; country lists: **249 entries each**.
+- Source IP allow and deny lists: **10,000 entries each per mount**, counting distinct inline and file rules; optional list files; no global source ACL.
+- Listener IP allow/deny lists: **10,000 entries each**, counting distinct inline and file rules, independently per global/mount policy; UA lists: **256 entries each**; country lists: **249 entries each**.
 - UA rule values: **1–256 bytes**, case-sensitive exact/prefix/substring only.
 - Shared country MMDB: **128 MiB**, at most **2 million network records** during country-schema validation; loaded once before binding.
 - Two retained continuous generations per configured mount.
@@ -313,7 +315,7 @@ The schema contains every operator-settable key documented above. Some bounds ar
 - Relay DNS/driver/address-count bounds, hostname/certificate validation and response framing rules: [relay contract](continuous-relays.md).
 - HLS description/upload/retention rules: [HLS publishing guide](hls-audio-containers.md).
 
-No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, station databases/history, arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, native inbound TLS, custom relay CA/client certificates, redirects, PROXY protocol, LL-HLS/encryption/disk persistence, or a web administration UI.
+No configuration keys currently implement encoder subprocesses, AutoDJ, continuous-to-HLS conversion, persistent databases (listener history is volatile, see the [management API](management-api.md#listener-history)), arbitrary new codecs, source takeover/priorities, global source ACLs, source UA/GeoIP restrictions, metadata/management ACLs, per-rendition HLS ACL tables, regex UA rules, ASN/city filtering, automatic GeoIP updates, custom relay CA/client certificates, LL-HLS/encryption/disk persistence, or a web administration UI.
 
 Source station/track metadata, HLS rendition descriptions, runtime stop/drain commands, TLS proxy configuration and OS/service-manager limits live in their respective producer/control/deployment interfaces. Do not put invented equivalents into TOML: unknown fields reject startup.
 

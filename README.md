@@ -10,7 +10,9 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 - Serve HLS audio for compatible players.
 - Restrict playback by IP address or country, or use signed listener URLs. Country lookup data is included.
 - Enable a public status page or a private operator console.
-- Monitor streams and manage connections through the management API.
+- Monitor streams and manage connections through the management API, including 24-hour listener history.
+- Serve HTTPS directly, or sit behind a proxy using `X-Forwarded-For` or PROXY protocol.
+- Validate a configuration without starting the server: `quikcast --config quikcast.toml --check`.
 
 ## Get started
 

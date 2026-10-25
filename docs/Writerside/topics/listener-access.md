@@ -95,7 +95,7 @@ Source ingest, `/api/metadata`, native management, internal HLS producers and in
 
 ## Bounds and visibility
 
-Each IP allow/deny list is limited to **10,000 entries**, counting inline and file rules together; each UA allow/deny list is limited to **256 entries**; each country allow/deny list is limited to **249 entries**. Global and every mount policy are bounded independently, and each IP list file is bounded to **1 MiB**. Bounds count input entries before deduplication. Typed duplicate networks (including differing CIDR host bits), UA rules and normalized country codes are deduplicated. Overlapping networks remain separate; there is no CIDR-merging optimizer.
+Each IP allow/deny list is limited to **10,000 entries**, counting inline and file rules together; each UA allow/deny list is limited to **256 entries**; each country allow/deny list is limited to **249 entries**. Global and every mount policy are bounded independently, and each IP list file is bounded to **1 MiB**. The inline array is bounded as written; the combined list is bounded by distinct networks, so repeating a rule in a file does not use up the ceiling. An `ip_allow_file` with no rules is rejected, because an empty allow list would admit every address (an empty deny file is fine). List files may start with a UTF-8 byte-order mark. Typed duplicate networks (including differing CIDR host bits), UA rules and normalized country codes are deduplicated. Overlapping networks remain separate; there is no CIDR-merging optimizer.
 
 The existing configuration file ceiling is 128 KiB. The shared MMDB is limited to **128 MiB** and country-schema validation to **2 million network records**. These limits are intended for country databases, not general-purpose firewall datasets.
 

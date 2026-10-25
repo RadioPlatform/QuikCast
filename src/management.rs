@@ -368,6 +368,7 @@ pub(crate) fn dispatch(
             };
         }
         "/api/listeners" => return listener_listing(head, runtime, &params),
+        "/api/history" => return history_endpoint(head, runtime, &params),
         _ => {}
     }
     if let Some(path) = head.path.strip_prefix("/api/mounts")
@@ -422,6 +423,7 @@ fn server_endpoint(
         "source-ip-access-control",
         "atomic-config-reload",
         "listener-signed-url-auth",
+        "listener-history",
     ];
     if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
@@ -567,6 +569,93 @@ fn stats_endpoint(
             hls_segments_served: get(&m.hls_segments_served),
             hls_publication_conflicts: get(&m.hls_conflicts),
             hls_active_uploads: get(&m.hls_active_uploads),
+        },
+    ))
+}
+#[derive(Serialize)]
+struct HistoryMinute {
+    start_ms: u64,
+    peak_listeners: u32,
+    listener_starts: u32,
+}
+#[derive(Serialize)]
+struct HistoryHour {
+    start_ms: u64,
+    unique_listeners_estimate: u64,
+}
+#[derive(Serialize)]
+struct HistoryResponse {
+    mount: Option<String>,
+    window_minutes: usize,
+    retention_minutes: usize,
+    peak_listeners_24h: u32,
+    listener_starts_24h: u64,
+    unique_listeners_estimate_24h: u64,
+    minutes: Vec<HistoryMinute>,
+    hours: Vec<HistoryHour>,
+}
+/// Volatile listener history: server-wide, or for one mount with `mount=`.
+fn history_endpoint(
+    head: &Head,
+    runtime: &Runtime,
+    params: &[(String, String)],
+) -> Result<Response<HttpBody>, Error> {
+    if head.method != Method::GET {
+        return Ok(method("GET"));
+    }
+    if params
+        .iter()
+        .any(|(k, _)| !matches!(k.as_str(), "mount" | "minutes"))
+    {
+        return Ok(bad());
+    }
+    let value = |key| {
+        params
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let minutes = match value("minutes") {
+        None => 60,
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) if (1..=crate::history::MINUTES).contains(&n) => n,
+            _ => return Ok(bad()),
+        },
+    };
+    let mount = value("mount");
+    let snapshot = match mount {
+        Some(path) => match runtime.mount(path)? {
+            Some(mount) => mount.history.snapshot(minutes),
+            None => return Ok(missing_mount()),
+        },
+        None => runtime.metrics.history.snapshot(minutes),
+    };
+    Ok(json(
+        StatusCode::OK,
+        &HistoryResponse {
+            mount: mount.map(str::to_owned),
+            window_minutes: minutes,
+            retention_minutes: crate::history::MINUTES,
+            peak_listeners_24h: snapshot.peak_24h,
+            listener_starts_24h: snapshot.starts_24h,
+            unique_listeners_estimate_24h: snapshot.unique_estimate_24h,
+            minutes: snapshot
+                .minutes
+                .into_iter()
+                .map(|m| HistoryMinute {
+                    start_ms: m.start_ms,
+                    peak_listeners: m.peak,
+                    listener_starts: m.starts,
+                })
+                .collect(),
+            hours: snapshot
+                .hours
+                .into_iter()
+                .map(|h| HistoryHour {
+                    start_ms: h.start_ms,
+                    unique_listeners_estimate: h.unique_estimate,
+                })
+                .collect(),
         },
     ))
 }
@@ -906,6 +995,52 @@ mod tests {
             body(route(&authorized("GET", "/api/server")?, &runtime)).await?["state"],
             "shutting_down"
         );
+        Ok(())
+    }
+    #[tokio::test]
+    async fn history_endpoint_validates_parameters_and_reports_recorded_listeners()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = runtime()?;
+        assert_eq!(
+            route(&head("GET", "/api/history", "")?, &runtime).status(),
+            StatusCode::UNAUTHORIZED
+        );
+        for bad in [
+            "/api/history?minutes=0",
+            "/api/history?minutes=1441",
+            "/api/history?minutes=x",
+            "/api/history?other=1",
+        ] {
+            assert_eq!(
+                route(&authorized("GET", bad)?, &runtime).status(),
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            route(&authorized("POST", "/api/history")?, &runtime).status(),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(
+            route(
+                &authorized("GET", "/api/history?mount=%2Fmissing")?,
+                &runtime
+            )
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        runtime.metrics.history.start(Some("203.0.113.9".parse()?));
+        let report = body(route(
+            &authorized("GET", "/api/history?minutes=5")?,
+            &runtime,
+        ))
+        .await?;
+        assert_eq!(report["window_minutes"], 5);
+        assert_eq!(report["peak_listeners_24h"], 1);
+        assert_eq!(report["listener_starts_24h"], 1);
+        assert_eq!(report["unique_listeners_estimate_24h"], 1);
+        assert!(report["mount"].is_null());
+        assert!(report["minutes"].as_array().is_some_and(|m| !m.is_empty()));
         Ok(())
     }
     #[tokio::test]

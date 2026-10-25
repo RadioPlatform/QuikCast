@@ -47,6 +47,7 @@ pub(crate) struct Mount {
     source_disconnects: crate::observability::Disconnects,
     listener_disconnects: crate::observability::Disconnects,
     pub(crate) bytes_served: Arc<AtomicU64>,
+    pub(crate) history: crate::history::History,
 }
 
 /// Short registry operations serialize identity creation/cleanup. Streaming never holds it.
@@ -166,6 +167,7 @@ impl Mount {
             source_disconnects: Default::default(),
             listener_disconnects: Default::default(),
             bytes_served: Arc::new(AtomicU64::new(0)),
+            history: Default::default(),
         }
     }
     fn cleanup_dynamic(&self) {
@@ -349,6 +351,12 @@ impl Mount {
                 })
                 .map_err(|_| Error::SequenceExhausted)?;
             records.insert(opaque_id, record.clone());
+            let client = record
+                .connection
+                .client_ip
+                .or(record.connection.remote_address.map(|a| a.ip()));
+            self.history.start(client);
+            self.metrics.history.start(client);
             crate::observability::add(&self.listeners_accepted, 1);
             crate::observability::add(&generation.listeners_accepted, 1);
             if requested_mount != self.path {
@@ -1039,6 +1047,8 @@ impl Drop for ListenerLease {
         } else {
             DisconnectReason::from_code(self.reason.load(Ordering::Relaxed))
         };
+        self.owner.history.end();
+        self.metrics.history.end();
         self.owner.cleanup_dynamic();
         self.metrics.listener_closed(reason);
         self.owner.listener_disconnects.record(reason);
