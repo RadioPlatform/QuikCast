@@ -52,7 +52,9 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | Symptom | What to check |
 |---|---|
 | Relay keeps reconnecting | `GET /api/relays/<mount>` shows the last error, status and next retry. Typical causes: wrong URL, bad credentials, an upstream format Quikcast does not accept, or a certificate problem. |
-| Redirect error | The upstream redirects. Set `max_redirects`. |
+| Redirect error | The upstream redirects. Set `max_redirects`. HLS relays usually need `max_redirects = 3`, because segments are redirected to a CDN. |
+| `unsupported_or_invalid_media` on an HLS upstream | The playlist is encrypted, uses byte ranges, carries video only, or holds FLAC/ALAC in MP4. Only AAC and MP3 audio is relayed. |
+| HLS relay reconnects every few seconds | The playlist has ended (`#EXT-X-ENDLIST`), so it is not a live stream. |
 | Stopped relay won't start | Editing `enabled` only takes effect after a reload (`kill -HUP`). Use `POST /api/relays/<mount>` to start it now. |
 
 ## HLS

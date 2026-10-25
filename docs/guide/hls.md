@@ -2,6 +2,10 @@
 
 **HLS** (HTTP Live Streaming) splits audio into small files plus a playlist. Browsers and phone apps handle it well, and it passes through CDNs and strict networks that block long-lived connections. Your normal mount stream keeps working alongside it.
 
+::: tip Looking to relay someone else's HLS stream?
+This page is about **serving** HLS from Quikcast. To pull an existing HLS station into one of your mounts as a normal stream, see [Relay an HLS stream](/guide/relays#relay-an-hls-stream).
+:::
+
 ::: warning HLS needs a producer
 Quikcast **serves** HLS, but it does not **create** it. Something else (FFmpeg plus a small script, or your own application) must encode the segments and upload them through Quikcast's private ingest API. Quikcast validates what you upload, stores it in memory, writes the playlists, and serves everything to players. It never re-encodes anything.
 :::

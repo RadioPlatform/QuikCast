@@ -28,7 +28,7 @@ The full list is in the [glossary](/reference/glossary).
 
 - **All the common formats.** MP3, AAC, Opus, Vorbis (Ogg) and FLAC.
 - **Backups.** If a source drops, new listeners can be sent to a backup mount automatically.
-- **Relays.** Rebroadcast any stream, with backup upstreams if the first one fails.
+- **Relays.** Rebroadcast an Icecast, SHOUTcast or audio-only HLS stream, with backup upstreams if the first one fails.
 - **HLS.** Serve the segmented streams that browsers and phone apps prefer.
 - **Access control.** Allow or block listeners by IP, country or player, or use expiring links your own app signs.
 - **HTTPS.** Built in, with certificate renewal on a config reload. Or put a proxy in front.

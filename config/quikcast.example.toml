@@ -65,6 +65,7 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 #   { url = "https://backup.example/live", username = "other", secret_file = "secrets/backup-password" },
 # ]
 # max_redirects = 0 # 0: a 3xx fails the attempt; 1-8 follows, credentials never cross origins.
+# An upstream may also be an audio-only HLS playlist (.m3u8); see hls_variant in the reference.
 # Also available: connect_timeout_ms, header_timeout_ms, audio_timeout_ms,
 # initial_backoff_ms, max_backoff_ms, stable_connection_ms, jitter_percent, enabled.
 # (Single `url = "..."` or `urls = [...]` are still accepted instead of upstreams.)

@@ -170,6 +170,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
 #
 # max_redirects = 0                  # 0: a 3xx fails the attempt; 1-8: follow; credentials never cross origins
+# hls_variant = "highest"           # audio-only HLS master playlist: "highest" or "lowest" bitrate
 # connect_timeout_ms = 10000
 # header_timeout_ms = 5000
 # audio_timeout_ms = 10000

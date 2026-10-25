@@ -1,5 +1,6 @@
 //! Continuous relay adapters. Mounts/rings/listener fanout retain domain ownership.
 pub(crate) mod config;
+mod hls;
 mod metadata;
 pub(crate) mod transport;
 
@@ -579,35 +580,40 @@ impl Relay {
         }
         Ok(())
     }
-    async fn attempt(
+    /// Counts bytes read from the upstream (playlists, segments, audio).
+    fn count_body(&self, revision: u64, runtime: &Runtime, bytes: usize) -> Result<(), Failure> {
+        crate::observability::add(&runtime.metrics.relay_body_bytes, bytes as u64);
+        self.update(revision, |s| {
+            s.info.response_body_bytes_total = s
+                .info
+                .response_body_bytes_total
+                .saturating_add(bytes as u64)
+        })
+    }
+    /// Counts audio published to the mount.
+    fn audio_published(
+        &self,
+        revision: u64,
+        runtime: &Runtime,
+        mount: &Arc<crate::mounts::Mount>,
+        audio: usize,
+    ) -> Result<(), Failure> {
+        self.update(revision, |s| {
+            s.info.upstream_usable = mount.metadata().is_ok();
+            s.info.audio_bytes_total = s.info.audio_bytes_total.saturating_add(audio as u64);
+        })?;
+        crate::observability::add(&runtime.metrics.relay_audio_bytes, audio as u64);
+        Ok(())
+    }
+    /// Records a newly admitted upstream: metrics, state and the log line.
+    fn connected(
         &self,
         revision: u64,
         index: usize,
         runtime: &Runtime,
-        context: &Attempt<'_>,
+        mount: &Arc<crate::mounts::Mount>,
+        lease: &crate::mounts::SourceLease,
     ) -> Result<(), Failure> {
-        runtime.lifecycle.admit().map_err(|_| Failure::Cancelled)?;
-        let upstream = &self.upstreams[index];
-        let mount = runtime
-            .mounts
-            .get(&self.config.mount)
-            .ok_or(Failure::Internal)?;
-        crate::observability::add(&runtime.metrics.relay_attempts, 1);
-        let response = tokio::select! {biased;
-            _=runtime.shutdown.cancelled()=>return Err(Failure::Cancelled),
-            _=context.cancel.cancelled()=>return Err(Failure::Cancelled),
-            _=runtime.lifecycle.drained()=>return Err(Failure::Cancelled),
-            result=context.transport.open(&upstream.endpoint,&self.config,upstream.auth.as_ref(),context.tasks,context.own)=>result?,
-        };
-        let (metadata, interval) =
-            metadata::response_metadata(response.headers()).map_err(|_| Failure::Media)?;
-        let mut lease = mount.claim(metadata).map_err(|error| match error {
-            Error::DuplicateSource => Failure::Ownership,
-            Error::ShuttingDown | Error::ServerDraining => Failure::Cancelled,
-            Error::StateUnavailable => Failure::Internal,
-            _ => Failure::Capacity,
-        })?;
-        lease.start().map_err(|_| Failure::Internal)?;
         let reconnect = self
             .snapshot()
             .map_err(|_| Failure::Internal)?
@@ -631,6 +637,49 @@ impl Relay {
             s.info.connections_total = s.info.connections_total.saturating_add(1);
         })?;
         tracing::info!(mount=%self.config.mount,state="connected",generation=lease.generation.id,upstream_index=index,"relay upstream connected");
+        Ok(())
+    }
+    async fn attempt(
+        &self,
+        revision: u64,
+        index: usize,
+        runtime: &Runtime,
+        context: &Attempt<'_>,
+    ) -> Result<(), Failure> {
+        runtime.lifecycle.admit().map_err(|_| Failure::Cancelled)?;
+        let upstream = &self.upstreams[index];
+        let mount = runtime
+            .mounts
+            .get(&self.config.mount)
+            .ok_or(Failure::Internal)?;
+        crate::observability::add(&runtime.metrics.relay_attempts, 1);
+        let response = tokio::select! {biased;
+            _=runtime.shutdown.cancelled()=>return Err(Failure::Cancelled),
+            _=context.cancel.cancelled()=>return Err(Failure::Cancelled),
+            _=runtime.lifecycle.drained()=>return Err(Failure::Cancelled),
+            result=context.transport.open(&upstream.endpoint,&self.config,upstream.auth.as_ref(),context.tasks,context.own)=>result?,
+        };
+        let content_type = response
+            .headers()
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok());
+        if let Some(resolved) = response.extensions().get::<transport::Resolved>()
+            && hls::is_playlist(content_type, &resolved.endpoint)
+        {
+            return self
+                .attempt_hls(revision, index, runtime, context, response)
+                .await;
+        }
+        let (metadata, interval) =
+            metadata::response_metadata(response.headers()).map_err(|_| Failure::Media)?;
+        let mut lease = mount.claim(metadata).map_err(|error| match error {
+            Error::DuplicateSource => Failure::Ownership,
+            Error::ShuttingDown | Error::ServerDraining => Failure::Cancelled,
+            Error::StateUnavailable => Failure::Internal,
+            _ => Failure::Capacity,
+        })?;
+        lease.start().map_err(|_| Failure::Internal)?;
+        self.connected(revision, index, runtime, mount, &lease)?;
         let mut demux = metadata::Demux::new(interval);
         let mut body = response.into_body();
         let mut deadline = Instant::now() + Duration::from_millis(self.config.audio_timeout_ms);

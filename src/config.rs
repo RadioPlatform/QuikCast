@@ -12,7 +12,7 @@ pub use crate::trusted_proxies::{TrustedProxiesConfig, TrustedProxyProvider};
 
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
 pub use crate::listener_auth::ListenerAuthConfig;
-pub use crate::relay::config::{RelayConfig, UpstreamConfig};
+pub use crate::relay::config::{HlsVariant, RelayConfig, UpstreamConfig};
 pub use crate::source_access::SourceAccessConfig;
 
 #[derive(Deserialize)]

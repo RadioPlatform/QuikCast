@@ -1244,3 +1244,412 @@ async fn failover_shutdown_cancels_primary_without_starting_backup() -> Result {
     a.stop().await?;
     b.stop().await
 }
+
+const FLAC: &[u8] = include_bytes!("../fixtures/flac/ffmpeg-native.flac");
+#[tokio::test]
+async fn native_flac_upstream_is_relayed_and_inspected() -> Result {
+    let mut upstream =
+        Upstream::start("HTTP/1.0 200 OK\r\nContent-Type: audio/flac\r\n\r\n", false).await?;
+    let server = Harness::start(config(upstream.url())).await?;
+    upstream.accepted().await?;
+    server.state("connected").await?;
+    for part in FLAC.chunks(4096) {
+        upstream.data(part.to_vec()).await?;
+    }
+    let info = timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, source) = server.api("GET", "/api/sources/relay").await?;
+            if source["source"]["codec"] == "flac" || source["codec"] == "flac" {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(source);
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    let source = info.get("source").unwrap_or(&info);
+    assert_eq!(source["sample_rate_hz"], 48000);
+    let (_, relay) = server.api("GET", "/api/relays/relay").await?;
+    assert_eq!(relay["state"], "connected");
+    assert_eq!(relay["last_error"], serde_json::Value::Null);
+    server.stop().await?;
+    upstream.stop().await?;
+    Ok(())
+}
+#[tokio::test]
+async fn shoutcast_icy_status_upstream_is_relayed_exactly() -> Result {
+    let mut upstream = Upstream::start(
+        "ICY 200 OK\r\nicy-name: Old Radio\r\nContent-Type: audio/mpeg\r\n\r\n",
+        false,
+    )
+    .await?;
+    let server = Harness::start(config(upstream.url())).await?;
+    upstream.accepted().await?;
+    server.state("connected").await?;
+    let mut listener = server.listener(false).await?;
+    upstream.data(MP3[..4096].to_vec()).await?;
+    let mut received = vec![0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, MP3[..4096]);
+    let (_, relay) = server.api("GET", "/api/relays/relay").await?;
+    assert_eq!(relay["state"], "connected");
+    server.stop().await?;
+    upstream.stop().await?;
+    Ok(())
+}
+
+// ---- HLS upstreams -----------------------------------------------------------
+
+const PACKED: [&[u8]; 3] = [
+    include_bytes!("../fixtures/hls-audio/packed-aac-0.aac"),
+    include_bytes!("../fixtures/hls-audio/packed-aac-1.aac"),
+    include_bytes!("../fixtures/hls-audio/packed-aac-2.aac"),
+];
+const TS: [&[u8]; 3] = [
+    include_bytes!("../fixtures/hls/tone-0.ts"),
+    include_bytes!("../fixtures/hls/tone-1.ts"),
+    include_bytes!("../fixtures/hls/tone-2.ts"),
+];
+const FMP4: [&[u8]; 3] = [
+    include_bytes!("../fixtures/hls-audio/aac-0.m4s"),
+    include_bytes!("../fixtures/hls-audio/aac-1.m4s"),
+    include_bytes!("../fixtures/hls-audio/aac-2.m4s"),
+];
+const FMP4_INIT: &[u8] = include_bytes!("../fixtures/hls-audio/aac-init.mp4");
+const PLAYLIST: &str = "application/vnd.apple.mpegurl";
+/// The ID3v2 tag the fixture generator puts in front of packed audio (63 + 10 bytes).
+const ID3: usize = 73;
+
+type Routes = std::collections::HashMap<String, (String, Vec<u8>)>;
+/// A tiny HLS origin: static routes that tests can change while the relay runs.
+struct HlsOrigin {
+    address: SocketAddr,
+    routes: Arc<std::sync::Mutex<Routes>>,
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    authorized: Arc<std::sync::Mutex<Vec<String>>>,
+    task: JoinHandle<()>,
+}
+impl HlsOrigin {
+    async fn start() -> Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let routes: Arc<std::sync::Mutex<Routes>> = Default::default();
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let authorized: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let (shared, log, with_auth) = (routes.clone(), seen.clone(), authorized.clone());
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let (shared, log, with_auth) = (shared.clone(), log.clone(), with_auth.clone());
+                tokio::spawn(async move {
+                    let Ok(head) = read_head(&mut socket).await else {
+                        return;
+                    };
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .split('?')
+                        .next()
+                        .unwrap_or("/")
+                        .to_owned();
+                    if let Ok(mut log) = log.lock() {
+                        log.push(path.clone());
+                    }
+                    if head.to_ascii_lowercase().contains("\r\nauthorization:")
+                        && let Ok(mut with_auth) = with_auth.lock()
+                    {
+                        with_auth.push(path.clone());
+                    }
+                    let route = shared.lock().ok().and_then(|r| r.get(&path).cloned());
+                    let response = match route {
+                        Some((kind, body)) => {
+                            let mut out = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            )
+                            .into_bytes();
+                            out.extend_from_slice(&body);
+                            out
+                        }
+                        None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec(),
+                    };
+                    let _ = socket.write_all(&response).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        Ok(Self {
+            address,
+            routes,
+            seen,
+            authorized,
+            task,
+        })
+    }
+    /// How many requests for `path` carried an Authorization header.
+    fn authorized(&self, path: &str) -> usize {
+        self.authorized
+            .lock()
+            .map_or(0, |log| log.iter().filter(|p| *p == path).count())
+    }
+    fn set(&self, path: &str, kind: &str, body: impl Into<Vec<u8>>) {
+        if let Ok(mut routes) = self.routes.lock() {
+            routes.insert(path.to_owned(), (kind.to_owned(), body.into()));
+        }
+    }
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+    fn seen(&self, path: &str) -> usize {
+        self.seen
+            .lock()
+            .map_or(0, |log| log.iter().filter(|p| *p == path).count())
+    }
+}
+impl Drop for HlsOrigin {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+fn playlist(first: u64, target: u64, entries: &[(&str, Option<&str>)], end: bool) -> String {
+    let mut text = format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+    );
+    for (uri, map) in entries {
+        if let Some(map) = map {
+            text.push_str(&format!("#EXT-X-MAP:URI=\"{map}\"\n"));
+        }
+        text.push_str(&format!("#EXTINF:{target}.0,\n{uri}\n"));
+    }
+    if end {
+        text.push_str("#EXT-X-ENDLIST\n");
+    }
+    text
+}
+async fn source_content_type(server: &Harness) -> Result<String> {
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let (_, source) = server.api("GET", "/api/sources/relay").await?;
+            if let Some(kind) = source["content_type"].as_str() {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(kind.to_owned());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn hls_packed_aac_is_followed_from_the_live_edge_and_unwrapped() -> Result {
+    let origin = HlsOrigin::start().await?;
+    for (n, data) in PACKED.iter().enumerate() {
+        origin.set(&format!("/radio/seg{n}.aac"), "audio/aac", *data);
+    }
+    origin.set(
+        "/radio/live.m3u8",
+        PLAYLIST,
+        playlist(
+            0,
+            1,
+            &[("seg0.aac", None), ("seg1.aac", None), ("seg2.aac", None)],
+            false,
+        ),
+    );
+    let server = Harness::start(config(origin.url("/radio/live.m3u8"))).await?;
+    server.state("connected").await?;
+    assert_eq!(source_content_type(&server).await?, "audio/aac");
+    // Joined near the live edge: the last two segments, not the whole window.
+    assert_eq!(origin.seen("/radio/seg0.aac"), 0);
+    assert!(origin.seen("/radio/seg1.aac") >= 1 && origin.seen("/radio/seg2.aac") >= 1);
+
+    // A new segment appears; listeners receive it as plain ADTS, ID3 removed.
+    let mut listener = server.listener(false).await?;
+    origin.set("/radio/seg3.aac", "audio/aac", PACKED[0]);
+    origin.set(
+        "/radio/live.m3u8",
+        PLAYLIST,
+        playlist(
+            1,
+            1,
+            &[("seg1.aac", None), ("seg2.aac", None), ("seg3.aac", None)],
+            false,
+        ),
+    );
+    let expected = &PACKED[0][ID3..];
+    let mut received = vec![0; expected.len()];
+    timeout(Duration::from_secs(5), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, expected);
+    let (_, info) = server.api("GET", "/api/relays/relay").await?;
+    assert_eq!(info["state"], "connected");
+    assert!(info["audio_bytes_total"].as_u64().ok_or("audio")? >= expected.len() as u64);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn hls_master_playlist_follows_the_highest_audio_variant_over_mpeg_ts() -> Result {
+    let origin = HlsOrigin::start().await?;
+    origin.set(
+        "/m/master.m3u8",
+        PLAYLIST,
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=320000,CODECS=\"mp4a.40.2\"\nhigh/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=640x360\nvideo/index.m3u8\n",
+    );
+    for variant in ["low", "high"] {
+        origin.set(
+            &format!("/m/{variant}/index.m3u8"),
+            PLAYLIST,
+            // Segments live one directory up: `..` must resolve correctly.
+            playlist(
+                7,
+                1,
+                &[
+                    ("../ts/a.ts", None),
+                    ("../ts/b.ts", None),
+                    ("../ts/c.ts", None),
+                ],
+                false,
+            ),
+        );
+    }
+    for (name, data) in ["a", "b", "c"].iter().zip(TS) {
+        origin.set(&format!("/m/ts/{name}.ts"), "video/mp2t", data);
+    }
+    let server = Harness::start(config(origin.url("/m/master.m3u8"))).await?;
+    server.state("connected").await?;
+    assert_eq!(source_content_type(&server).await?, "audio/aac");
+    assert!(origin.seen("/m/high/index.m3u8") >= 1);
+    assert_eq!(origin.seen("/m/low/index.m3u8"), 0);
+    assert_eq!(origin.seen("/m/video/index.m3u8"), 0);
+    let info = timeout(Duration::from_secs(4), async {
+        loop {
+            let (_, info) = server.api("GET", "/api/relays/relay").await?;
+            if info["audio_bytes_total"].as_u64().unwrap_or(0) > 10_000 {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(info);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    assert_eq!(info["last_error"], serde_json::Value::Null);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn hls_fragmented_mp4_aac_uses_its_initialization_section_once() -> Result {
+    let origin = HlsOrigin::start().await?;
+    origin.set("/f/init.mp4", "audio/mp4", FMP4_INIT);
+    for (n, data) in FMP4.iter().enumerate() {
+        origin.set(&format!("/f/{n}.m4s"), "audio/mp4", *data);
+    }
+    origin.set(
+        "/f/live.m3u8",
+        // A server that labels playlists as plain text is still detected by `.m3u8`.
+        "text/plain",
+        playlist(
+            0,
+            1,
+            &[
+                ("0.m4s", Some("init.mp4")),
+                ("1.m4s", Some("init.mp4")),
+                ("2.m4s", Some("init.mp4")),
+            ],
+            false,
+        ),
+    );
+    let server = Harness::start(config(origin.url("/f/live.m3u8"))).await?;
+    server.state("connected").await?;
+    assert_eq!(source_content_type(&server).await?, "audio/aac");
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let (_, info) = server.api("GET", "/api/relays/relay").await?;
+            if info["audio_bytes_total"].as_u64().unwrap_or(0) > 40_000 {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    // Two segments pulled, one initialization fetch shared between them.
+    assert_eq!(origin.seen("/f/init.mp4"), 1);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn hls_end_of_list_encryption_and_missing_playlists_fail_the_attempt() -> Result {
+    for (label, body, expected) in [
+        (
+            "ended",
+            playlist(0, 1, &[("seg0.aac", None), ("seg1.aac", None)], true),
+            "upstream_eof",
+        ),
+        (
+            "encrypted",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:1,\nseg0.aac\n".to_owned(),
+            "unsupported_or_invalid_media",
+        ),
+        (
+            "not-a-playlist",
+            "<html>nope</html>".to_owned(),
+            "unsupported_or_invalid_media",
+        ),
+    ] {
+        let origin = HlsOrigin::start().await?;
+        origin.set("/seg0.aac", "audio/aac", PACKED[0]);
+        origin.set("/seg1.aac", "audio/aac", PACKED[1]);
+        origin.set("/live.m3u8", PLAYLIST, body);
+        let server = Harness::start(config(origin.url("/live.m3u8"))).await?;
+        let info = server.state("backoff").await?;
+        assert_eq!(info["last_failure"], expected, "{label}");
+        server.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn hls_credentials_go_to_the_playlist_origin_and_never_to_segment_hosts() -> Result {
+    struct SecretFile(std::path::PathBuf);
+    impl Drop for SecretFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let file = SecretFile(std::env::temp_dir().join(format!(
+        "quikcast-hls-auth-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    )));
+    std::fs::write(&file.0, b"hls-password\n")?;
+    let origin = HlsOrigin::start().await?;
+    let cdn = HlsOrigin::start().await?;
+    let mut entries = Vec::new();
+    for (n, data) in PACKED.iter().enumerate() {
+        cdn.set(&format!("/cdn/{n}.aac"), "audio/aac", *data);
+        entries.push(cdn.url(&format!("/cdn/{n}.aac")));
+    }
+    let list: Vec<(&str, Option<&str>)> = entries.iter().map(|u| (u.as_str(), None)).collect();
+    origin.set("/live.m3u8", PLAYLIST, playlist(0, 1, &list, false));
+    let mut settings = config(origin.url("/live.m3u8"));
+    settings.relays[0].username = Some("listener".into());
+    settings.relays[0].secret_file = Some(file.0.clone());
+    let server = Harness::start(settings).await?;
+    server.state("connected").await?;
+    timeout(Duration::from_secs(4), async {
+        while cdn.seen("/cdn/2.aac") == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    // The playlist host was authenticated; the segment host never saw the credential.
+    assert!(origin.authorized("/live.m3u8") >= 1);
+    for n in 0..3 {
+        assert_eq!(cdn.authorized(&format!("/cdn/{n}.aac")), 0);
+    }
+    let info = server.api("GET", "/api/relays/relay").await?.1.to_string();
+    assert!(!info.contains("hls-password"));
+    server.stop().await
+}

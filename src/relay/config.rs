@@ -9,6 +9,15 @@ pub(crate) const WORKER_RESERVATION: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_RELAYS: usize = 16;
 pub(crate) const MAX_UPSTREAMS: usize = 8;
 
+/// Which variant to follow when an HLS upstream offers several bitrates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HlsVariant {
+    #[default]
+    Highest,
+    Lowest,
+}
+
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RelayConfig {
@@ -23,6 +32,8 @@ pub struct RelayConfig {
     /// Zero (default) preserves historical behavior: any 3xx fails the
     /// attempt. Credentials are never forwarded across origins.
     pub max_redirects: u8,
+    /// Bitrate to follow when an HLS upstream lists several variants.
+    pub hls_variant: HlsVariant,
     pub connect_timeout_ms: u64,
     pub header_timeout_ms: u64,
     pub audio_timeout_ms: u64,
@@ -42,6 +53,7 @@ impl Default for RelayConfig {
             secret_file: None,
             enabled: true,
             max_redirects: 0,
+            hls_variant: HlsVariant::default(),
             connect_timeout_ms: 10_000,
             header_timeout_ms: 5_000,
             audio_timeout_ms: 10_000,
@@ -428,6 +440,17 @@ mod tests {
         let resolved = inherited.upstream_configs()?;
         assert_eq!(resolved[0].username.as_deref(), Some("shared"));
         assert_eq!(resolved[1].username.as_deref(), Some("two"));
+        Ok(())
+    }
+    #[test]
+    fn hls_variant_defaults_to_highest_and_rejects_unknown_values() -> Result<(), Error> {
+        let default: RelayConfig =
+            toml::from_str("mount='/radio'\nurl='http://a.example/live.m3u8'")?;
+        assert_eq!(default.hls_variant, HlsVariant::Highest);
+        let lowest: RelayConfig = toml::from_str("hls_variant='lowest'")?;
+        assert_eq!(lowest.hls_variant, HlsVariant::Lowest);
+        assert!(toml::from_str::<RelayConfig>("hls_variant='middle'").is_err());
+        assert!(toml::from_str::<RelayConfig>("hls_variant='Highest'").is_err());
         Ok(())
     }
     #[test]

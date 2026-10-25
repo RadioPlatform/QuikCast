@@ -602,6 +602,8 @@ Where to pull audio from. Use **one** of the three forms:
 
 All forms need absolute `http://` or `https://` URLs of at most 2,048 bytes. Queries are fine. Fragments, `user:pass@` in the URL, whitespace and other schemes are rejected. Pointing a relay at this same server is rejected. Duplicates are rejected.
 
+The upstream may be a plain stream (MP3, AAC, Ogg, FLAC), an old SHOUTcast server, or an audio-only **HLS playlist**: see [Relay another station](/guide/relays#relay-an-hls-stream).
+
 The first entry is the **primary**. If it fails, Quikcast tries the next entry immediately. After the last entry fails, it waits for the backoff delay and starts again at the primary. A working backup stays selected until it fails: there is no automatic return to the primary.
 
 ::: tip
@@ -633,6 +635,20 @@ Whether the relay starts with the server. `false` starts it stopped (the mount s
 
 How many upstream redirects (301, 302, 303, 307, 308) to follow per attempt. `0` treats any redirect as a failure. Credentials are never sent to a different host than the one you configured: they are dropped at the first change of scheme, host or port.
 
+### `hls_variant`
+
+> **Type** `string` · **Default** `"highest"` · **Values** `"highest"`, `"lowest"` · **Applies** reload (restarts the relay)
+
+When a relay's upstream is an HLS **master playlist** offering several bitrates, this chooses which audio-only variant to follow. `"highest"` gives the best quality; `"lowest"` uses the least bandwidth. Variants that contain video are never chosen. It has no effect on non-HLS upstreams.
+
+```toml
+[[relays]]
+mount = "/hls-station.aac"
+url = "https://stream.example/live/master.m3u8"
+hls_variant = "lowest"
+max_redirects = 3
+```
+
 ### Timeouts and retry
 
 All values are milliseconds from 1 to 3,600,000 unless stated.
@@ -641,7 +657,7 @@ All values are milliseconds from 1 to 3,600,000 unless stated.
 |---|---|---|
 | `connect_timeout_ms` | `10000` | One overall deadline for DNS, TCP connect and TLS. |
 | `header_timeout_ms` | `5000` | How long the upstream may take to send response headers. |
-| `audio_timeout_ms` | `10000` | How long without new audio before the attempt is abandoned. |
+| `audio_timeout_ms` | `10000` | How long without new audio before the attempt is abandoned. For HLS upstreams the limit is the longer of this and three segment lengths, and it also bounds each playlist or segment download. |
 | `initial_backoff_ms` | `1000` | First wait after every upstream failed. Must not exceed `max_backoff_ms`. |
 | `max_backoff_ms` | `60000` | Longest wait between retry cycles. |
 | `stable_connection_ms` | `30000` | A connection that lasts this long resets the backoff. |

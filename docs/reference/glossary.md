@@ -56,6 +56,10 @@ The `listen` address that listeners, encoders and HLS players connect to.
 
 Applying configuration changes without a restart, by sending `SIGHUP`.
 
+### Master playlist
+
+An HLS playlist that lists several versions (variants) of a stream at different bitrates. A relay follows one audio-only variant; see [`hls_variant`](/reference/configuration#hls-variant).
+
 ### Relay
 
 Quikcast pulling a stream from elsewhere and publishing it on one of your mounts. See [Relays](/guide/relays).

@@ -1,6 +1,6 @@
 # Relay another station
 
-A **relay** makes Quikcast pull an existing stream from somewhere else and publish it on one of your mounts. People use relays to rebroadcast a partner station, build an edge server closer to listeners, or keep a backup feed warm.
+A **relay** makes Quikcast pull an existing stream from somewhere else (an Icecast or SHOUTcast stream, or an audio-only HLS playlist) and publish it on one of your mounts. People use relays to rebroadcast a partner station, build an edge server closer to listeners, or keep a backup feed warm.
 
 ```mermaid
 flowchart LR
@@ -93,10 +93,57 @@ Relays are managed through the [management API](/reference/management-api) (you 
 
 Set `enabled = false` on a relay to have it start stopped.
 
+## Relay an HLS stream
+
+Many stations publish only HLS (a `.m3u8` playlist with small audio segments). Point a relay at the playlist and Quikcast republishes it on your mount as an ordinary continuous stream, so your listeners and players do not need to know it started as HLS.
+
+```toml
+[[mounts]]
+path = "/hls-station.aac"
+secret_file = "secrets/hls-station-local"
+
+[[relays]]
+mount = "/hls-station.aac"
+url = "https://stream.example/live/index.m3u8"
+max_redirects = 3     # HLS segments are often redirected to a CDN
+```
+
+There is nothing to switch on: a relay recognises a playlist by its content type or a `.m3u8` address.
+
+How it works:
+
+1. **Pick a variant.** If the address is a master playlist with several bitrates, Quikcast follows an **audio-only** variant, the highest bitrate by default. Set `hls_variant = "lowest"` to save bandwidth. Variants with video are never chosen.
+2. **Join near the live edge.** It fetches the newest two segments first, then keeps polling the playlist (about every half segment length) for new ones.
+3. **Unwrap the audio.** Each segment is stripped down to plain AAC or MP3 audio and published to the mount. Nothing is decoded or re-encoded.
+
+| Segment type | Supported |
+|---|---|
+| Packed AAC or MP3 (`.aac`, `.mp3`) | Yes |
+| MPEG-TS with AAC or MP3 (`.ts`) | Yes |
+| Fragmented MP4 with AAC-LC (`.m4s` with an init section) | Yes |
+| Encrypted segments (`EXT-X-KEY`), byte ranges, FLAC or ALAC in MP4, video-only variants | No |
+
+::: warning Expect some delay
+HLS is built from segments, so a relayed HLS stream plays roughly **10 to 30 seconds behind** the source, depending on how long each segment is. That is a property of HLS, not of Quikcast.
+:::
+
+Good to know:
+
+- **It must be a live stream.** A playlist that ends (`#EXT-X-ENDLIST`) counts as the upstream finishing, so the relay backs off and retries, like any other upstream that disconnects.
+- **Stalls and errors.** An expired segment (404) is skipped. Three failed fetches in a row make the relay fail over to the next upstream. If no new audio arrives for the longer of `audio_timeout_ms` and three segment lengths, the relay treats the upstream as stalled.
+- **Credentials stay home.** A username and password are sent only to the host that served the playlist, never to a different host (a CDN) that serves its segments.
+- **Song titles are not carried over.** HLS timed metadata is ignored, so the mount shows no track titles and no station name.
+- **One format per generation.** If the upstream switches codec (AAC to MP3, say), the relay starts a new generation so listeners get the right content type.
+- **Size limits.** Playlists up to 128 KiB (1,024 segments) and segments up to 1 MiB, which covers audio-only HLS comfortably.
+
+## Old SHOUTcast servers
+
+Streams from older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` status line instead of `HTTP/1.1 200 OK`. Quikcast accepts that automatically, so you can relay them like any other URL. No setting is needed.
+
 ## Things worth knowing
 
 - **HTTPS upstreams are always verified** against the public certificate authorities. There is no switch to disable verification, add a private CA or use client certificates.
-- **Only HTTP and HTTPS upstreams** that return a normal `200` audio response are supported. HLS playlists are not relay sources.
-- **Native FLAC** (`audio/flac`) upstreams are not supported by relays. Use another format.
+- **Only HTTP and HTTPS upstreams** that return a normal `200` response (or the old SHOUTcast `ICY 200 OK`) are supported.
+- **Formats:** MP3, AAC, Ogg Vorbis, Opus and Ogg FLAC streams, native FLAC (`audio/flac`), and audio-only HLS (above).
 - **Never relay a stream to itself.** Quikcast rejects obvious loops with its own address, but it cannot see loops that pass through a proxy. Keep your topology a tree.
 - **Timeouts and backoff** are tunable per relay. See the [configuration reference](/reference/configuration#relays).

@@ -36,10 +36,6 @@ pub(crate) fn response_metadata(
         .and_then(|v| v.to_str().ok())
         .and_then(Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
-    // Native FLAC relay compatibility is outside the native-source milestone.
-    if media == Media::Flac {
-        return Err(Error::UnsupportedMedia);
-    }
     let mut station = HeaderMap::new();
     let mut total = 0;
     for name in [
@@ -82,7 +78,8 @@ pub(crate) fn response_metadata(
                 .and_then(|s| s.parse::<usize>().ok())
                 .filter(|n| (1..=MAX_INTERVAL).contains(n))
                 .ok_or(Error::MalformedRequest)?;
-            if media.is_ogg() {
+            // Ogg and native FLAC carry their own metadata and never interleave ICY blocks.
+            if media.is_ogg() || media == Media::Flac {
                 return Err(Error::MalformedRequest);
             }
             Some(n)

@@ -25,10 +25,11 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
     task::JoinSet,
     time::timeout,
@@ -37,6 +38,39 @@ use tokio_rustls::{
     TlsConnector,
     rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
 };
+
+/// Attached to a successful response: the URL it finally came from (after any
+/// redirects) and whether the configured credentials were still being sent.
+#[derive(Clone)]
+pub(crate) struct Resolved {
+    pub endpoint: Endpoint,
+    pub authenticated: bool,
+}
+
+/// Reads at most `limit` body bytes within `within`; more is a media failure.
+pub(crate) async fn read_limited(
+    mut body: hyper::body::Incoming,
+    limit: usize,
+    within: Duration,
+) -> Result<bytes::Bytes, Failure> {
+    use http_body_util::BodyExt;
+    let read = async {
+        let mut out = bytes::BytesMut::new();
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|_| Failure::Framing)?;
+            if let Ok(data) = frame.into_data() {
+                if out.len() + data.len() > limit {
+                    return Err(Failure::Media);
+                }
+                out.extend_from_slice(&data);
+            }
+        }
+        Ok(out.freeze())
+    };
+    timeout(within, read)
+        .await
+        .map_err(|_| Failure::AudioTimeout)?
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct TaskScope {
@@ -117,9 +151,111 @@ impl RuntimeProvider for DnsRuntime {
 trait RelayIo: AsyncRead + AsyncWrite {}
 impl<T: AsyncRead + AsyncWrite> RelayIo for T {}
 
+/// SHOUTcast v1 servers answer `ICY 200 OK`, which Hyper's HTTP parser rejects.
+/// This wrapper rewrites exactly that status-line prefix to `HTTP/1.0 ` and
+/// passes every other byte, in both directions, through untouched. The rewrite
+/// only looks at the first four bytes the upstream sends.
+struct IcyStatus<T> {
+    inner: T,
+    detecting: bool,
+    seen: Vec<u8>,
+    head: Vec<u8>,
+    head_pos: usize,
+}
+impl<T> IcyStatus<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner,
+            detecting: true,
+            seen: Vec::with_capacity(4),
+            head: Vec::new(),
+            head_pos: 0,
+        }
+    }
+}
+impl<T: AsyncRead + Unpin> AsyncRead for IcyStatus<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        loop {
+            if this.head_pos < this.head.len() {
+                let n = (this.head.len() - this.head_pos).min(buf.remaining());
+                buf.put_slice(&this.head[this.head_pos..this.head_pos + n]);
+                this.head_pos += n;
+                return Poll::Ready(Ok(()));
+            }
+            if !this.detecting {
+                return Pin::new(&mut this.inner).poll_read(cx, buf);
+            }
+            // Read as much as the caller can take, exactly as the inner stream
+            // would have delivered it, so only the status-line prefix changes.
+            let mut scratch = vec![0u8; buf.remaining().clamp(4, 8192)];
+            let mut read = ReadBuf::new(&mut scratch);
+            match Pin::new(&mut this.inner).poll_read(cx, &mut read) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                Poll::Ready(Ok(())) => {}
+            }
+            let got = read.filled();
+            if got.is_empty() {
+                // End of stream: deliver whatever was seen, then EOF.
+                this.detecting = false;
+                this.head = std::mem::take(&mut this.seen);
+                this.head_pos = 0;
+                if this.head.is_empty() {
+                    return Poll::Ready(Ok(()));
+                }
+                continue;
+            }
+            this.seen.extend_from_slice(got);
+            if this.seen.len() < 4 && b"ICY ".starts_with(&this.seen) {
+                continue; // could still become "ICY "; wait for more bytes
+            }
+            this.detecting = false;
+            let seen = std::mem::take(&mut this.seen);
+            this.head = if seen.starts_with(b"ICY ") {
+                let mut rewritten = b"HTTP/1.0 ".to_vec();
+                rewritten.extend_from_slice(&seen[4..]);
+                rewritten
+            } else {
+                seen
+            };
+            this.head_pos = 0;
+        }
+    }
+}
+impl<T: AsyncWrite + Unpin> AsyncWrite for IcyStatus<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
 /// Scheme plus authority identifies an origin for credential forwarding: a
 /// redirect keeps authorization only while both are unchanged.
-fn origin(endpoint: &Endpoint) -> (Option<&str>, Option<&str>) {
+pub(crate) fn origin(endpoint: &Endpoint) -> (Option<&str>, Option<&str>) {
     (
         endpoint.uri.scheme_str(),
         endpoint.uri.authority().map(|a| a.as_str()),
@@ -303,6 +439,11 @@ impl Transport {
                 if response.status() != http::StatusCode::OK {
                     return Err(Failure::Status(response.status().as_u16()));
                 }
+                let mut response = response;
+                response.extensions_mut().insert(Resolved {
+                    endpoint: endpoint.clone(),
+                    authenticated: auth.is_some(),
+                });
                 return Ok(response);
             }
             // Disabled preserves historical behavior: the 3xx itself fails
@@ -325,6 +466,24 @@ impl Transport {
             hops = hops.saturating_add(1);
         }
     }
+    /// GET a small object (playlist, segment) completely, bounded by `limit` bytes.
+    pub(crate) async fn fetch(
+        &self,
+        endpoint: &Endpoint,
+        config: &RelayConfig,
+        auth: Option<&HeaderValue>,
+        tasks: &TaskScope,
+        own: [SocketAddr; 2],
+        limit: usize,
+    ) -> Result<bytes::Bytes, Failure> {
+        let response = self.open(endpoint, config, auth, tasks, own).await?;
+        read_limited(
+            response.into_body(),
+            limit,
+            Duration::from_millis(config.audio_timeout_ms),
+        )
+        .await
+    }
     async fn get(
         &self,
         endpoint: &Endpoint,
@@ -346,7 +505,7 @@ impl Transport {
             } else {
                 Box::new(socket)
             };
-            Ok::<_, Failure>(io)
+            Ok::<_, Failure>(Box::new(IcyStatus::new(io)) as Box<dyn RelayIo + Send + Unpin>)
         };
         let io = timeout(Duration::from_millis(config.connect_timeout_ms), connected)
             .await
@@ -440,6 +599,82 @@ mod tests {
         let result = transport.open(&endpoint, config, auth, &scope, own()).await;
         scope.close().await;
         result
+    }
+    #[tokio::test]
+    async fn shoutcast_icy_status_line_is_accepted() -> TestResult {
+        use http_body_util::BodyExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let origin = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = origin.local_addr()?.port();
+        // SHOUTcast v1 style: no content length, body delimited by closing the connection.
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await?;
+            let mut request = vec![];
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await?);
+            }
+            socket
+                .write_all(b"ICY 200 OK\r\nicy-name:Old Radio\r\nicy-metaint:8192\r\ncontent-type:audio/mpeg\r\n\r\nabc")
+                .await?;
+            socket.shutdown().await?;
+            let mut rest = vec![];
+            let _ = socket.read_to_end(&mut rest).await;
+            Ok::<_, io::Error>(())
+        });
+        let transport = Transport::new()?;
+        let config = RelayConfig {
+            connect_timeout_ms: 2000,
+            ..Default::default()
+        };
+        // The scope owns the connection driver, so it must outlive the body read.
+        let scope = TaskScope::default();
+        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/stream"))
+            .map_err(|_| io::Error::other("endpoint"))?;
+        let response = transport
+            .open(&endpoint, &config, None, &scope, own())
+            .await
+            .map_err(|f| io::Error::other(f.label()))?;
+        assert_eq!(response.status(), http::StatusCode::OK);
+        assert_eq!(response.headers()["icy-name"], "Old Radio");
+        assert_eq!(response.headers()["icy-metaint"], "8192");
+        assert_eq!(
+            response.into_body().collect().await?.to_bytes(),
+            b"abc".as_slice()
+        );
+        scope.close().await;
+        timeout(Duration::from_secs(5), task).await???;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn icy_prefix_detection_handles_split_reads_and_other_responses() -> TestResult {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // Delivered one byte at a time: still rewritten.
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let mut shim = IcyStatus::new(reader);
+        tokio::spawn(async move {
+            for byte in b"ICY 200 OK\r\n" {
+                let _ = writer.write_all(&[*byte]).await;
+                tokio::task::yield_now().await;
+            }
+        });
+        let mut out = String::new();
+        shim.read_to_string(&mut out).await?;
+        assert_eq!(out, "HTTP/1.0 200 OK\r\n");
+        // HTTP responses, near misses and tiny streams pass through unchanged.
+        for input in [
+            "HTTP/1.1 200 OK\r\n\r\n",
+            "ICX 200 OK\r\n",
+            "ICY",
+            "IC",
+            "",
+            "icy 200",
+        ] {
+            let mut shim = IcyStatus::new(input.as_bytes());
+            let mut out = String::new();
+            shim.read_to_string(&mut out).await?;
+            assert_eq!(out, input);
+        }
+        Ok(())
     }
     #[tokio::test]
     async fn tls_checks_certificates_and_supports_authenticated_https() -> TestResult {
