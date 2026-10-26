@@ -73,7 +73,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # max_handshakes = 128               # connections still sending request headers / TLS
 # max_listeners = 10000              # all mounts together
 # listeners_per_mount = 10000        # default per mount (0 = up to max_listeners)
-# retained_audio_budget = 1073741824 # bytes of retained audio, all mounts
+# retained_audio_budget = 2147483648 # bytes of retained audio, all mounts
 # relay_allocation_budget = 33554432 # 2 MiB per relay, at most 16 relays
 # header_timeout_ms = 5000
 # source_timeout_ms = 10000          # idle encoder

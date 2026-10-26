@@ -28,7 +28,7 @@ None of them cap how long a healthy stream may run.
 
 ## How the memory budget is checked
 
-At startup Quikcast adds up what it must be able to hold, in the worst case, and compares it with `retained_audio_budget` (1 GiB by default).
+At startup Quikcast adds up what it must be able to hold, in the worst case, and compares it with `retained_audio_budget` (2 GiB by default).
 
 ```text
 required = 2 × mounts × generation + max_listeners × listener
@@ -43,9 +43,10 @@ required = 2 × mounts × generation + max_listeners × listener
 |---|---|
 | 1 mount, 1,000 listeners | 115 MB |
 | 4 mounts, 2,000 listeners | 255 MB |
-| 10 mounts, 10,000 listeners | 1.16 GB (needs a bigger budget) |
+| 10 mounts, 10,000 listeners | 1.16 GB |
+| 64 mounts (the maximum), 10,000 listeners | 1.74 GB |
 
-If the sum is too big you will see:
+The defaults (`max_listeners = 10000` and a 2 GiB budget) already hold the maximum of 64 mounts, so you only meet this check after raising limits, lowering the budget, or turning on dynamic mounts. If the sum is too big you will see something like:
 
 ```text
 limits.retained_audio_budget: retained audio budget cannot cover admission reservations:
@@ -55,8 +56,8 @@ lower limits.max_listeners or raise limits.retained_audio_budget
 
 Fix it by lowering `max_listeners`, or by raising `retained_audio_budget`. Both are restart settings.
 
-::: warning The default budget is tight for many mounts
-With defaults (`max_listeners = 10000`, 1 GiB budget), one mount fits but several do not. If you add mounts and get the error above, lower `max_listeners` to what your bandwidth can actually serve.
+::: info The budget is a ceiling, not a preallocation
+Quikcast does not reserve this memory up front. Real memory use follows your audio: ring buffers fill as streams run and listeners connect. If you enable [dynamic mounts](/guide/mounts#let-encoders-create-streams-on-demand), the part of the budget your configured mounts and listeners do not use is what limits how many dynamic streams can exist at once.
 :::
 
 The reservation counts what Quikcast promises, not process memory: the operating system, your proxy and the HLS store (below) are on top.

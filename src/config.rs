@@ -85,7 +85,9 @@ impl Default for Limits {
             max_handshakes: 128,
             max_listeners: 10000,
             listeners_per_mount: 10000,
-            retained_audio_budget: 1024 * 1024 * 1024,
+            // A ceiling for startup arithmetic, not a preallocation. Large enough that the
+            // maximum of 64 mounts fits alongside the default 10,000 listeners.
+            retained_audio_budget: 2 * 1024 * 1024 * 1024,
             relay_allocation_budget: 32 * 1024 * 1024,
             header_timeout_ms: 5000,
             source_timeout_ms: 10000,
@@ -714,6 +716,22 @@ impl Limits {
             )
         })?;
         Ok((remaining / generation / 2).min(l.max_connections))
+    }
+}
+
+#[cfg(test)]
+mod default_limit_tests {
+    use super::*;
+
+    /// A first-time operator adding mounts must not hit the memory-budget check
+    /// before touching any limit: the default budget covers every allowed mount.
+    #[test]
+    fn default_limits_hold_the_maximum_number_of_static_mounts() -> Result<(), Error> {
+        let limits = Limits::default();
+        for mounts in [1, 2, 3, 8, 64] {
+            limits.dynamic_capacity(mounts)?;
+        }
+        Ok(())
     }
 }
 

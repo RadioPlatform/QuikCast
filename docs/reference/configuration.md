@@ -284,7 +284,7 @@ Startup checks that the memory you reserve fits `retained_audio_budget`. If it d
 | `max_handshakes` | `128` | 1 to `max_connections` |
 | `max_listeners` | `10000` | 1 to `max_connections` |
 | `listeners_per_mount` | `10000` | 0 to `max_listeners` |
-| `retained_audio_budget` | `1073741824` | enough for the reservation formula |
+| `retained_audio_budget` | `2147483648` | enough for the reservation formula |
 | `relay_allocation_budget` | `33554432` | at least 2 MiB per relay |
 | `header_timeout_ms` | `5000` | 1–3,600,000 |
 | `source_timeout_ms` | `10000` | 1–3,600,000 |
@@ -323,7 +323,7 @@ The default listener cap for each mount. `0` means no per-mount cap beyond `max_
 
 ### `retained_audio_budget`
 
-The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 1 GiB. The exact formula is in [Capacity and limits](/reference/limits).
+The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 2 GiB, enough for the maximum of 64 mounts with default listener limits. It is a ceiling for these checks, not memory Quikcast allocates up front. The exact formula is in [Capacity and limits](/reference/limits).
 
 ### `relay_allocation_budget`
 

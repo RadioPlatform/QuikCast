@@ -18,7 +18,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | `... exactly one of secret or secret_file` | Set one, not both and not neither. |
 | `Address already in use` | Another program (maybe a second Quikcast) uses that port. Stop it or change `listen`. |
 | `admin_listen` rejected | It must be a loopback address such as `127.0.0.1:9090`. |
-| `retained audio budget cannot cover admission reservations` | Your listener limits need more memory than the budget. Lower `max_listeners`, or raise `retained_audio_budget`. See [Capacity and limits](/reference/limits). |
+| `retained audio budget cannot cover admission reservations` | Your listener limits need more memory than the budget. The message says how much. Lower `max_listeners`, or raise `retained_audio_budget`. Older versions (default budget 1 GiB) hit this with only three mounts; upgrade, or set `retained_audio_budget = 2147483648` under `[limits]`. See [Capacity and limits](/reference/limits). |
 | `logging stdout must be a pipe, socket, terminal...` | You redirected output straight to a file. Use `\| tee file.log`, systemd or Docker. |
 | `relay ... requires a unique configured local mount` | A `[[relays]]` `mount` must match a `[[mounts]]` `path` exactly. |
 | `ip_allow_file ... contains no rules` | An allow list file with no rules would admit everyone. Add an entry, or remove the setting. |

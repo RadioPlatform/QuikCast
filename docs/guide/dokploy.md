@@ -143,7 +143,7 @@ curl -s http://127.0.0.1:9090/metrics | head
 
 ### Size the container
 
-Quikcast's audio uses little CPU, but bandwidth adds up: 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound. Check your server's network. In **Advanced → Resources** you can cap CPU and memory; leave at least **1 GiB** of memory for the default limits. See [Capacity and limits](/reference/limits), especially if you run more than one mount.
+Quikcast's audio uses little CPU, but bandwidth adds up: 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound. Check your server's network. In **Advanced → Resources** you can cap CPU and memory. Real memory use follows your audio (stream buffers plus connected listeners) and sits well below the `retained_audio_budget` figure, which is only a startup ceiling. Watch it in Dokploy's monitoring and leave headroom before setting a limit. See [Capacity and limits](/reference/limits).
 
 ### Nothing to back up
 
@@ -159,7 +159,7 @@ All runtime state is in memory. Keep a copy of your config and secrets, which li
 | `404 page not found` from Traefik | The domain is not attached to this application, or DNS points somewhere else. |
 | HTTPS certificate error | DNS does not point at the server yet, or ports 80/443 are blocked. Let's Encrypt needs both. |
 | Listeners all show the same IP | Add Traefik's network to `[trusted_proxies] ips`. Docker networks are usually `10.0.0.0/8` or `172.16.0.0/12`. |
-| Startup says `retained audio budget cannot cover admission reservations` | Several mounts with default limits. Lower `max_listeners` under `[limits]`. See [Capacity and limits](/reference/limits). |
+| Startup says `retained audio budget cannot cover admission reservations` | Your limits need more memory than `retained_audio_budget` allows (older versions failed here with just three mounts; the default budget is now 2 GiB). Lower `max_listeners` under `[limits]`, or raise the budget. See [Capacity and limits](/reference/limits). |
 | Stream cuts off after a few minutes | A proxy timeout in front of Traefik (a CDN or load balancer). Long-lived audio needs long timeouts and no buffering. |
 | Console login loops | Use the HTTPS domain. The session cookie is `Secure`, so browsers drop it over plain HTTP. |
 
