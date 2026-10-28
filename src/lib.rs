@@ -35,6 +35,8 @@ mod source_access;
 
 mod listener_auth;
 
+mod playlist;
+
 mod ui;
 
 mod tls;

@@ -3809,3 +3809,55 @@ async fn live_fallback_and_failback_keep_http_socket_identity_and_admin_controls
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn playlists_point_at_the_mount_and_inherit_its_signed_auth() -> TestResult {
+    let key = signed::KeyFile::new()?;
+    let mut c = config();
+    c.mounts[1].listener_auth = key.config();
+    let server = TestServer::start(c).await?;
+    let get = |path: &str| {
+        format!("GET {path} HTTP/1.0\r\nHost: radio.example:8000\r\n\r\n").into_bytes()
+    };
+    let m3u = request(server.address, &get("/station.mp3.m3u")).await?;
+    assert!(m3u.starts_with(b"HTTP/1.0 200"));
+    assert!(String::from_utf8_lossy(&m3u).contains("content-type: audio/x-mpegurl"));
+    assert!(response_body(&m3u)?.ends_with(b"http://radio.example:8000/station.mp3\n"));
+    let pls = request(server.address, &get("/station.mp3.pls")).await?;
+    assert!(
+        String::from_utf8_lossy(response_body(&pls)?)
+            .contains("File1=http://radio.example:8000/station.mp3\n")
+    );
+    let xspf = request(server.address, &get("/station.mp3.xspf")).await?;
+    assert!(String::from_utf8_lossy(&xspf).contains("content-type: application/xspf+xml"));
+    let head = request(
+        server.address,
+        b"HEAD /station.mp3.m3u HTTP/1.0\r\nHost: a\r\n\r\n",
+    )
+    .await?;
+    assert!(head.starts_with(b"HTTP/1.0 200") && response_body(&head)?.is_empty());
+    for path in ["/missing.mp3.m3u", "/.m3u"] {
+        assert!(
+            request(server.address, &get(path))
+                .await?
+                .starts_with(b"HTTP/1.0 404")
+        );
+    }
+    let no_host = request(server.address, b"GET /station.mp3.m3u HTTP/1.0\r\n\r\n").await?;
+    assert!(no_host.starts_with(b"HTTP/1.0 400"));
+
+    let expires = signed::now()? + 50;
+    let q = signed::query(signed::KEY, "/other.mp3", expires)?;
+    let denied = request(server.address, &get("/other.mp3.m3u")).await?;
+    assert!(denied.starts_with(b"HTTP/1.0 403"));
+    let wrong = signed::query(signed::KEY, "/station.mp3", expires)?;
+    let denied = request(server.address, &get(&format!("/other.mp3.m3u?{wrong}"))).await?;
+    assert!(denied.starts_with(b"HTTP/1.0 403"));
+    let signed_m3u = request(server.address, &get(&format!("/other.mp3.m3u?{q}&junk=1"))).await?;
+    assert!(signed_m3u.starts_with(b"HTTP/1.0 200"));
+    assert!(
+        String::from_utf8_lossy(response_body(&signed_m3u)?)
+            .ends_with(&format!("http://radio.example:8000/other.mp3?{q}\n"))
+    );
+    Ok(())
+}

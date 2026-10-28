@@ -652,6 +652,13 @@ async fn route(
     if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
         return error_response(&Error::MalformedRequest, &runtime.metrics);
     }
+    // A mount that is literally named like a playlist keeps winning over the suffix rule.
+    if let Some((base, format)) = crate::playlist::split(&head.path)
+        && !config.mounts.contains_key(&head.path)
+        && !matches!(runtime.mount(&head.path), Ok(Some(_)))
+    {
+        return playlist_response(&head, base, format, &runtime, &config);
+    }
     let requested = config.mounts.get(&head.path);
     let dynamic = if requested.is_none() {
         match runtime.mount(&head.path) {
@@ -757,6 +764,50 @@ async fn route(
     response
         .headers_mut()
         .insert("server", http::HeaderValue::from_static("Quikcast"));
+    response
+}
+
+fn playlist_response(
+    head: &Head,
+    base: &str,
+    format: crate::playlist::Format,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Response<HttpBody> {
+    match runtime.mount(base) {
+        Ok(Some(_)) => {}
+        Ok(None) => return error_response(&Error::NotFound, &runtime.metrics),
+        Err(error) => return error_response(&error, &runtime.metrics),
+    }
+    let settings = config.mounts.get(base);
+    if let Some(response) = access_response(head, runtime, settings.map(|s| &s.access), config) {
+        return response;
+    }
+    // The signature covers the mount, so the same grant opens the playlist and the stream.
+    let grant = match settings.map(|s| s.listener_auth.verify(base, &head.query)) {
+        Some(Err(())) => {
+            crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
+            return signed_auth_denied(head);
+        }
+        Some(Ok(Some(grant))) => grant.query,
+        _ => String::new(),
+    };
+    let Some(body) =
+        crate::playlist::render(format, base, &grant, &head.headers, config.tls.is_some())
+    else {
+        return error_response(&Error::MalformedRequest, &runtime.metrics);
+    };
+    let mut response = finite(StatusCode::OK, body);
+    if head.method == Method::HEAD {
+        *response.body_mut() = Full::new(Bytes::new()).boxed_unsync();
+    }
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        http::HeaderValue::from_static(format.content_type()),
+    );
+    headers.insert("cache-control", http::HeaderValue::from_static("no-store"));
+    headers.insert("server", http::HeaderValue::from_static("Quikcast"));
     response
 }
 

@@ -29,6 +29,14 @@ Give each stream its own secret file. Then a leaked password only lets someone t
 - Letters, digits and `/ . _ - ~` only. Paths are case-sensitive.
 - `/api`, `/admin`, `/internal`, `/health`, `/metrics` and `/hls` are reserved.
 
+## Playlist files
+
+Add `.m3u`, `.pls` or `.xspf` to any mount path to get a playlist that points at the stream. `/stations/jazz.m3u` returns a one-entry playlist for `/stations/jazz`, ready to open in VLC, iTunes or a phone.
+
+- The stream URL is built from the request's `Host` header, using `https` when TLS is enabled. A request without a usable `Host` gets `400`.
+- Playlists follow the mount's access rules and signed-URL auth. A valid `expires` and `sig` on the playlist URL are carried into the stream URL inside it, so the same signed link works for both.
+- A mount literally named `/jazz.m3u` takes priority over the playlist rule.
+
 ## One source per mount
 
 Only one encoder can broadcast to a mount at a time. A second encoder is refused with `409`, so a forgotten test encoder can never silently replace your real show. When the encoder disconnects, its listeners are disconnected too, and players reconnect when the next session starts.
