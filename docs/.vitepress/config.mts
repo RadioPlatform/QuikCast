@@ -10,7 +10,8 @@ export default withMermaid(defineConfig({
   base,
   cleanUrls: true,
   lastUpdated: true,
-  srcExclude: ['internal/**', 'node_modules/**'],
+  // public/ is copied verbatim; keep raw Markdown there (ai.md) out of page rendering.
+  srcExclude: ['internal/**', 'node_modules/**', 'public/**'],
   vite: {
     // Pre-bundle Mermaid's CommonJS dependencies so the dev server can load them.
     optimizeDeps: { include: ['mermaid'] },
