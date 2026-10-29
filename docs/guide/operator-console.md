@@ -87,7 +87,7 @@ It shows the station state, uptime and listener count, and lists only the mounts
 ## Sign-in protection
 
 - One operator account, separate from the encoder and management credentials.
-- Sessions last one hour, in memory. Restarting signs everyone out.
+- Sessions last one hour by default (change it with [`session_duration`](/reference/configuration#session-duration)), counted from sign-in, and are kept in memory. Restarting signs everyone out.
 - Five attempts per second per address, with protection against brute-force bursts.
 - Changing the password, username or mode invalidates existing sessions after the next reload.
 

@@ -99,6 +99,6 @@ Some limits are built in and have no setting:
 | User-Agent rule lists | 256 rules of 1–256 bytes |
 | Country lists | 249 codes |
 | Signed-link HLS entries | 64 |
-| Console sessions | 128, one hour each |
+| Console sessions | 128, one hour each by default (`ui.session_duration`) |
 | Management request bodies | none allowed |
 | Country database file | 128 MiB, 2 million records |

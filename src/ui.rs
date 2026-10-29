@@ -16,7 +16,8 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
-const TTL: Duration = Duration::from_secs(3600);
+const MIN_TTL_S: u64 = 60;
+const MAX_TTL_S: u64 = 30 * 24 * 3600;
 const MAX_SESSIONS: usize = 128;
 const COOKIE: &str = "quikcast_ui";
 const MAX_LOGIN_CLIENTS: usize = 256;
@@ -124,6 +125,7 @@ pub(crate) struct Console {
     username: String,
     password: [u8; 32],
     secure: bool,
+    ttl: Duration,
     public_mounts: Vec<String>,
     public_url: Option<String>,
     sessions: Mutex<Sessions>,
@@ -152,6 +154,12 @@ impl Console {
                 "ui.public_mounts must name existing mounts",
             ));
         }
+        if !(MIN_TTL_S..=MAX_TTL_S).contains(&config.session_duration) {
+            return Err(Error::Configuration(
+                "ui.session_duration must be between 60 and 2592000 seconds",
+            ));
+        }
+        let ttl = Duration::from_secs(config.session_duration);
         let public_url = config.public_url.as_deref().map(public_url).transpose()?;
         let mut password = [0; 32];
         if config.mode == UiMode::Private {
@@ -180,6 +188,7 @@ impl Console {
             && old.username == config.username
             && bool::from(old.password.ct_eq(&password))
             && old.secure == config.secure_cookie
+            && old.ttl == ttl
             && old.public_mounts == config.public_mounts
             && old.public_url == public_url
         {
@@ -190,6 +199,7 @@ impl Console {
             username: config.username.clone(),
             password,
             secure: config.secure_cookie,
+            ttl,
             public_mounts: config.public_mounts.clone(),
             public_url,
             sessions: Mutex::new(Sessions {
@@ -249,12 +259,12 @@ impl Console {
             id.clone(),
             Session {
                 csrf,
-                expires: Instant::now() + TTL,
+                expires: Instant::now() + self.ttl,
             },
         );
         let mut r = response(StatusCode::NO_CONTENT, "", "text/plain");
         r.headers_mut()
-            .insert("set-cookie", self.cookie(&id, TTL.as_secs())?);
+            .insert("set-cookie", self.cookie(&id, self.ttl.as_secs())?);
         Ok(r)
     }
     fn cookie(&self, id: &str, age: u64) -> Result<HeaderValue, Error> {
@@ -648,7 +658,7 @@ mod tests {
         ui.sessions.lock().map_err(|_| "lock")?.entries.insert(
             id.clone(),
             Session {
-                expires: Instant::now() + TTL,
+                expires: Instant::now() + ui.ttl,
                 csrf: "token".into(),
             },
         );
@@ -707,6 +717,31 @@ mod tests {
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         assert_eq!(data["mounts"][0]["available"], true);
+        Ok(())
+    }
+    #[test]
+    fn session_duration_is_bounded_and_sets_the_cookie_lifetime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config = |session_duration| UiConfig {
+            enabled: true,
+            mode: UiMode::Public,
+            session_duration,
+            ..UiConfig::default()
+        };
+        for bad in [0, MIN_TTL_S - 1, MAX_TTL_S + 1] {
+            assert!(Console::prepare(&config(bad), &HashMap::new(), None).is_err());
+        }
+        let ui = Console::prepare(&config(MAX_TTL_S), &HashMap::new(), None)?.ok_or("ui")?;
+        let head = crate::protocol::parse(b"GET /ui HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+        let cookie = ui.establish(&head)?.headers()["set-cookie"]
+            .to_str()?
+            .to_owned();
+        assert!(cookie.contains(&format!("Max-Age={MAX_TTL_S}")));
+        let same = Console::prepare(&config(MAX_TTL_S), &HashMap::new(), Some(&ui))?.ok_or("ui")?;
+        assert!(Arc::ptr_eq(&ui, &same));
+        let changed =
+            Console::prepare(&config(MIN_TTL_S), &HashMap::new(), Some(&ui))?.ok_or("ui")?;
+        assert!(!Arc::ptr_eq(&ui, &changed));
         Ok(())
     }
     #[test]

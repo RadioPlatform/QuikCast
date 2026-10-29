@@ -241,6 +241,17 @@ Path to a file holding the password: at least 15 characters excluding surroundin
 
 Marks the session cookie `Secure`, so browsers only send it over HTTPS. Leave it on in production, including when a proxy terminates TLS. Set it to `false` only for throwaway testing over plain HTTP.
 
+### `session_duration`
+
+> **Type** `integer` (seconds) · **Default** `3600` · **Range** 60–2,592,000 (30 days) · **Applies** reload
+
+How long a console sign-in stays valid. The clock starts at login and is not extended by activity, so the operator signs in again once it runs out. The same value sets the cookie's `Max-Age`. Sessions are held in memory, so a restart still signs everyone out, and so does any change to the console settings, including this one.
+
+```toml
+[ui]
+session_duration = 28800 # stay signed in for 8 hours
+```
+
 ### `public_url`
 
 > **Type** `string` · **Default** none · **Applies** reload

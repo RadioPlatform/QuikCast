@@ -641,6 +641,8 @@ pub struct UiConfig {
     pub username: String,
     pub password_file: Option<std::path::PathBuf>,
     pub secure_cookie: bool,
+    /// Seconds a console sign-in stays valid, measured from login.
+    pub session_duration: u64,
     /// Explicit disclosure consent for mount identifiers on the public status page.
     pub public_mounts: Vec<String>,
     /// Externally visible address of the streaming listener (for example
@@ -661,6 +663,7 @@ impl Default for UiConfig {
             username: String::new(),
             password_file: None,
             secure_cookie: true,
+            session_duration: 3600,
             public_mounts: Vec::new(),
             public_url: None,
         }

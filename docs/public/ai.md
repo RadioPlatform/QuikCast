@@ -1268,7 +1268,7 @@ It shows the station state, uptime and listener count, and lists only the mounts
 ### Sign-in protection
 
 - One operator account, separate from the encoder and management credentials.
-- Sessions last one hour, in memory. Restarting signs everyone out.
+- Sessions last one hour by default (change it with `session_duration`), counted from sign-in, and are kept in memory. Restarting signs everyone out.
 - Five attempts per second per address, with protection against brute-force bursts.
 - Changing the password, username or mode invalidates existing sessions after the next reload.
 
@@ -1997,6 +1997,17 @@ Path to a file holding the password: at least 15 characters excluding surroundin
 Marks the session cookie `Secure`, so browsers only send it over HTTPS. Leave it on in production, including when a proxy terminates TLS. Set it to `false` only for throwaway testing over plain HTTP.
 
 #### `public_url`
+
+#### `session_duration`
+
+> **Type** `integer` (seconds) · **Default** `3600` · **Range** 60–2,592,000 (30 days) · **Applies** reload
+
+How long a console sign-in stays valid. The clock starts at login and is not extended by activity, so the operator signs in again once it runs out. The same value sets the cookie's `Max-Age`. Sessions are held in memory, so a restart still signs everyone out, and so does any change to the console settings, including this one.
+
+```toml
+[ui]
+session_duration = 28800 # stay signed in for 8 hours
+```
 
 > **Type** `string` · **Default** none · **Applies** reload
 
@@ -4070,7 +4081,7 @@ Some limits are built in and have no setting:
 | User-Agent rule lists | 256 rules of 1–256 bytes |
 | Country lists | 249 codes |
 | Signed-link HLS entries | 64 |
-| Console sessions | 128, one hour each |
+| Console sessions | 128, one hour each by default (`ui.session_duration`) |
 | Management request bodies | none allowed |
 | Country database file | 128 MiB, 2 million records |
 
@@ -4231,6 +4242,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 
 # ---------------------------------------------------------------------------
 # Capacity limits                                             (restart)
+# session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
 # ---------------------------------------------------------------------------
 # Values shown are the defaults. Change only what you must; startup rejects
 # combinations whose memory budgets do not fit.
@@ -4429,6 +4441,7 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 
 # Listener restrictions; see the listener-access operator guide.
 # [access]
+# session_duration = 3600 # seconds a console sign-in lasts
 # ip_deny = ["203.0.113.0/24"]
 # ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; up to 10000 rules.
 # user_agent_deny = ["exact:blocked-client"]
