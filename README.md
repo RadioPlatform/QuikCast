@@ -16,7 +16,7 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 
 ## Get started
 
-1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux, macOS and Windows. You can also run the [Docker image](docs/guide/installation.md#docker).
+1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux and macOS. You can also run the [Docker image](docs/guide/installation.md#docker).
 2. Create a password file and a three-line `quikcast.toml`:
 
    ```toml

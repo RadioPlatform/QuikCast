@@ -4,8 +4,8 @@ Pick whichever way suits you. Both give you the same single program, `quikcast`.
 
 ## Download a release (recommended)
 
-1. Open the [releases page](https://github.com/RadioPlatform/QuikCast/releases) and download the archive for your system. Builds exist for Linux, macOS and Windows.
-2. Extract it. You get the `quikcast` program (`quikcast.exe` on Windows) and an example configuration in `config/`.
+1. Open the [releases page](https://github.com/RadioPlatform/QuikCast/releases) and download the archive for your system. Builds exist for Linux and macOS.
+2. Extract it. You get the `quikcast` program and an example configuration in `config/`.
 3. Check that it runs:
 
 ```sh
