@@ -805,8 +805,9 @@ impl Relay {
     ) -> Result<(), Failure> {
         let upstream = &self.upstreams[index];
         let mount = runtime
-            .mounts
+            .mounts()
             .get(&self.config.mount)
+            .cloned()
             .ok_or(Failure::Internal)?;
         let resolved: Resolved = response
             .extensions()
@@ -964,7 +965,7 @@ impl Relay {
                             _ => Failure::Capacity,
                         })?;
                         new.start().map_err(|_| Failure::Internal)?;
-                        self.connected(revision, index, runtime, mount, &new)?;
+                        self.connected(revision, index, runtime, &mount, &new)?;
                         claimed = Some(media);
                         lease = Some(new);
                     }
@@ -989,7 +990,7 @@ impl Relay {
                         lease.reason = DisconnectReason::MalformedInput;
                         Failure::Media
                     })?;
-                self.audio_published(revision, runtime, mount, audio.bytes.len())?;
+                self.audio_published(revision, runtime, &mount, audio.bytes.len())?;
                 last_audio = Instant::now();
             }
             if current.end {

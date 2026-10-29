@@ -22,7 +22,7 @@ This file is the complete documentation for configuring **Quikcast**, a self-hos
 - **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1-64 static mounts.
 - **Mounts need credentials** (`secret_file` or `secret`) unless `[sources]` supplies usable global source credentials.
 - **Playlist files.** Appending `.m3u`, `.pls` or `.xspf` to a mount path (for example `/stations/jazz.m3u`) returns a one-entry playlist pointing at the stream. See "Playlist files" in Part 2.
-- **Reloading.** `kill -HUP <pid>` reloads policy, proxy, credential, fallback, relay and HLS CORS/auth settings atomically; a failed reload keeps the old config. Listening addresses, the mount list (adding/removing a `[[mounts]]`), enabling/disabling `[tls]`, every `[limits]` value and HLS capacity settings need a **restart**. Full table: "What can be reloaded" in Part 5.
+- **Reloading.** `kill -HUP <pid>` reloads policy, proxy, credential, fallback, relay and HLS CORS/auth settings atomically; a failed reload keeps the old config. Adding or removing a `[[mounts]]` also reloads: a new stream appears without touching the others, and a removed one disconnects its encoder and listeners. Listening addresses, a mount's `listener_limit`, enabling/disabling `[tls]`, every `[limits]` value and HLS capacity settings need a **restart**. Full table: "What can be reloaded" in Part 5.
 - **Logs** go to standard output, which must be a terminal, pipe or socket (not a regular file). `QUIKCAST_LOG` overrides `log_filter`.
 
 ## Agent workflow
@@ -76,7 +76,7 @@ Each recipe is a fragment to merge into the config. Details and all options are 
 - Reusing one secret for several mounts or for HLS.
 - An empty `ip_allow_file` (an allow list with no rules would admit everyone, so it is rejected; an empty deny file is fine).
 - Testing a country allow list from `127.0.0.1`: private addresses have no country and fail the allow list.
-- Expecting `kill -HUP` to add a new `[[mounts]]` entry or change `[limits]`; those need a restart.
+- Expecting `kill -HUP` to change `[limits]` or a mount's `listener_limit`; those need a restart. Removing a `[[mounts]]` entry on reload disconnects its encoder and listeners.
 - Redirecting stdout to a regular file (use a pipe, `tee`, systemd or Docker).
 - Forgetting that a mount is `404` for listeners until an encoder is connected; Quikcast does not serve silence.
 
@@ -425,6 +425,8 @@ listener_limit = 100
 ```
 
 Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts.
+
+You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see [reload](/guide/production#change-settings-without-stopping)). New streams are available at once and other streams are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names each removed mount. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
 
 > **Tip: Use a different password per mount**
 Give each stream its own secret file. Then a leaked password only lets someone take over that one stream.
@@ -1468,7 +1470,7 @@ quikcast --config /etc/quikcast/quikcast.toml --check && kill -HUP "$(pidof quik
 
 A reload is **all or nothing**. If anything is wrong the running configuration is kept and the reason is logged. Connected encoders and listeners are not interrupted.
 
-These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console and HLS credentials. These need a **restart**: `listen`, `admin_listen`, `log_filter`, adding or removing mounts, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings. See the full table (see "Configuration reference").
+These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console and HLS credentials. You can also add or remove `[[mounts]]` entries: new streams appear without touching the others, and a removed stream disconnects its encoder and listeners. These need a **restart**: `listen`, `admin_listen`, `log_filter`, a mount's `listener_limit`, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings. See the full table (see "Configuration reference").
 
 The signal returns immediately and does not say whether it worked. Check the logs, or compare `config_generation` and `config_reload_failures_total` in the metrics.
 
@@ -1745,7 +1747,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | Symptom | What to check |
 |---|---|
 | Nothing changed after `kill -HUP` | Read the logs: a rejected reload says why and keeps the old config. Also check you edited the file Quikcast was started with. |
-| "restart required" | You changed something that needs a restart: addresses, limits, the mount list or enabling TLS. |
+| "restart required" | You changed something that needs a restart: addresses, limits, a mount's `listener_limit` or enabling TLS. |
 
 ### Still stuck?
 
@@ -1996,8 +1998,6 @@ Path to a file holding the password: at least 15 characters excluding surroundin
 
 Marks the session cookie `Secure`, so browsers only send it over HTTPS. Leave it on in production, including when a proxy terminates TLS. Set it to `false` only for throwaway testing over plain HTTP.
 
-#### `public_url`
-
 #### `session_duration`
 
 > **Type** `integer` (seconds) · **Default** `3600` · **Range** 60–2,592,000 (30 days) · **Applies** reload
@@ -2008,6 +2008,8 @@ How long a console sign-in stays valid. The clock starts at login and is not ext
 [ui]
 session_duration = 28800 # stay signed in for 8 hours
 ```
+
+#### `public_url`
 
 > **Type** `string` · **Default** none · **Applies** reload
 
@@ -2136,13 +2138,15 @@ Only one encoder can own a mount at a time. A second one is refused with `409 So
 
 #### `path`
 
-> **Type** `string` · **Default** none (required) · **Applies** restart to add or remove a mount
+> **Type** `string` · **Default** none (required) · **Applies** reload
 
 The URL path listeners use. It must start with `/`, be at most 2,048 bytes, and use only ASCII letters, digits and `/ . _ - ~`. Names are case-sensitive, and nested names such as `/stations/jazz` are fine.
 
 Not allowed: `/` alone, a trailing `/`, `//`, `.` or `..` parts, spaces, Unicode, or any path under the reserved roots `/api`, `/admin`, `/internal`, `/health`, `/metrics` and `/hls`.
 
 The extension does not choose the codec. `/radio.mp3` can carry any supported format; the encoder's content type decides.
+
+Adding a `[[mounts]]` entry and reloading creates the stream without touching the others. Removing one disconnects its encoder and listeners; every other mount keeps streaming. Renaming a path is a removal plus an addition. A reload that adds a path is refused, and the running configuration is kept, if an encoder-created mount is already using that path, if the mount count or the `limits.retained_audio_budget` arithmetic no longer fits, or if the encoder-created mounts already live would no longer fit in the remaining budget.
 
 #### `username`
 
@@ -2553,11 +2557,12 @@ kill -HUP "$(pidof quikcast)"
 | `[tls]` certificate and key files | `listen`, `admin_listen`, `log_filter` |
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]`, `[ui]` | Every `[limits]` setting |
-| `[access]` and every list file | Adding or removing a `[[mounts]]` entry, and `listener_limit` |
+| `[access]` and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[[relays]]` (a changed relay restarts) | |
 | `[hls]` credentials, `cors_origin`, `listener_auth` | |
+| Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
 A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see Operations: reload, drain and troubleshooting (see "Production checklist").
 
@@ -4237,12 +4242,12 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # username = "admin"
 # password_file = "secrets/ui-password"
 # secure_cookie = true          # keep true behind HTTPS
+# session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
 # public_mounts = ["/radio.mp3"] # mount names a public status page may disclose
 # public_url = "https://radio.example.com" # address for the console's copy-URL and test-play links
 
 # ---------------------------------------------------------------------------
 # Capacity limits                                             (restart)
-# session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
 # ---------------------------------------------------------------------------
 # Values shown are the defaults. Change only what you must; startup rejects
 # combinations whose memory budgets do not fit.
@@ -4264,7 +4269,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
-# Mounts (encoder-fed streams). 1-64 static mounts.           (restart to add/remove; credentials reload)
+# Mounts (encoder-fed streams). 1-64 static mounts.           (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
 path = "/radio.mp3"                  # canonical: leading "/", no trailing "/", no duplicates
@@ -4436,12 +4441,12 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 # username = "admin"
 # password_file = "secrets/ui-password"
 # secure_cookie = true # Required behind HTTPS in production.
+# session_duration = 3600 # seconds a console sign-in lasts
 # public_mounts = ["/radio.mp3"]
 # public_url = "https://radio.example.com" # used for the console's copy-URL and test-play links
 
 # Listener restrictions; see the listener-access operator guide.
 # [access]
-# session_duration = 3600 # seconds a console sign-in lasts
 # ip_deny = ["203.0.113.0/24"]
 # ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; up to 10000 rules.
 # user_agent_deny = ["exact:blocked-client"]

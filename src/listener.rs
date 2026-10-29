@@ -353,8 +353,8 @@ secret = "0123456789abcdef"
     async fn body_flush_subscription_idle_failback_icy_interval_and_source_eof() -> Result<(), Error>
     {
         let runtime = setup()?;
-        let main = &runtime.mounts["/main"];
-        let backup_mount = &runtime.mounts["/backup"];
+        let main = &runtime.mounts()["/main"];
+        let backup_mount = &runtime.mounts()["/backup"];
         let mut primary = main.claim(SourceMetadata::default())?;
         primary.start()?;
         let mut backup = backup_mount.claim(SourceMetadata::default())?;
@@ -403,8 +403,8 @@ secret = "0123456789abcdef"
     async fn body_finishes_held_partial_frame_and_refreshes_same_revision_icy_title()
     -> Result<(), Error> {
         let runtime = setup()?;
-        let main = &runtime.mounts["/main"];
-        let backup_mount = &runtime.mounts["/backup"];
+        let main = &runtime.mounts()["/main"];
+        let backup_mount = &runtime.mounts()["/backup"];
         let mut primary = main.claim(SourceMetadata::default())?;
         primary.start()?;
         let mut backup = backup_mount.claim(SourceMetadata::default())?;
@@ -436,9 +436,9 @@ secret = "0123456789abcdef"
     {
         for partial in [false, true] {
             let runtime = setup()?;
-            let mut primary = runtime.mounts["/main"].claim(SourceMetadata::default())?;
+            let mut primary = runtime.mounts()["/main"].claim(SourceMetadata::default())?;
             primary.start()?;
-            let mut backup = runtime.mounts["/backup"].claim(SourceMetadata::default())?;
+            let mut backup = runtime.mounts()["/backup"].claim(SourceMetadata::default())?;
             backup.start()?;
             let mut body = body(runtime.clone(), false)?;
             let data = frames(0x11);
@@ -455,7 +455,7 @@ secret = "0123456789abcdef"
             backup.publish(&other, &runtime.metrics, 16384)?;
             drop(primary);
             assert!(matches!(poll(&mut body), Poll::Ready(None)));
-            assert!(body.lease.serves(&runtime.mounts["/main"]));
+            assert!(body.lease.serves(&runtime.mounts()["/main"]));
         }
         Ok(())
     }

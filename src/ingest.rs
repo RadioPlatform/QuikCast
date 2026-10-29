@@ -80,7 +80,7 @@ pub(crate) fn admit(
     metadata.connection = head.connection.clone();
     let admission = if settings.is_some() {
         runtime
-            .mounts
+            .mounts()
             .get(&head.path)
             .ok_or(Error::NotFound)?
             .claim(metadata)
@@ -219,7 +219,7 @@ mod source_access_tests {
         )?;
         let server = Server::new(config)?;
         let runtime = &server.runtime;
-        let mount = runtime.mounts.get("/radio").ok_or(Error::NotFound)?;
+        let mount = runtime.mount("/radio")?.ok_or(Error::NotFound)?;
         for media in ["audio/mpeg", "audio/aac", "audio/ogg", "audio/flac"] {
             let mut head = parse(
                 format!("PUT /radio HTTP/1.1\r\nHost: x\r\nContent-Type: {media}\r\n\r\n")

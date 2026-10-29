@@ -74,7 +74,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | Symptom | What to check |
 |---|---|
 | Nothing changed after `kill -HUP` | Read the logs: a rejected reload says why and keeps the old config. Also check you edited the file Quikcast was started with. |
-| "restart required" | You changed something that needs a restart: addresses, limits, the mount list or enabling TLS. |
+| "restart required" | You changed something that needs a restart: addresses, limits, a mount's `listener_limit` or enabling TLS. |
 
 ## Still stuck?
 

@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -55,6 +55,8 @@ pub(crate) struct Mount {
 pub(crate) struct DynamicMounts {
     mounts: Mutex<BTreeMap<String, Arc<Mount>>>,
     capacity: Arc<Semaphore>,
+    /// Permits `capacity` was sized to; only changed by `commit`, under the `mounts` lock.
+    total: AtomicUsize,
     next_generation: AtomicU64,
 }
 impl DynamicMounts {
@@ -62,6 +64,7 @@ impl DynamicMounts {
         Self {
             mounts: Mutex::new(BTreeMap::new()),
             capacity: Arc::new(Semaphore::new(capacity)),
+            total: AtomicUsize::new(capacity),
             next_generation: AtomicU64::new(0),
         }
     }
@@ -82,6 +85,38 @@ impl DynamicMounts {
             .cloned()
             .collect())
     }
+    /// Resize the pool to `capacity` and run `publish`, as one step with respect to `claim`.
+    /// Refused, with nothing changed, when a new configured path is already held by an
+    /// encoder-created mount or the pool cannot shrink below what is in use.
+    pub(crate) fn commit(
+        &self,
+        added: &[String],
+        capacity: usize,
+        publish: impl FnOnce(),
+    ) -> Result<(), Error> {
+        let mounts = self.mounts.lock().map_err(|_| Error::StateUnavailable)?;
+        if added.iter().any(|path| mounts.contains_key(path)) {
+            return Err(Error::Configuration(
+                "mounts: a new mount path is in use by a live encoder-created mount",
+            ));
+        }
+        let total = self.total.load(Ordering::Relaxed);
+        if capacity < total {
+            let shrink = total - capacity;
+            if self.capacity.available_permits() < shrink
+                || self.capacity.forget_permits(shrink) != shrink
+            {
+                return Err(Error::Configuration(
+                    "mounts: the added mounts would shrink the encoder-created mount capacity below the number in use",
+                ));
+            }
+        } else {
+            self.capacity.add_permits(capacity - total);
+        }
+        self.total.store(capacity, Ordering::Relaxed);
+        publish();
+        Ok(())
+    }
     pub(crate) fn claim(
         self: &Arc<Self>,
         path: &str,
@@ -89,6 +124,10 @@ impl DynamicMounts {
         runtime: &crate::server::Runtime,
     ) -> Result<SourceLease, Error> {
         let mut mounts = self.mounts.lock().map_err(|_| Error::StateUnavailable)?;
+        // A reload publishes under this lock, so a configured path is never also created here.
+        if runtime.config.load().static_mounts.contains_key(path) {
+            return Err(Error::NotFound);
+        }
         if let Some(mount) = mounts.get(path) {
             return mount.claim(metadata);
         }
@@ -1283,6 +1322,26 @@ mod management_tests {
         assert_eq!(wins.load(Ordering::Relaxed), 3);
         assert_eq!(mount.listeners.available_permits(), 3);
         assert_eq!(mount.snapshot()?.active_listeners, 0);
+        Ok(())
+    }
+    #[test]
+    fn dynamic_pool_commit_resizes_only_when_nothing_in_use_is_lost() -> Result<(), Error> {
+        let pool = DynamicMounts::new(3);
+        let in_use = pool
+            .capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::StateUnavailable)?;
+        let mut published = 0;
+        // Two permits are free, so shrinking by two is fine but by three is not.
+        assert!(pool.commit(&[], 0, || published += 1).is_err());
+        assert_eq!((published, pool.capacity.available_permits()), (0, 2));
+        pool.commit(&[], 1, || published += 1)?;
+        assert_eq!((published, pool.capacity.available_permits()), (1, 0));
+        pool.commit(&[], 4, || published += 1)?;
+        assert_eq!((published, pool.capacity.available_permits()), (2, 3));
+        drop(in_use);
+        assert_eq!(pool.capacity.available_permits(), 4);
         Ok(())
     }
     #[test]

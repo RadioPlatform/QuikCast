@@ -33,7 +33,6 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Runtime {
-    pub mounts: HashMap<String, Arc<Mount>>,
     pub dynamic_mounts: Arc<crate::mounts::DynamicMounts>,
     pub(crate) config: arc_swap::ArcSwap<crate::reload::Snapshot>,
     pub(crate) static_config: crate::reload::StaticConfig,
@@ -50,14 +49,18 @@ pub(crate) struct Runtime {
     pub(crate) started_at: u64,
 }
 impl Runtime {
+    /// The configured mounts as of the current snapshot.
+    pub(crate) fn mounts(&self) -> Arc<HashMap<String, Arc<Mount>>> {
+        self.config.load().static_mounts.clone()
+    }
     pub(crate) fn mount(&self, path: &str) -> Result<Option<Arc<Mount>>, Error> {
-        if let Some(mount) = self.mounts.get(path) {
+        if let Some(mount) = self.mounts().get(path) {
             return Ok(Some(mount.clone()));
         }
         self.dynamic_mounts.get(path)
     }
     pub(crate) fn all_mounts(&self) -> Result<Vec<Arc<Mount>>, Error> {
-        let mut mounts: Vec<_> = self.mounts.values().cloned().collect();
+        let mut mounts: Vec<_> = self.mounts().values().cloned().collect();
         mounts.extend(self.dynamic_mounts.all()?);
         Ok(mounts)
     }
@@ -85,22 +88,7 @@ impl Server {
         let static_config = crate::reload::StaticConfig::new(&config);
         let metrics = Arc::new(Metrics::default());
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
-        let mut mounts = HashMap::with_capacity(config.mounts.len());
-        for mount in &config.mounts {
-            let configured = Mount::new(
-                mount.path.clone(),
-                {
-                    let mut limits = config.limits.clone();
-                    if let Some(limit) = mount.listener_limit {
-                        limits.listeners_per_mount = limit;
-                    }
-                    limits
-                },
-                metrics.clone(),
-                lifecycle.clone(),
-            );
-            mounts.insert(mount.path.clone(), Arc::new(configured));
-        }
+        let mounts = crate::reload::mount_set(&config, None, &metrics, &lifecycle);
         let dynamic_capacity = config.limits.dynamic_capacity(config.mounts.len())?;
         let snapshot = crate::reload::Snapshot::prepare(&config, &mounts, None, &static_config)?;
         let hls = config
@@ -115,7 +103,6 @@ impl Server {
             reload_preparations: Arc::new(Semaphore::new(1)),
             config_changed: tokio::sync::Notify::new(),
             hls,
-            mounts,
             dynamic_mounts: Arc::new(crate::mounts::DynamicMounts::new(dynamic_capacity)),
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
@@ -286,7 +273,7 @@ impl BoundServer {
         self.runtime.shutdown.cancel();
         for mount in self
             .runtime
-            .mounts
+            .mounts()
             .values()
             .cloned()
             .chain(self.runtime.dynamic_mounts.all().unwrap_or_default())

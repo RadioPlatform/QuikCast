@@ -82,7 +82,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
-# Mounts (encoder-fed streams). 1-64 static mounts.           (restart to add/remove; credentials reload)
+# Mounts (encoder-fed streams). 1-64 static mounts.           (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
 path = "/radio.mp3"                  # canonical: leading "/", no trailing "/", no duplicates

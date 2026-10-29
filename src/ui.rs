@@ -338,7 +338,7 @@ fn status(ui: &Console, runtime: &Runtime) -> Result<Response<HttpBody>, Error> 
     let mut mounts = Vec::new();
     for path in &ui.public_mounts {
         let info = runtime
-            .mounts
+            .mounts()
             .get(path)
             .ok_or(Error::StateUnavailable)?
             .snapshot()?;
@@ -706,7 +706,7 @@ mod tests {
         let runtime = crate::server::Server::new(config)?.runtime;
         let config = runtime.config.load_full();
         let ui = config.ui.as_ref().ok_or("ui")?;
-        let mount = runtime.mounts.get("/radio").ok_or("mount")?;
+        let mount = runtime.mount("/radio")?.ok_or("mount")?;
         let mut source = mount.claim(crate::protocol::SourceMetadata::default())?;
         let response = status(ui, &runtime)?;
         let data: serde_json::Value =

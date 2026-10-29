@@ -71,7 +71,7 @@ quikcast --config /etc/quikcast/quikcast.toml --check && kill -HUP "$(pidof quik
 
 A reload is **all or nothing**. If anything is wrong the running configuration is kept and the reason is logged. Connected encoders and listeners are not interrupted.
 
-These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console and HLS credentials. These need a **restart**: `listen`, `admin_listen`, `log_filter`, adding or removing mounts, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings. See the [full table](/reference/configuration#what-can-be-reloaded).
+These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console and HLS credentials. You can also add or remove `[[mounts]]` entries: new streams appear without touching the others, and a removed stream disconnects its encoder and listeners. These need a **restart**: `listen`, `admin_listen`, `log_filter`, a mount's `listener_limit`, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings. See the [full table](/reference/configuration#what-can-be-reloaded).
 
 The signal returns immediately and does not say whether it worked. Check the logs, or compare `config_generation` and `config_reload_failures_total` in the metrics.
 

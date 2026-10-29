@@ -24,11 +24,15 @@ pub(crate) struct MountSettings {
     pub access: Policy,
     pub source_access: SourcePolicy,
     pub fallback: Option<String>,
+    /// Fixed for the life of a mount: changing it needs a restart.
+    pub listener_limit: Option<usize>,
 }
 pub(crate) struct Snapshot {
     pub generation: u64,
     pub committed_at: u64,
     pub mounts: HashMap<String, MountSettings>,
+    /// The configured mounts, published together with the settings that describe them.
+    pub static_mounts: Arc<HashMap<String, Arc<Mount>>>,
     pub source_credential: Option<Arc<Credential>>,
     pub allow_dynamic_mounts: bool,
     pub source_defaults: http::HeaderMap,
@@ -53,7 +57,6 @@ pub(crate) struct StaticConfig {
     admin_listen: std::net::SocketAddr,
     log_filter: String,
     limits: Limits,
-    mounts: BTreeMap<String, Option<usize>>,
     hls: Option<crate::hls::HlsConfig>,
     tls_enabled: bool,
 }
@@ -64,7 +67,7 @@ impl StaticConfig {
             admin_listen,
             log_filter,
             limits,
-            mounts,
+            mounts: _,
             sources: _,
             relays: _,
             hls,
@@ -74,23 +77,6 @@ impl StaticConfig {
             tls,
             access: _,
         } = config;
-        let mounts = mounts
-            .iter()
-            .map(|mount| {
-                let MountConfig {
-                    path,
-                    listener_limit,
-                    fallback: _,
-                    username: _,
-                    secret: _,
-                    secret_file: _,
-                    access: _,
-                    source_access: _,
-                    listener_auth: _,
-                } = mount;
-                (path.clone(), *listener_limit)
-            })
-            .collect();
         let hls = hls.as_ref().map(|h| {
             let crate::hls::HlsConfig {
                 username: _,
@@ -128,7 +114,6 @@ impl StaticConfig {
             admin_listen: *admin_listen,
             log_filter: log_filter.clone(),
             limits: limits.clone(),
-            mounts,
             hls,
             tls_enabled: tls.is_some(),
         }
@@ -145,11 +130,6 @@ impl StaticConfig {
             (self.admin_listen != candidate.admin_listen, "admin_listen"),
             (self.log_filter != candidate.log_filter, "log_filter"),
             (self.limits != candidate.limits, "limits"),
-            (
-                self.mounts.keys().ne(candidate.mounts.keys()),
-                "mounts.path (add/remove)",
-            ),
-            (self.mounts != candidate.mounts, "mounts.listener_limit"),
             (
                 self.hls != candidate.hls,
                 "hls enablement/capacities/budgets",
@@ -177,6 +157,17 @@ impl Snapshot {
             .validate()
             .map_err(|e| e.context("configuration validation failed"))?;
         baseline.check(&StaticConfig::new(config))?;
+        if let Some(old) = old {
+            for mount in &config.mounts {
+                if old
+                    .mounts
+                    .get(&mount.path)
+                    .is_some_and(|live| live.listener_limit != mount.listener_limit)
+                {
+                    return Err(Error::RestartRequired("mounts.listener_limit"));
+                }
+            }
+        }
         // Always reopen the MMDB, even when its configured path has not changed.
         let access = Access::build(config)?;
         let source_credential = config.sources.credential()?.map(Arc::new);
@@ -208,6 +199,7 @@ impl Snapshot {
                         source_access: SourcePolicy::build(m.source_access.as_ref(), &m.path)
                             .map_err(|e| e.context(format!("mounts[{index}].source_access")))?,
                         fallback: m.fallback.clone(),
+                        listener_limit: m.listener_limit,
                     },
                 ))
             })
@@ -273,6 +265,7 @@ impl Snapshot {
             })?,
             committed_at: crate::management::unix_ms(),
             mounts: settings,
+            static_mounts: Arc::new(mounts.clone()),
             source_credential,
             source_defaults,
             allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
@@ -291,6 +284,47 @@ impl Snapshot {
             relays,
         })
     }
+}
+
+/// Every configured mount. A path that is already live keeps its `Mount`, so its source and
+/// listeners are untouched; a new path gets a fresh one that nothing observes until published.
+pub(crate) fn mount_set(
+    config: &Config,
+    live: Option<&HashMap<String, Arc<Mount>>>,
+    metrics: &Arc<crate::metrics::Metrics>,
+    lifecycle: &Arc<crate::lifecycle::Lifecycle>,
+) -> HashMap<String, Arc<Mount>> {
+    config
+        .mounts
+        .iter()
+        .map(|mount| {
+            // Every field is named so that a new one must be classified here.
+            let MountConfig {
+                path,
+                listener_limit,
+                fallback: _,
+                username: _,
+                secret: _,
+                secret_file: _,
+                access: _,
+                source_access: _,
+                listener_auth: _,
+            } = mount;
+            let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
+                let mut limits = config.limits.clone();
+                if let Some(limit) = listener_limit {
+                    limits.listeners_per_mount = *limit;
+                }
+                Arc::new(Mount::new(
+                    path.clone(),
+                    limits,
+                    metrics.clone(),
+                    lifecycle.clone(),
+                ))
+            });
+            (path.clone(), mount)
+        })
+        .collect()
 }
 
 pub(crate) struct Source {
@@ -334,13 +368,20 @@ impl ReloadHandle {
                     .ok_or(Error::Configuration("server has no startup config path"))?;
                 let config = load(&source.path, source.log_override.as_deref())?;
                 let old = runtime.config.load_full();
-                Snapshot::prepare(&config, &runtime.mounts, Some(&old), &runtime.static_config)
-                    .map_err(|e| {
+                let mounts = mount_set(
+                    &config,
+                    Some(&old.static_mounts),
+                    &runtime.metrics,
+                    &runtime.lifecycle,
+                );
+                Snapshot::prepare(&config, &mounts, Some(&old), &runtime.static_config).map_err(
+                    |e| {
                         e.context(format!(
                             "failed to prepare configuration {}",
                             source.path.display()
                         ))
-                    })
+                    },
+                )
             })();
             (prepared, serial)
         })
@@ -355,11 +396,13 @@ impl ReloadHandle {
                 None,
             ),
         };
-        match prepared {
-            Ok(mut snapshot) if !self.runtime.shutdown.is_cancelled() => {
-                snapshot.committed_at = crate::management::unix_ms();
-                let generation = snapshot.generation;
-                self.runtime.config.store(Arc::new(snapshot));
+        let committed = match prepared {
+            Ok(snapshot) if !self.runtime.shutdown.is_cancelled() => self.commit(snapshot),
+            Ok(_) => Err(Error::ShuttingDown),
+            Err(error) => Err(error),
+        };
+        match committed {
+            Ok(generation) => {
                 self.runtime.config_changed.notify_one();
                 crate::observability::add(&metrics.config_reload_successes, 1);
                 metrics
@@ -368,8 +411,7 @@ impl ReloadHandle {
                 tracing::info!(generation, "configuration reload committed");
                 Ok(generation)
             }
-            result => {
-                let error = result.err().unwrap_or(Error::ShuttingDown);
+            Err(error) => {
                 crate::observability::add(&metrics.config_reload_failures, 1);
                 tracing::warn!(reason = %error, "configuration reload rejected; previous configuration remains active");
                 Err(error.context(
@@ -377,6 +419,38 @@ impl ReloadHandle {
                 ))
             }
         }
+    }
+    /// Publish a prepared snapshot. Mounts that left the configuration are closed only after the
+    /// swap, so no admission can reach them through the new snapshot.
+    fn commit(&self, mut snapshot: Snapshot) -> Result<u64, Error> {
+        let runtime = &self.runtime;
+        let old = runtime.config.load_full();
+        let capacity = runtime
+            .limits
+            .dynamic_capacity(snapshot.static_mounts.len())?;
+        let added: Vec<String> = snapshot
+            .static_mounts
+            .keys()
+            .filter(|path| !old.static_mounts.contains_key(*path))
+            .cloned()
+            .collect();
+        let removed: Vec<Arc<Mount>> = old
+            .static_mounts
+            .iter()
+            .filter(|(path, _)| !snapshot.static_mounts.contains_key(*path))
+            .map(|(_, mount)| mount.clone())
+            .collect();
+        snapshot.committed_at = crate::management::unix_ms();
+        let generation = snapshot.generation;
+        let snapshot = Arc::new(snapshot);
+        runtime
+            .dynamic_mounts
+            .commit(&added, capacity, || runtime.config.store(snapshot))?;
+        for mount in removed {
+            tracing::warn!(mount = %mount.path, "mount removed by reload; disconnecting its source and listeners");
+            mount.shutdown();
+        }
+        Ok(generation)
     }
     pub fn generation(&self) -> u64 {
         self.runtime.config.load().generation
@@ -426,6 +500,119 @@ mod tests {
             STANDARD.encode(format!("source:{secret}"))
         ))
         .unwrap_or_else(|_| http::HeaderValue::from_static("invalid"))
+    }
+    fn with_mounts(base: &str, remove: &str, add: &str) -> String {
+        let drop = format!("[[mounts]]\npath='{remove}'\nsecret='{SECRET}'\n");
+        let mut text = base.replace(&drop, "");
+        text.push_str(&format!("[[mounts]]\npath='{add}'\nsecret='{SECRET}'\n"));
+        text
+    }
+    #[tokio::test]
+    async fn reload_adds_and_removes_mounts_without_touching_the_rest()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        let original = text("");
+        files.write(&original)?;
+        let server = Server::from_path(&files.path())?;
+        let runtime = &server.runtime;
+        let kept = runtime.mounts()["/a"].clone();
+        let mut kept_source = kept.claim(SourceMetadata::default())?;
+        kept_source.start()?;
+        let removed = runtime.mounts()["/b"].clone();
+        let mut removed_source = removed.claim(SourceMetadata::default())?;
+        removed_source.start()?;
+        assert!(runtime.mount("/d")?.is_none());
+
+        files.write(&with_mounts(&original, "/b", "/d"))?;
+        server.reload_handle().reload().await?;
+
+        assert!(Arc::ptr_eq(&kept, &runtime.mounts()["/a"]));
+        assert!(!kept_source.generation.cancelled.is_cancelled());
+        assert!(removed_source.generation.cancelled.is_cancelled());
+        assert!(runtime.mount("/b")?.is_none());
+        assert!(runtime.config.load().mounts.contains_key("/d"));
+        assert!(!runtime.config.load().mounts.contains_key("/b"));
+        let mut added = runtime.mounts()["/d"].claim(SourceMetadata::default())?;
+        added.start()?;
+        // The removed mount's old handle refuses new encoders instead of resurrecting it.
+        assert!(matches!(
+            removed.claim(SourceMetadata::default()).map(|_| ()),
+            Err(Error::ShuttingDown)
+        ));
+        let mut keys: Vec<_> = runtime.mounts().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["/a", "/c", "/d"]);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn reload_rejects_a_path_held_by_an_encoder_created_mount()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        let base = text(&format!(
+            "[sources]\nallow_dynamic_mounts=true\nsecret='{SECRET}'"
+        ));
+        files.write(&base)?;
+        let server = Server::from_path(&files.path())?;
+        let r = &server.runtime;
+        let request = crate::protocol::parse(format!("PUT /live HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic {}\r\n\r\n", STANDARD.encode(format!("source:{SECRET}"))).as_bytes())?;
+        let mut source = crate::ingest::admit(&request, r, &r.config.load())?;
+        source.start()?;
+        let committed = r.config.load_full();
+        files.write(&format!(
+            "{base}[[mounts]]\npath='/live'\nsecret='{SECRET}'\n"
+        ))?;
+        assert!(server.reload_handle().reload().await.is_err());
+        assert!(Arc::ptr_eq(&committed, &r.config.load_full()));
+        assert!(!source.generation.cancelled.is_cancelled());
+        assert_eq!(r.mounts().len(), 3);
+        // Once the encoder leaves, the same reload succeeds and the path becomes configured.
+        drop(source);
+        server.reload_handle().reload().await?;
+        assert!(r.mounts().contains_key("/live"));
+        assert!(matches!(
+            r.dynamic_mounts
+                .claim("/live", SourceMetadata::default(), r)
+                .map(|_| ()),
+            Err(Error::NotFound)
+        ));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn changing_a_mount_listener_limit_still_needs_a_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        let original = text("");
+        files.write(&original)?;
+        let server = Server::from_path(&files.path())?;
+        files.write(&original.replacen("path='/a'", "path='/a'\nlistener_limit=2", 1))?;
+        let error = server
+            .reload_handle()
+            .reload()
+            .await
+            .err()
+            .ok_or("listener_limit change accepted")?;
+        assert!(format!("{error:#}").contains("mounts.listener_limit"));
+        assert_eq!(server.reload_handle().generation(), 1);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn reload_refuses_to_exceed_the_mount_or_budget_limits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let files = Files::new()?;
+        let original = text("");
+        files.write(&original)?;
+        let server = Server::from_path(&files.path())?;
+        let mut too_many = original.clone();
+        for index in 0..64 {
+            too_many.push_str(&format!(
+                "[[mounts]]\npath='/x{index}'\nsecret='{SECRET}'\n"
+            ));
+        }
+        files.write(&too_many)?;
+        assert!(server.reload_handle().reload().await.is_err());
+        assert_eq!(server.reload_handle().generation(), 1);
+        assert_eq!(server.runtime.mounts().len(), 3);
+        Ok(())
     }
     #[tokio::test]
     async fn dynamic_only_server_can_disable_creation_without_closing_source()
@@ -517,7 +704,7 @@ mod tests {
         let server = Server::from_path(&files.path())?;
         let runtime = &server.runtime;
         let initial = runtime.config.load_full();
-        let mut source = runtime.mounts["/a"].claim(SourceMetadata::default())?;
+        let mut source = runtime.mounts()["/a"].claim(SourceMetadata::default())?;
         source.start()?;
         for invalid in [
             "invalid [toml".to_owned(),
@@ -543,7 +730,6 @@ mod tests {
             ),
             original.replace("max_connections=64", "max_connections=65"),
             original.replace("path='/a'", "path='/a'\nlistener_limit=5"),
-            original.replace("path='/a'", "path='/renamed'"),
             text("log_filter='quikcast=debug'"),
             text("[hls]\nsecret='different-hls-secret-0123456789'"),
         ] {
@@ -552,7 +738,7 @@ mod tests {
             assert!(Arc::ptr_eq(&initial, &runtime.config.load_full()));
             assert!(!source.generation.cancelled.is_cancelled());
             assert_eq!(
-                runtime.mounts["/a"]
+                runtime.mounts()["/a"]
                     .snapshot()?
                     .source
                     .ok_or(Error::StateUnavailable)?
@@ -567,7 +753,7 @@ mod tests {
                 .metrics
                 .config_reload_failures
                 .load(Ordering::Relaxed),
-            15
+            14
         );
         Ok(())
     }
@@ -631,9 +817,9 @@ mod tests {
         files.write(&original)?;
         let server = Server::from_path(&files.path())?;
         let old = server.runtime.config.load_full();
-        let mut b = server.runtime.mounts["/b"].claim(SourceMetadata::default())?;
+        let mut b = server.runtime.mounts()["/b"].claim(SourceMetadata::default())?;
         b.start()?;
-        let mut c = server.runtime.mounts["/c"].claim(SourceMetadata::default())?;
+        let mut c = server.runtime.mounts()["/c"].claim(SourceMetadata::default())?;
         c.start()?;
         let permits = Arc::new(tokio::sync::Semaphore::new(4));
         let old_listener = old.routes.listener(

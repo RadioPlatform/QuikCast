@@ -19,6 +19,8 @@ listener_limit = 100
 
 Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts.
 
+You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see [reload](/guide/production#change-settings-without-stopping)). New streams are available at once and other streams are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names each removed mount. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
+
 ::: tip Use a different password per mount
 Give each stream its own secret file. Then a leaked password only lets someone take over that one stream.
 :::

@@ -651,8 +651,9 @@ impl Relay {
         runtime.lifecycle.admit().map_err(|_| Failure::Cancelled)?;
         let upstream = &self.upstreams[index];
         let mount = runtime
-            .mounts
+            .mounts()
             .get(&self.config.mount)
+            .cloned()
             .ok_or(Failure::Internal)?;
         crate::observability::add(&runtime.metrics.relay_attempts, 1);
         let response = tokio::select! {biased;
@@ -681,7 +682,7 @@ impl Relay {
             _ => Failure::Capacity,
         })?;
         lease.start().map_err(|_| Failure::Internal)?;
-        self.connected(revision, index, runtime, mount, &lease)?;
+        self.connected(revision, index, runtime, &mount, &lease)?;
         let mut demux = metadata::Demux::new(interval);
         let mut body = response.into_body();
         let mut deadline = Instant::now() + Duration::from_millis(self.config.audio_timeout_ms);

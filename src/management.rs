@@ -548,7 +548,7 @@ fn stats_endpoint(
             hls_partial_responses_total: get(&m.hls_partial_responses),
             hls_not_modified_responses_total: get(&m.hls_not_modified_responses),
             hls_range_rejections_total: get(&m.hls_range_rejections),
-            configured_mounts: runtime.mounts.len(),
+            configured_mounts: runtime.mounts().len(),
             active_mounts: get(&m.active_sources),
             active_sources: get(&m.active_sources),
             active_listeners: get(&m.active_listeners),
@@ -1080,7 +1080,7 @@ mod tests {
     async fn inspection_pagination_and_control_use_domain_lifecycle()
     -> Result<(), Box<dyn std::error::Error>> {
         let runtime = runtime()?;
-        let mount = runtime.mounts.get("/nested/x.mp3").ok_or(Error::NotFound)?;
+        let mount = runtime.mount("/nested/x.mp3")?.ok_or(Error::NotFound)?;
         let value = body(route(&authorized("GET", "/api/mounts")?, &runtime)).await?;
         assert_eq!(value[0]["source"], serde_json::Value::Null);
         assert_eq!(value[0]["listener_limit"], 3);

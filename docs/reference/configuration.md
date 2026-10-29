@@ -381,13 +381,15 @@ Only one encoder can own a mount at a time. A second one is refused with `409 So
 
 ### `path`
 
-> **Type** `string` · **Default** none (required) · **Applies** restart to add or remove a mount
+> **Type** `string` · **Default** none (required) · **Applies** reload
 
 The URL path listeners use. It must start with `/`, be at most 2,048 bytes, and use only ASCII letters, digits and `/ . _ - ~`. Names are case-sensitive, and nested names such as `/stations/jazz` are fine.
 
 Not allowed: `/` alone, a trailing `/`, `//`, `.` or `..` parts, spaces, Unicode, or any path under the reserved roots `/api`, `/admin`, `/internal`, `/health`, `/metrics` and `/hls`.
 
 The extension does not choose the codec. `/radio.mp3` can carry any supported format; the encoder's content type decides.
+
+Adding a `[[mounts]]` entry and reloading creates the stream without touching the others. Removing one disconnects its encoder and listeners; every other mount keeps streaming. Renaming a path is a removal plus an addition. A reload that adds a path is refused, and the running configuration is kept, if an encoder-created mount is already using that path, if the mount count or the `limits.retained_audio_budget` arithmetic no longer fits, or if the encoder-created mounts already live would no longer fit in the remaining budget.
 
 ### `username`
 
@@ -801,10 +803,11 @@ kill -HUP "$(pidof quikcast)"
 | `[tls]` certificate and key files | `listen`, `admin_listen`, `log_filter` |
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]`, `[ui]` | Every `[limits]` setting |
-| `[access]` and every list file | Adding or removing a `[[mounts]]` entry, and `listener_limit` |
+| `[access]` and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[[relays]]` (a changed relay restarts) | |
 | `[hls]` credentials, `cors_origin`, `listener_auth` | |
+| Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
 A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see [Operations: reload, drain and troubleshooting](/guide/production#change-settings-without-stopping).
