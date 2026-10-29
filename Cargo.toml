@@ -36,6 +36,11 @@ rustix = { version = "1", features = ["fs", "process"] }
 [dev-dependencies]
 proptest = "1"
 
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
 [lints.rust]
 unsafe_code = "forbid"
 
