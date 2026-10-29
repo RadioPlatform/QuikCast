@@ -18,6 +18,9 @@
 #   proxy can instead send PROXY protocol: add proxy_protocol = true there.
 # - Let Traefik terminate TLS, or add [tls] with cert_file/key_file under secrets/.
 # - Validate before deploying: docker run --rm -v ...:/etc/quikcast quikcast --check
+# - Set the container's nofile ulimit (docker-compose.yml does: 65536). Each listener uses one
+#   file descriptor; the default max_connections of 12000 needs about 12,200. Check the startup
+#   log line "open-file limit" and the open_files / open_files_limit metrics.
 # - [limits] defaults are fine for most stations; see config/quikcast.example.toml.
 
 listen = "0.0.0.0:8000"

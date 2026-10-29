@@ -11,7 +11,7 @@ A short list of things to do before you put real listeners on your station, foll
 - [ ] **Set listener limits** that match your server's bandwidth. 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound.
 - [ ] **Set up monitoring:** scrape `/metrics` and alert when `active_sources` is 0. See [Monitoring](/guide/monitoring).
 - [ ] **Tell Quikcast about your proxy** with `trusted_proxies` if you use one, so rules see real addresses.
-- [ ] **Raise the file descriptor limit** (`ulimit -n` or `LimitNOFILE`) above `max_connections`. Each listener is a connection.
+- [ ] **Raise the file descriptor limit** (`ulimit -n`, `LimitNOFILE`, or `ulimits.nofile` in Docker) above `max_connections` plus about 160. Each listener is one descriptor. Quikcast raises its soft limit to the hard limit at startup and logs `open-file limit`; if the hard limit is too low it reduces public admission to fit and warns. Watch `open_files` against `open_files_limit` in `/metrics`.
 - [ ] **Test a reload** (`kill -HUP`) and a restart on a quiet day.
 - [ ] **Back up** `quikcast.toml` and your `secrets/` folder. There is no other state to save.
 

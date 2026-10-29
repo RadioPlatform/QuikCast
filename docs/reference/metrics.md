@@ -16,6 +16,9 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `config_reload_failures_total` | counter | Reloads that were rejected. The old config stayed active. |
 | `errors_total` | counter | Error responses sent to clients. |
 | `admission_rejections_total` | counter | Connections refused because a connection or handshake limit was full. |
+| `accept_errors_total` | counter | Failed `accept()` calls. Descriptor exhaustion pauses accepting briefly instead of stopping the server. |
+| `open_files` | gauge | Open file descriptors, sampled every few seconds. |
+| `open_files_limit` | gauge | Soft open-file limit used to size admission (0 when unknown). |
 | `drain_rejections_total` | counter | New work refused because the server is draining. |
 | `logging_dropped_total` | counter | Log lines dropped because the log reader could not keep up. |
 

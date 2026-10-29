@@ -803,6 +803,13 @@ impl SourceLease {
             Ok(())
         }
     }
+    /// A generation closed by server shutdown is a shutdown, not a source disconnect, even when
+    /// the mount's cancellation is observed before the runtime token.
+    pub(crate) fn note_shutdown(&mut self, runtime: &crate::server::Runtime) {
+        if runtime.shutdown.is_cancelled() {
+            self.reason = DisconnectReason::Shutdown;
+        }
+    }
     pub(crate) fn finish(&mut self) -> Result<(), Error> {
         if let Some(flac) = &mut self.flac {
             let generation = &self.generation;

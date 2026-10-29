@@ -137,7 +137,7 @@ pub(crate) async fn raw(
     tokio::select! {
         biased;
         _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Ok(());},
-        _=lease.generation.cancelled.cancelled()=>return Ok(()),
+        _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(&runtime);return Ok(());},
         result=timeout(Duration::from_millis(runtime.limits.write_timeout_ms),io.write_all(reply))=>{
             result.map_err(|_|Error::ClientDisconnected)??;
         }
@@ -150,7 +150,7 @@ pub(crate) async fn raw(
         let read = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Ok(());},
-        _=lease.generation.cancelled.cancelled()=>return Ok(()),
+        _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(&runtime);return Ok(());},
             result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),io.read(&mut buffer[..capacity]))=>{
                 match result {
                     Ok(Ok(read))=>read,
@@ -182,7 +182,7 @@ pub(crate) async fn framed(
         let frame = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Err(Error::ShuttingDown);},
-            _=lease.generation.cancelled.cancelled()=>return Ok(()),
+            _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(&runtime);return Ok(());},
             result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),body.frame())=>{
                 match result {Ok(frame)=>frame,Err(_)=>{lease.reason=DisconnectReason::SourceTimeout;return Err(Error::SourceTimeout);}}
             }

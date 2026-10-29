@@ -73,6 +73,7 @@ pub struct BoundServer {
     public: TcpListener,
     admin: TcpListener,
     runtime: Arc<Runtime>,
+    descriptor_limit: Option<u64>,
 }
 
 impl Server {
@@ -151,6 +152,10 @@ impl Server {
             .config_source = Some(crate::reload::Source { path, log_override });
         Ok(server)
     }
+    /// Descriptors needed to serve the configured `limits.max_connections` safely.
+    pub fn required_descriptors(&self) -> u64 {
+        crate::descriptors::required(self.runtime.limits.max_connections)
+    }
     pub fn log_filter(&self) -> &str {
         self.runtime.static_config.log_filter()
     }
@@ -167,11 +172,22 @@ impl Server {
             public: TcpListener::bind(self.listen).await?,
             admin: TcpListener::bind(self.admin_listen).await?,
             runtime: self.runtime,
+            descriptor_limit: None,
         })
     }
 }
 
 impl BoundServer {
+    /// Size public admission to the process's soft `RLIMIT_NOFILE`, keeping descriptors in reserve
+    /// for administration, sources and reloads. Without it only `limits.max_connections` applies.
+    pub fn with_descriptor_limit(mut self, soft: u64) -> Self {
+        self.descriptor_limit = Some(soft);
+        self.runtime
+            .metrics
+            .open_files_limit
+            .store(soft, Ordering::Relaxed);
+        self
+    }
     pub fn address(&self) -> Result<SocketAddr, Error> {
         Ok(self.public.local_addr()?)
     }
@@ -193,7 +209,20 @@ impl BoundServer {
 
     /// The caller owns this future. All connection tasks are bounded and reaped here.
     pub async fn run(self) -> Result<(), Error> {
-        let connections = Arc::new(Semaphore::new(self.runtime.limits.max_connections));
+        let max_connections = self.runtime.limits.max_connections;
+        let public_connections = match self.descriptor_limit {
+            Some(soft) => crate::descriptors::public_cap(soft, max_connections),
+            None => max_connections,
+        };
+        if public_connections < max_connections {
+            tracing::warn!(
+                max_connections,
+                effective_max_connections = public_connections,
+                open_files_limit = self.descriptor_limit,
+                "open-file limit is below limits.max_connections; public admission is reduced to fit. Raise the nofile limit"
+            );
+        }
+        let connections = Arc::new(Semaphore::new(public_connections));
         let handshakes = Arc::new(Semaphore::new(self.runtime.limits.max_handshakes));
         // Public saturation must not prevent health checks or producer/control requests.
         // This separate, fixed reserve keeps total inbound admission bounded.
@@ -205,19 +234,49 @@ impl BoundServer {
         let mut accept_error = None;
         let mut maintenance = interval(Duration::from_secs(1));
         maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        // Resource exhaustion pauses accepting (not the server): established connections, sources
+        // and shutdown keep running while the pause timer is pending.
+        let accept_pause = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(accept_pause);
+        let mut paused = false;
+        let mut faults = 0_u32;
+        let mut ticks = 0_u64;
         loop {
             tokio::select! {
                 biased;
                 _=self.runtime.shutdown.cancelled()=>break,
-                _=maintenance.tick()=>{if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}},
-                Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
-                result=self.admin.accept()=>match result {
-                    Ok((socket,peer))=>accept(socket,peer,true,&self.runtime,&admin_connections,&admin_handshakes,&mut tasks),
-                    Err(error)=>{accept_error=Some(error);break;},
+                _=maintenance.tick()=>{
+                    ticks=ticks.wrapping_add(1);
+                    if ticks % 5 == 1 {
+                        let metrics=self.runtime.metrics.clone();
+                        // A directory scan must not run on the reactor.
+                        drop(tokio::task::spawn_blocking(move||{
+                            if let Some(count)=crate::descriptors::open_count(){metrics.open_files.store(count,Ordering::Relaxed);}
+                        }));
+                    }
+                    if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}
                 },
-                result=self.public.accept()=>match result {
-                    Ok((socket,peer))=>accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks),
-                    Err(error)=>{accept_error=Some(error);break;},
+                _=&mut accept_pause,if paused=>{paused=false;},
+                Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
+                result=self.admin.accept(),if !paused=>match result {
+                    Ok((socket,peer))=>{faults=0;accept(socket,peer,true,&self.runtime,&admin_connections,&admin_handshakes,&mut tasks)},
+                    Err(error)=>match accept_failed(&error,"admin",faults,&self.runtime.metrics) {
+                        Some(delay)=>{
+                            faults=faults.saturating_add(1);
+                            if !delay.is_zero(){paused=true;accept_pause.as_mut().reset(tokio::time::Instant::now()+delay);}
+                        },
+                        None=>{accept_error=Some(error);break;},
+                    },
+                },
+                result=self.public.accept(),if !paused=>match result {
+                    Ok((socket,peer))=>{faults=0;accept(socket,peer,false,&self.runtime,&connections,&handshakes,&mut tasks)},
+                    Err(error)=>match accept_failed(&error,"public",faults,&self.runtime.metrics) {
+                        Some(delay)=>{
+                            faults=faults.saturating_add(1);
+                            if !delay.is_zero(){paused=true;accept_pause.as_mut().reset(tokio::time::Instant::now()+delay);}
+                        },
+                        None=>{accept_error=Some(error);break;},
+                    },
                 },
             }
         }
@@ -263,12 +322,46 @@ impl BoundServer {
                 .metrics
                 .hls_bytes_served
                 .load(Ordering::Relaxed),
+            cause = if accept_error.is_some() {
+                "accept_error"
+            } else {
+                "requested"
+            },
             "server shutdown complete"
         );
         if let Some(error) = accept_error {
             return Err(error.into());
         }
         Ok(())
+    }
+}
+
+/// `Some(delay)` keeps serving (after `delay`); `None` means the listener is unusable and the
+/// server must stop. Errors are logged here because shutdown otherwise reports only the final one.
+fn accept_failed(
+    error: &std::io::Error,
+    listener: &'static str,
+    consecutive: u32,
+    metrics: &Metrics,
+) -> Option<Duration> {
+    use crate::descriptors::{AcceptFault, backoff, classify_accept_error};
+    crate::observability::add(&metrics.accept_errors, 1);
+    let open_files = metrics.open_files.load(Ordering::Relaxed);
+    let open_files_limit = metrics.open_files_limit.load(Ordering::Relaxed);
+    match classify_accept_error(error) {
+        AcceptFault::Transient => {
+            tracing::debug!(%error,listener,"accept failed; retrying");
+            Some(Duration::ZERO)
+        }
+        AcceptFault::Exhausted => {
+            let delay = backoff(consecutive);
+            tracing::error!(%error,listener,open_files,open_files_limit,retry_ms=delay.as_millis() as u64,"accept failed: resources exhausted; pausing accepts");
+            Some(delay)
+        }
+        AcceptFault::Fatal => {
+            tracing::error!(%error,listener,open_files,open_files_limit,"accept failed: listener unusable; shutting down");
+            None
+        }
     }
 }
 

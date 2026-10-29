@@ -81,7 +81,9 @@ bandwidth ≈ listeners × bitrate
 
 For example 1,000 listeners at 128 kbit/s is about **128 Mbit/s**. Check your host's real network capacity (and your provider's fair-use limits) before setting `max_listeners`. It is far better to refuse listeners cleanly than to let everyone's audio stutter.
 
-Also remember file descriptors: allow more than `max_connections` open files (`LimitNOFILE` in systemd or `ulimit -n`).
+Also remember file descriptors: allow more than `max_connections` open files (`LimitNOFILE` in systemd, `ulimit -n`, or `ulimits.nofile` in Docker). Plan for `max_connections` + 32 (administration) + about 128 spare, so about 12,200 for the defaults and 65,536 is a comfortable value.
+
+Quikcast raises its own soft limit up to the hard limit at startup. If the hard limit is still too low, it logs a warning and lowers public admission to fit, rather than failing later. If the system runs out of descriptors anyway, `accept()` errors are logged and counted in `accept_errors_total`, accepting pauses briefly, and existing sources and listeners keep running. `quikcast --check` warns when the hard limit is below what `max_connections` needs.
 
 ## Fixed limits
 

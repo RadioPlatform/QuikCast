@@ -29,6 +29,12 @@ services:
     environment:
       QUIKCAST_CONFIG: /etc/quikcast/quikcast.toml
       RUST_LOG: quikcast=info
+    # Every listener is one file descriptor. Docker's default soft limit (often 1024) caps a
+    # station at roughly 1,000 listeners; size this above limits.max_connections (default 12000).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     # SIGHUP applies policy/proxy/fallback/credential/relay/HLS-CORS changes
     # without restart: docker compose kill -s HUP quikcast
     stop_grace_period: 15s

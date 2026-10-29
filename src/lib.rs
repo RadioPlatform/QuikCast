@@ -1,4 +1,5 @@
 pub mod config;
+pub mod descriptors;
 pub mod error;
 pub mod logging;
 pub mod metrics;

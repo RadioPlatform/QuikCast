@@ -58,10 +58,23 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         // as startup, without binding any socket.
         let server = Server::from_path(&path)?;
         println!("{}: configuration ok", path.display());
+        let required = server.required_descriptors();
+        match quikcast::descriptors::nofile() {
+            Ok(limit) if limit.hard < required => println!(
+                "warning: open-file hard limit {} is below the {required} descriptors limits.max_connections needs; raise nofile or lower limits.max_connections",
+                limit.hard
+            ),
+            Ok(limit) if limit.soft < required => println!(
+                "note: open-file soft limit {} is below {required}; quikcast raises it to the hard limit {} at startup",
+                limit.soft, limit.hard
+            ),
+            _ => {}
+        }
         drop(server);
         return Ok(());
     }
     let server = Server::from_path(&path)?;
+    let required = server.required_descriptors();
     let filter = tracing_subscriber::EnvFilter::try_new(server.log_filter())?;
     let logging = quikcast::logging::NonBlockingLog::stdout(server.metrics())?;
     tracing_subscriber::fmt()
@@ -76,6 +89,16 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(unix)]
         let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         let server=server.bind().await?;
+        let server = match quikcast::descriptors::raise_soft_limit(quikcast::descriptors::PREFERRED_SOFT_LIMIT.max(required)) {
+            Ok(limit) => {
+                tracing::info!(open_files_soft=limit.soft,open_files_hard=limit.hard,required_descriptors=required,"open-file limit");
+                server.with_descriptor_limit(limit.soft)
+            }
+            Err(error) => {
+                tracing::warn!(%error,"could not determine or raise the open-file limit");
+                server
+            }
+        };
         tracing::info!(listen=%server.address()?,admin_listen=%server.admin_address()?,"quikcast accepting connections");
         let shutdown=server.shutdown_token();
         let reload = server.reload_handle();

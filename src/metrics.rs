@@ -56,6 +56,9 @@ pub struct Metrics {
     pub(crate) hls_segments_served: AtomicU64,
     pub(crate) log_dropped: AtomicU64,
     pub(crate) admission_rejections: AtomicU64,
+    pub(crate) accept_errors: AtomicU64,
+    pub(crate) open_files: AtomicU64,
+    pub(crate) open_files_limit: AtomicU64,
     pub(crate) drain_rejections: AtomicU64,
     pub(crate) relay_cycles_exhausted: AtomicU64,
     pub(crate) source_auth_denials: AtomicU64,
@@ -374,6 +377,9 @@ impl Metrics {
                 get(&self.admission_rejections),
                 "counter",
             ),
+            ("accept_errors_total", get(&self.accept_errors), "counter"),
+            ("open_files", get(&self.open_files), "gauge"),
+            ("open_files_limit", get(&self.open_files_limit), "gauge"),
         ] {
             let help = name.replace('_', " ");
             let _ = writeln!(
@@ -445,7 +451,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            60
+            63
         );
     }
 }

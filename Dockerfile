@@ -16,6 +16,10 @@
 #   or extra runtime is needed (ui/style.css is checked in, see ui/build.mjs).
 # - The container runs as the non-root `quikcast` user, so mounted secret files
 #   must be readable by it (e.g. chmod 644, or chown to the container uid).
+# - Open files: each listener is one descriptor. Run with a nofile limit above
+#   limits.max_connections, e.g. `docker run --ulimit nofile=65536:65536 ...` or `ulimits.nofile`
+#   in Compose/Dokploy. Quikcast raises its soft limit to the hard limit at startup, logs the
+#   result ("open-file limit"), and shrinks public admission to fit if the hard limit is too low.
 # - Secrets resolve relative to the config file (secret_file = "secrets/..."),
 #   so keep quikcast.toml and its secrets/ directory siblings.
 
