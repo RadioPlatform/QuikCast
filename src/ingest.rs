@@ -182,7 +182,7 @@ pub(crate) async fn framed(
         let frame = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Err(Error::ShuttingDown);},
-            _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(&runtime);return Ok(());},
+            _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(runtime);return Ok(());},
             result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),body.frame())=>{
                 match result {Ok(frame)=>frame,Err(_)=>{lease.reason=DisconnectReason::SourceTimeout;return Err(Error::SourceTimeout);}}
             }
