@@ -340,24 +340,15 @@ html[data-theme="dark"] {
   .server-state .status-text {
     font-size: 13px;
   }
-  /* Status badges: a coloured dot and tint, never colour alone (the word is always shown). */
+  /* Status badge: tinted, rounded, text only. */
   .status-text {
     @apply text-xs font-medium;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+    display: inline-block;
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: 6px;
     white-space: nowrap;
     color: var(--muted);
     background: var(--neutral-bg);
-  }
-  .status-text::before {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
   }
   .status-good {
     color: var(--good);

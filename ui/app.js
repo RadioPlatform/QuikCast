@@ -283,8 +283,9 @@ function parseState(text) {
     ),
   );
 }
-function setBusy(state) {
+function setBusy(state, lock = true) {
   busy = state;
+  if (!lock) return;
   for (const control of document.querySelectorAll("[data-mutation]"))
     control.disabled = state;
 }
@@ -1419,7 +1420,7 @@ async function refresh() {
     schedule();
     return;
   }
-  setBusy(true);
+  setBusy(true, false);
   const current = revision;
   try {
     const view = await render();
