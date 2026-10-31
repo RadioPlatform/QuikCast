@@ -47,6 +47,9 @@ fn config() -> Config {
         listener_limit: None,
         access: None,
         source_access: None,
+        charset: None,
+        max_listener_duration: 0,
+        intro: None,
         listener_auth: Default::default(),
     }];
     config

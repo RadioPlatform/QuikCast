@@ -88,6 +88,8 @@ pub(crate) struct AudioBody {
     wake: Arc<Mutex<Option<Waker>>>,
     seam: crate::media::Seam,
     migratable: bool,
+    intro: Bytes,
+    limit: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 impl AudioBody {
     pub(crate) fn new(
@@ -97,6 +99,7 @@ impl AudioBody {
         icy: bool,
         runtime: Arc<crate::server::Runtime>,
         progress: Arc<crate::transport::WriteProgress>,
+        settings: Option<&crate::reload::MountSettings>,
     ) -> Self {
         let wake = Arc::new(Mutex::new(None));
         let media = lease.generation.metadata.media;
@@ -118,6 +121,16 @@ impl AudioBody {
             *current = Some(monitor);
         }
         let notification = ReusableBoxFuture::new(changed(lease.generation.subscribe()));
+        let intro = settings
+            .and_then(|s| s.intro.as_ref())
+            .filter(|intro| intro.matches(media))
+            .map(|intro| intro.bytes.clone())
+            .unwrap_or_default();
+        let limit = settings.and_then(|s| s.max_listener_duration).map(|max| {
+            Box::pin(tokio::time::sleep_until(
+                tokio::time::Instant::from_std(lease.record.start() + max),
+            ))
+        });
         Self {
             lease,
             notification,
@@ -133,6 +146,8 @@ impl AudioBody {
             wake,
             seam: crate::media::Seam::new(media),
             migratable,
+            intro,
+            limit,
         }
     }
 }
@@ -194,6 +209,15 @@ impl Body for AudioBody {
         if self.lease.record.cancelled.is_cancelled() {
             return Poll::Ready(None);
         }
+        if let Some(limit) = self.limit.as_mut()
+            && limit.as_mut().poll(cx).is_ready()
+        {
+            self.lease.reason.store(
+                DisconnectReason::DurationLimit as u8,
+                Ordering::Relaxed,
+            );
+            return Poll::Ready(None);
+        }
         // One frame is outstanding until transport flush. This also bounds tiny-chunk
         // bookkeeping; byte-only limits would allow thousands of queued references.
         if let Some(epoch) = self.pending_epoch
@@ -243,6 +267,29 @@ impl Body for AudioBody {
                 .len()
                 .min(crate::config::CHUNK_BYTES);
             let bytes = self.lease.initialization.split_to(length);
+            self.gate.metadata_frame(false);
+            self.pending_epoch = Some(self.gate.epoch());
+            return Poll::Ready(Some(Ok(Frame::data(bytes))));
+        }
+        if !self.intro.is_empty() {
+            // The live ring keeps moving while the clip plays; follow it so a long intro
+            // cannot leave this listener behind the oldest retained audio.
+            if let Ok((cursor, _)) = self
+                .lease
+                .generation
+                .join(self.runtime.limits.join_bytes)
+            {
+                self.lease
+                    .position
+                    .store(cursor.sequence, Ordering::Release);
+                self.lease.cursor = cursor;
+            }
+            let mut length = self.intro.len().min(crate::config::CHUNK_BYTES);
+            if self.icy {
+                length = length.min(self.remaining);
+                self.remaining -= length;
+            }
+            let bytes = self.intro.split_to(length);
             self.gate.metadata_frame(false);
             self.pending_epoch = Some(self.gate.epoch());
             return Poll::Ready(Some(Ok(Frame::data(bytes))));
@@ -338,6 +385,7 @@ secret = "0123456789abcdef"
             icy,
             runtime,
             progress,
+            None,
         ))
     }
     fn poll(body: &mut AudioBody) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {

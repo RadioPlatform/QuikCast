@@ -971,6 +971,11 @@ pub(crate) struct ListenerRecord {
     pub(crate) cancelled: CancellationToken,
     reason: Arc<AtomicU8>,
 }
+impl ListenerRecord {
+    pub(crate) fn start(&self) -> Instant {
+        self.start
+    }
+}
 impl ListenerLease {
     pub(crate) fn requested_mount(&self) -> &str {
         &self.record.requested_mount
@@ -1641,6 +1646,9 @@ mod fallback_race_tests {
                 listener_limit: None,
                 access: None,
                 source_access: None,
+                charset: None,
+                max_listener_duration: 0,
+                intro: None,
                 listener_auth: Default::default(),
             })
             .collect();

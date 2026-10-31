@@ -32,6 +32,8 @@ pub struct RelayConfig {
     /// wakes the relay and waits up to `wake_wait_ms` for audio; the relay
     /// disconnects after `idle_timeout_ms` without listeners.
     pub on_demand: bool,
+    /// Character set of the upstream's in-stream ICY titles. Default UTF-8.
+    pub charset: Option<String>,
     pub idle_timeout_ms: u64,
     pub wake_wait_ms: u64,
     /// Follow upstream 3xx redirects, at most this many hops per attempt.
@@ -59,6 +61,7 @@ impl Default for RelayConfig {
             secret_file: None,
             enabled: true,
             on_demand: false,
+            charset: None,
             idle_timeout_ms: 30_000,
             wake_wait_ms: 8_000,
             max_redirects: 0,
@@ -399,6 +402,16 @@ fn validate_relay(
             return Err(Error::validation(field, "must be 1..=3600000 milliseconds"));
         }
     }
+    if relay
+        .charset
+        .as_deref()
+        .is_some_and(|label| crate::charset::lookup(label).is_none())
+    {
+        return Err(Error::validation(
+            "charset",
+            "unknown or unsupported character set (use e.g. UTF-8, ISO-8859-1, windows-1252)",
+        ));
+    }
     if relay.wake_wait_ms > 60_000 {
         return Err(Error::validation(
             "wake_wait_ms",
@@ -501,6 +514,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         config.relays.push(RelayConfig {
@@ -531,6 +547,9 @@ mod tests {
                 listener_limit: None,
                 access: None,
                 source_access: None,
+                charset: None,
+                max_listener_duration: 0,
+                intro: None,
                 listener_auth: Default::default(),
             });
             config.relays.push(RelayConfig {
@@ -555,6 +574,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         config.relays.push(RelayConfig {
@@ -623,6 +645,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         validate(&config)?;

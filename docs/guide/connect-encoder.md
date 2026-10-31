@@ -72,6 +72,8 @@ curl -u source:YOUR_PASSWORD \
   "http://127.0.0.1:8000/api/metadata?mount=/radio.mp3&mode=updinfo&song=Artist+-+Title"
 ```
 
+If your software sends titles in a legacy character set, add `&charset=ISO-8859-1` (or set `charset` on the mount, see [configuration](/reference/configuration#charset)) and Quikcast converts it to UTF-8.
+
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
 
 ## What if it does not connect?

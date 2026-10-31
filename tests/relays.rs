@@ -136,6 +136,9 @@ fn config(url: String) -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         })
         .collect();
@@ -678,6 +681,9 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
         listener_limit: None,
         access: None,
         source_access: None,
+        charset: None,
+        max_listener_duration: 0,
+        intro: None,
         listener_auth: Default::default(),
     });
     let server = Harness::start(settings).await?;

@@ -29,6 +29,16 @@ pub(crate) struct Preface {
 
 /// Bounded form queries with unique decoded keys. Signed URLs use a stricter parser.
 pub(crate) fn form_query(query: &str, max_fields: usize) -> Result<Vec<(String, String)>, Error> {
+    form_query_bytes(query, max_fields)?
+        .into_iter()
+        .map(|(key, value)| Ok((key, String::from_utf8(value).map_err(|_| Error::MalformedRequest)?)))
+        .collect()
+}
+/// Like `form_query`, but values stay raw bytes so a caller can apply a legacy charset.
+pub(crate) fn form_query_bytes(
+    query: &str,
+    max_fields: usize,
+) -> Result<Vec<(String, Vec<u8>)>, Error> {
     if query.len() > 2048 {
         return Err(Error::MalformedRequest);
     }
@@ -41,7 +51,7 @@ pub(crate) fn form_query(query: &str, max_fields: usize) -> Result<Vec<(String, 
             return Err(Error::MalformedRequest);
         }
         let (key, value) = pair.split_once('=').ok_or(Error::MalformedRequest)?;
-        let key = decode_form_value(key)?;
+        let key = String::from_utf8(decode_form_value(key)?).map_err(|_| Error::MalformedRequest)?;
         if fields.iter().any(|(existing, _)| existing == &key) {
             return Err(Error::MalformedRequest);
         }
@@ -50,7 +60,7 @@ pub(crate) fn form_query(query: &str, max_fields: usize) -> Result<Vec<(String, 
     Ok(fields)
 }
 
-fn decode_form_value(value: &str) -> Result<String, Error> {
+fn decode_form_value(value: &str) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(value.len());
     let mut input = value.bytes();
     while let Some(byte) = input.next() {
@@ -67,7 +77,7 @@ fn decode_form_value(value: &str) -> Result<String, Error> {
             _ => byte,
         });
     }
-    String::from_utf8(out).map_err(|_| Error::MalformedRequest)
+    Ok(out)
 }
 
 pub(crate) async fn preface(socket: &mut crate::transport::Stream) -> Result<Preface, Error> {

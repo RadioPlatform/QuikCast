@@ -91,6 +91,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret = "0123456789abcdef"        # inline alternative (prefer secret_file)
 # fallback = "/backup.mp3"           # another configured mount; chains up to 8 long
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
+# charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
+# max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
+# intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
 # Listener authentication for this mount: signed, expiring URLs.
 # [mounts.listener_auth]
@@ -171,6 +174,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # username = "remote-user"           # Basic auth upstream. With url/urls: used for all.
 # secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
 #
+# charset = "ISO-8859-1"             # charset of the upstream's ICY titles (default UTF-8)
 # on_demand = false                  # true: connect upstream only while someone listens
 # idle_timeout_ms = 30000            # on_demand: disconnect after this long with no listeners
 # wake_wait_ms = 8000                # on_demand: how long the first listener waits for audio

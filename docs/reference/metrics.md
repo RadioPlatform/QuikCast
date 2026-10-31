@@ -112,6 +112,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `malformed_input` | The source sent audio Quikcast could not parse. |
 | `internal_fault` | An internal error. Please report it. |
 | `administrative_disconnect` | An operator disconnected it through the API or console. |
+| `duration_limit` | The listener reached the mount's `max_listener_duration`. |
 
 ## What is not measured
 

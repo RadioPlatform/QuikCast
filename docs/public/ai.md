@@ -386,6 +386,8 @@ curl -u source:YOUR_PASSWORD \
   "http://127.0.0.1:8000/api/metadata?mount=/radio.mp3&mode=updinfo&song=Artist+-+Title"
 ```
 
+If your software sends titles in a legacy character set, add `&charset=ISO-8859-1` (or set `charset` on the mount, see [configuration](/reference/configuration#charset)) and Quikcast converts it to UTF-8.
+
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
 
 ### What if it does not connect?
@@ -2213,7 +2215,34 @@ secret_file = "secrets/automation-source"
 
 The most listeners this mount allows. `0` removes the per-mount cap (the global limits still apply). A listener served through `fallback` counts against the mount that actually serves it.
 
-#### `[mounts.listener_auth]` {#mounts-listener-auth}
+#### `charset`
+
+> **Type** `string` · **Default** UTF-8 · **Applies** reload
+
+The character set of title text sent to the [metadata endpoint](/guide/connect-encoder#updating-the-song-title) for this mount, for encoders that cannot send UTF-8. Quikcast converts it to UTF-8 before listeners see it. Use a standard name such as `ISO-8859-1` or `windows-1252`. Note that `ISO-8859-1` is treated as `windows-1252`, which only differs in a few punctuation characters. A `charset=` field on an individual metadata request overrides this value. Text that is not valid in the chosen set is rejected rather than garbled. UTF-16 and other non-ASCII-compatible sets are not supported.
+
+### `max_listener_duration`
+
+> **Type** `integer` · **Default** `0` (unlimited) · **Range** 0–31,536,000 seconds · **Applies** reload
+
+The longest a single listener may stay connected to this mount. When the time is up, Quikcast closes that connection and most players reconnect on their own. It is counted from when the listener connected, and applies to listeners who asked for this mount, including those served through its `fallback`. Disconnects are counted under the `duration_limit` [reason](/reference/metrics#disconnect-reasons). Use it to stop forgotten browser tabs and idle players holding connections open for days.
+
+### `intro`
+
+> **Type** `string` (file path) · **Default** none · **Applies** reload
+
+An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)**, at most 8 MiB, and in the **same format and, ideally, the same sample rate and channel layout** as the live stream. Quikcast sends the bytes as-is and never converts audio. ID3 tags are stripped. A listener whose live stream is a different format (for example an AAC intro on an MP3 mount) simply gets no intro. Ogg and FLAC mounts do not support intros.
+
+```toml
+[[mounts]]
+path = "/radio.mp3"
+secret_file = "secrets/radio-source"
+intro = "audio/station-id.mp3"
+max_listener_duration = 14400   # 4 hours
+charset = "ISO-8859-1"
+```
+
+### `[mounts.listener_auth]` {#mounts-listener-auth}
 
 Protect this mount with signed, expiring URLs created by your own application. Omit the table, or use `type = "none"`, to keep the mount public. Quikcast only verifies; it has no accounts or sessions. See Signed URLs (see "Signed, expiring links") for the exact signing recipe.
 
@@ -2436,7 +2465,13 @@ Basic-auth credentials sent to the upstream. Set both or neither. There is no in
 
 Whether the relay starts with the server. `false` starts it stopped (the mount still stays reserved); you can start it later through the management API.
 
-#### `on_demand`
+#### `charset`
+
+> **Type** `string` · **Default** UTF-8 · **Applies** reload (restarts the relay)
+
+The character set of the titles in the upstream's in-stream metadata. Many older stations send Latin-1 (`ISO-8859-1`) or `windows-1252` titles. With the default, a title that is not valid UTF-8 is rejected and counted under `metadata_rejections_total`; with `charset` set, it is converted to UTF-8 so listeners see the right accented characters. See [`charset` on mounts](#charset) for supported names. It does not affect audio.
+
+### `on_demand`
 
 > **Type** `boolean` · **Default** `false`
 
@@ -4025,6 +4060,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `malformed_input` | The source sent audio Quikcast could not parse. |
 | `internal_fault` | An internal error. Please report it. |
 | `administrative_disconnect` | An operator disconnected it through the API or console. |
+| `duration_limit` | The listener reached the mount's `max_listener_duration`. |
 
 ### What is not measured
 
@@ -4320,6 +4356,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret = "0123456789abcdef"        # inline alternative (prefer secret_file)
 # fallback = "/backup.mp3"           # another configured mount; chains up to 8 long
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
+# charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
+# max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
+# intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
 # Listener authentication for this mount: signed, expiring URLs.
 # [mounts.listener_auth]
@@ -4400,6 +4439,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # username = "remote-user"           # Basic auth upstream. With url/urls: used for all.
 # secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
 #
+# charset = "ISO-8859-1"             # charset of the upstream's ICY titles (default UTF-8)
 # on_demand = false                  # true: connect upstream only while someone listens
 # idle_timeout_ms = 30000            # on_demand: disconnect after this long with no listeners
 # wake_wait_ms = 8000                # on_demand: how long the first listener waits for audio

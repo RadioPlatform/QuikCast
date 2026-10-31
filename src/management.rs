@@ -919,6 +919,9 @@ mod tests {
                 listener_limit: Some(3),
                 access: None,
                 source_access: None,
+                charset: None,
+                max_listener_duration: 0,
+                intro: None,
                 listener_auth: Default::default(),
             }],
             ..Config::default()

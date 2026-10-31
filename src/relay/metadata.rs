@@ -101,6 +101,7 @@ pub(crate) struct Demux {
     metadata_remaining: usize,
     block: Vec<u8>,
     need_length: bool,
+    encoding: &'static encoding_rs::Encoding,
 }
 pub(crate) enum Part<'a> {
     Audio(&'a [u8]),
@@ -108,13 +109,14 @@ pub(crate) enum Part<'a> {
     RejectedMetadata,
 }
 impl Demux {
-    pub(crate) fn new(interval: Option<usize>) -> Self {
+    pub(crate) fn new(interval: Option<usize>, encoding: &'static encoding_rs::Encoding) -> Self {
         Self {
             interval,
             audio_remaining: interval.unwrap_or(usize::MAX),
             metadata_remaining: 0,
             block: Vec::with_capacity(MAX_REMOTE_BLOCK),
             need_length: false,
+            encoding,
         }
     }
     pub(crate) fn feed(
@@ -130,7 +132,7 @@ impl Demux {
                 self.metadata_remaining -= n;
                 data = &data[n..];
                 if self.metadata_remaining == 0 {
-                    match parse_title(&self.block) {
+                    match parse_title(&self.block, self.encoding) {
                         Ok(Some(title)) => emit(Part::Title(title))?,
                         Ok(None) => {}
                         Err(()) => emit(Part::RejectedMetadata)?,
@@ -166,12 +168,16 @@ impl Demux {
         }
     }
 }
-fn parse_title(block: &[u8]) -> Result<Option<bytes::Bytes>, ()> {
+fn parse_title(
+    block: &[u8],
+    encoding: &'static encoding_rs::Encoding,
+) -> Result<Option<bytes::Bytes>, ()> {
     let end = block.iter().position(|b| *b == 0).unwrap_or(block.len());
     if block[end..].iter().any(|b| *b != 0) {
         return Err(());
     }
-    let mut text = std::str::from_utf8(&block[..end]).map_err(|_| ())?;
+    let decoded = crate::charset::decode(encoding, &block[..end]).ok_or(())?;
+    let mut text = decoded.as_str();
     let mut title = None;
     while !text.trim().is_empty() {
         text = text.trim_start();
@@ -215,7 +221,7 @@ mod tests {
             wire.resize(wire.len() + size - block.len(), 0);
         }
         for width in 1..=wire.len() {
-            let mut demux = Demux::new(Some(3));
+            let mut demux = Demux::new(Some(3), encoding_rs::UTF_8);
             let mut audio = Vec::new();
             let mut titles = Vec::new();
             let mut rejected = 0;
@@ -237,8 +243,16 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn legacy_charset_titles_are_converted_and_utf8_stays_strict() -> Result<(), Error> {
+        let latin1 = crate::charset::lookup("ISO-8859-1").ok_or(Error::StateUnavailable)?;
+        let block = b"StreamTitle='Beyonc\xe9';\0";
+        assert_eq!(parse_title(block, latin1), Ok(Some(icy::block("Beyoncé")?)));
+        assert!(parse_title(block, encoding_rs::UTF_8).is_err());
+        Ok(())
+    }
+    #[test]
     fn truncation_and_ambiguous_titles_fail_without_injection() -> Result<(), Error> {
-        let mut demux = Demux::new(Some(1));
+        let mut demux = Demux::new(Some(1), encoding_rs::UTF_8);
         demux.feed(b"x\x01short", |_| Ok(()))?;
         assert!(demux.finish().is_err());
         for b in [
@@ -247,9 +261,9 @@ mod tests {
             b"StreamTitle='\xff';".as_slice(),
             b"StreamTitle='a';\0x".as_slice(),
         ] {
-            assert!(parse_title(b).is_err());
+            assert!(parse_title(b, encoding_rs::UTF_8).is_err());
         }
-        assert_eq!(parse_title(b"StreamUrl='https://station.test';"), Ok(None));
+        assert_eq!(parse_title(b"StreamUrl='https://station.test';", encoding_rs::UTF_8), Ok(None));
         Ok(())
     }
     #[test]
@@ -280,7 +294,7 @@ mod properties {
         #![proptest_config(proptest::test_runner::Config::with_cases(512))]
         #[test]
         fn arbitrary_remote_icy_is_bounded(data in proptest::collection::vec(proptest::prelude::any::<u8>(),0..8192), interval in 1usize..1024) {
-            let mut demux=Demux::new(Some(interval));
+            let mut demux=Demux::new(Some(interval), encoding_rs::UTF_8);
             for chunk in data.chunks(17) {
                 demux.feed(chunk,|part| {if let Part::Title(title)=part {assert!(title.len()<=icy::MAX_BLOCK);}Ok(())}).map_err(|e|proptest::test_runner::TestCaseError::fail(e.to_string()))?;
                 proptest::prop_assert!(demux.block.len()<=MAX_REMOTE_BLOCK);

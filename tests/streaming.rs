@@ -93,6 +93,9 @@ fn config() -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         },
         MountConfig {
@@ -104,6 +107,9 @@ fn config() -> Config {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         },
     ];
@@ -600,7 +606,8 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
         "song=%FF",
         "song=%ZZ",
         "song=A&song=B",
-        "song=x&charset=latin1",
+        "song=x&charset=no-such-charset",
+        "song=x&charset=utf-16le",
     ] {
         assert!(
             update_title(&server, query, SECRET)
@@ -3860,4 +3867,77 @@ async fn playlists_point_at_the_mount_and_inherit_its_signed_auth() -> TestResul
             .ends_with(&format!("http://radio.example:8000/other.mp3?{q}\n"))
     );
     Ok(())
+}
+
+fn temp_file(name: &str, bytes: &[u8]) -> TestResult<std::path::PathBuf> {
+    let mut id = [0u8; 8];
+    getrandom::fill(&mut id)?;
+    let path = std::env::temp_dir().join(format!("quikcast-{name}-{}", u64::from_le_bytes(id)));
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+#[tokio::test]
+async fn charset_decodes_legacy_metadata_updates_per_mount_and_per_request() -> TestResult {
+    let mut settings = config();
+    settings.mounts[0].charset = Some("ISO-8859-1".into());
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut reader = icy_listener(&server, "1").await?;
+    let mut plain = icy_listener(&server, "0").await?;
+    assert_eq!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 0).await?,
+        b"StreamTitle='';\0"
+    );
+    // The mount default (Latin-1) applies when the request names no charset.
+    let response = update_title(&server, "song=Beyonc%E9", SECRET).await?;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    let metadata = read_icy_interval(&mut encoder, &mut reader, &mut plain, 1).await?;
+    assert_eq!(
+        metadata.split(|b| *b == 0).next(),
+        Some("StreamTitle='Beyoncé';".as_bytes())
+    );
+    // An explicit charset on the request wins over the mount default.
+    let response = update_title(&server, "song=Zo%C3%AB&charset=UTF-8", SECRET).await?;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    let metadata = read_icy_interval(&mut encoder, &mut reader, &mut plain, 2).await?;
+    assert_eq!(
+        metadata.split(|b| *b == 0).next(),
+        Some("StreamTitle='Zoë';".as_bytes())
+    );
+    let bad = update_title(&server, "song=x&charset=no-such-charset", SECRET).await?;
+    assert!(bad.starts_with(b"HTTP/1.1 400"));
+    drop((reader, plain, encoder));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn intro_plays_before_live_audio_and_duration_limit_disconnects() -> TestResult {
+    let mut intro = vec![0xff, 0xfb, 0x90, 0x00];
+    intro.extend((0..40_000).map(|i| (i % 251) as u8));
+    let path = temp_file("intro", &intro)?;
+    let mut settings = config();
+    settings.mounts[0].intro = Some(path.clone());
+    settings.mounts[0].max_listener_duration = 2;
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut listener = listener(&server).await?;
+    // The whole clip arrives first, byte for byte, then the live stream follows.
+    let mut received = vec![0; intro.len()];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, intro);
+    encoder.write_all(&AUDIO[..4096]).await?;
+    let mut live = vec![0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut live)).await??;
+    assert_eq!(live, &AUDIO[..4096]);
+    // The limit ends this listener's connection while the source stays up.
+    let started = std::time::Instant::now();
+    let mut rest = Vec::new();
+    timeout(Duration::from_secs(4), listener.read_to_end(&mut rest)).await??;
+    assert!(started.elapsed() < Duration::from_millis(2500));
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    until(|| metric(&server.metrics, "active_listeners") == 0).await?;
+    drop(encoder);
+    std::fs::remove_file(path)?;
+    server.stop().await
 }

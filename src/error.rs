@@ -203,10 +203,11 @@ pub(crate) enum DisconnectReason {
     MalformedInput,
     InternalFault,
     AdministrativeDisconnect,
+    DurationLimit,
 }
 
 impl DisconnectReason {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::ClientDisconnected,
         Self::SourceDisconnected,
         Self::SlowConsumer,
@@ -216,6 +217,7 @@ impl DisconnectReason {
         Self::MalformedInput,
         Self::InternalFault,
         Self::AdministrativeDisconnect,
+        Self::DurationLimit,
     ];
 
     pub(crate) fn from_code(value: u8) -> Self {
@@ -236,6 +238,7 @@ impl DisconnectReason {
             Self::MalformedInput => "malformed_input",
             Self::InternalFault => "internal_fault",
             Self::AdministrativeDisconnect => "administrative_disconnect",
+            Self::DurationLimit => "duration_limit",
         }
     }
 }

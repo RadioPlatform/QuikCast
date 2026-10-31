@@ -315,6 +315,13 @@ impl Relay {
         }
         self.snapshot()
     }
+    fn encoding(&self) -> &'static encoding_rs::Encoding {
+        self.config
+            .charset
+            .as_deref()
+            .and_then(crate::charset::lookup)
+            .unwrap_or(encoding_rs::UTF_8)
+    }
     pub(crate) fn on_demand(&self) -> bool {
         self.config.on_demand
     }
@@ -755,7 +762,7 @@ impl Relay {
         })?;
         lease.start().map_err(|_| Failure::Internal)?;
         self.connected(revision, index, runtime, &mount, &lease)?;
-        let mut demux = metadata::Demux::new(interval);
+        let mut demux = metadata::Demux::new(interval, self.encoding());
         let mut body = response.into_body();
         let mut deadline = Instant::now() + Duration::from_millis(self.config.audio_timeout_ms);
         loop {

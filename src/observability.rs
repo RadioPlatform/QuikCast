@@ -30,7 +30,7 @@ pub(crate) fn timestamp(ms: u64) -> String {
 }
 
 #[derive(Default)]
-pub(crate) struct Disconnects([AtomicU64; 9]);
+pub(crate) struct Disconnects([AtomicU64; 10]);
 impl Disconnects {
     pub(crate) fn record(&self, reason: crate::error::DisconnectReason) {
         add(&self.0[reason as usize], 1);
@@ -62,6 +62,6 @@ mod tests {
         let reasons = Disconnects::default();
         reasons.record(crate::error::DisconnectReason::SlowConsumer);
         assert_eq!(reasons.snapshot()["slow_consumer"], 1);
-        assert_eq!(reasons.snapshot().len(), 9);
+        assert_eq!(reasons.snapshot().len(), 10);
     }
 }

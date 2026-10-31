@@ -115,6 +115,15 @@ pub struct MountConfig {
     pub access: Option<AccessPolicyConfig>,
     #[serde(default)]
     pub source_access: Option<SourceAccessConfig>,
+    /// Character set of metadata updates for this mount. Default UTF-8.
+    #[serde(default)]
+    pub charset: Option<String>,
+    /// Seconds a listener may stay connected before being disconnected. Zero is unlimited.
+    #[serde(default)]
+    pub max_listener_duration: u64,
+    /// Audio file played to each new listener before the live stream (MP3 or AAC).
+    #[serde(default)]
+    pub intro: Option<std::path::PathBuf>,
 }
 
 /// Global continuous-source admission; defaults contain descriptive metadata only.
@@ -235,6 +244,9 @@ impl Config {
             for mount in &mut config.mounts {
                 mount.listener_auth.resolve(parent);
                 if let Some(file) = &mut mount.secret_file {
+                    *file = parent.join(&*file);
+                }
+                if let Some(file) = &mut mount.intro {
                     *file = parent.join(&*file);
                 }
                 if let Some(access) = &mut mount.access {
@@ -427,6 +439,24 @@ impl Config {
                     format!("duplicate canonical mount {:?}", mount.path),
                 ));
             }
+            if let Some(charset) = &mount.charset
+                && crate::charset::lookup(charset).is_none()
+            {
+                return Err(Error::validation(
+                    format!("mounts[{index}].charset"),
+                    "unknown or unsupported character set (use e.g. UTF-8, ISO-8859-1, windows-1252)",
+                ));
+            }
+            if mount.max_listener_duration > crate::intro::MAX_LISTENER_DURATION {
+                return Err(Error::validation(
+                    format!("mounts[{index}].max_listener_duration"),
+                    "must be 0..=31536000 seconds",
+                ));
+            }
+            if let Some(path) = &mount.intro {
+                crate::intro::Intro::load(path)
+                    .map_err(|e| e.context(format!("mounts[{index}].intro")))?;
+            }
             if mount.secret.is_some() && mount.secret_file.is_some() {
                 return Err(Error::validation(
                     format!("mounts[{index}]"),
@@ -493,6 +523,9 @@ mod tests {
                 listener_limit: None,
                 access: None,
                 source_access: None,
+                charset: None,
+                max_listener_duration: 0,
+                intro: None,
                 listener_auth: Default::default(),
             }],
             ..Config::default()
@@ -510,6 +543,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         config.validate()?;
@@ -547,6 +583,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         assert!(config.validate().is_err());

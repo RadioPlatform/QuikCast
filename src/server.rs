@@ -833,6 +833,7 @@ async fn route(
             icy && media.supports_icy(),
             runtime.clone(),
             progress.clone(),
+            requested,
         )
         .boxed_unsync();
         (body, headers)
@@ -916,7 +917,9 @@ fn metadata_update(
     config: &crate::reload::Snapshot,
 ) -> Response<HttpBody> {
     let result = (|| {
-        let update = crate::icy::Update::parse(&head.query)?;
+        let update = crate::icy::Update::parse(&head.query, |mount| {
+            config.mounts.get(mount).and_then(|settings| settings.charset)
+        })?;
         let mount = runtime.mount(&update.mount)?.ok_or(Error::NotFound)?;
         let credential = config
             .mounts
@@ -1097,6 +1100,9 @@ mod tests {
             listener_limit: None,
             access: None,
             source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            intro: None,
             listener_auth: Default::default(),
         });
         let server = Server::new(config)?;

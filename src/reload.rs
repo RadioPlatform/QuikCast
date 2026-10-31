@@ -24,6 +24,9 @@ pub(crate) struct MountSettings {
     pub access: Policy,
     pub source_access: SourcePolicy,
     pub fallback: Option<String>,
+    pub charset: Option<&'static encoding_rs::Encoding>,
+    pub max_listener_duration: Option<std::time::Duration>,
+    pub intro: Option<Arc<crate::intro::Intro>>,
     /// Fixed for the life of a mount: changing it needs a restart.
     pub listener_limit: Option<usize>,
 }
@@ -199,6 +202,24 @@ impl Snapshot {
                         source_access: SourcePolicy::build(m.source_access.as_ref(), &m.path)
                             .map_err(|e| e.context(format!("mounts[{index}].source_access")))?,
                         fallback: m.fallback.clone(),
+                        charset: m
+                            .charset
+                            .as_deref()
+                            .map(|label| {
+                                crate::charset::lookup(label).ok_or(Error::Configuration(
+                                    "mount charset is not a supported character set",
+                                ))
+                            })
+                            .transpose()
+                            .map_err(|e| e.context(format!("mounts[{index}].charset")))?,
+                        max_listener_duration: (m.max_listener_duration > 0)
+                            .then(|| std::time::Duration::from_secs(m.max_listener_duration)),
+                        intro: m
+                            .intro
+                            .as_deref()
+                            .map(|path| crate::intro::Intro::load(path).map(Arc::new))
+                            .transpose()
+                            .map_err(|e| e.context(format!("mounts[{index}].intro")))?,
                         listener_limit: m.listener_limit,
                     },
                 ))
@@ -309,6 +330,9 @@ pub(crate) fn mount_set(
                 access: _,
                 source_access: _,
                 listener_auth: _,
+                charset: _,
+                max_listener_duration: _,
+                intro: _,
             } = mount;
             let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
                 let mut limits = config.limits.clone();
