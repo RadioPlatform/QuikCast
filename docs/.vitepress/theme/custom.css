@@ -1,16 +1,15 @@
 :root {
-  --vp-c-brand-1: #0d9488;
-  --vp-c-brand-2: #0f766e;
-  --vp-c-brand-3: #115e59;
-  --vp-c-brand-soft: rgba(13, 148, 136, 0.14);
-  --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: linear-gradient(120deg, #0d9488 20%, #6366f1);
+  --vp-c-brand-1: #2563eb;
+  --vp-c-brand-2: #1d4ed8;
+  --vp-c-brand-3: #1e40af;
+  --vp-c-brand-soft: rgba(37, 99, 235, 0.14);
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
 }
 .dark {
-  --vp-c-brand-1: #2dd4bf;
-  --vp-c-brand-2: #14b8a6;
-  --vp-c-brand-3: #0d9488;
-  --vp-c-brand-soft: rgba(45, 212, 191, 0.16);
+  --vp-c-brand-1: #6aa2ff;
+  --vp-c-brand-2: #4f8df5;
+  --vp-c-brand-3: #2563eb;
+  --vp-c-brand-soft: rgba(106, 162, 255, 0.16);
 }
 
 /* Roomier, calmer reading experience */
