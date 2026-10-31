@@ -27,6 +27,8 @@ Check and start as usual, then open `/ui` on either address:
 Sign-in cookies are marked `Secure` by default, so browsers only send them over HTTPS. On the localhost admin address that is fine. For throwaway testing over plain HTTP elsewhere, set `secure_cookie = false`.
 :::
 
+![The console Overview page: live sources, listeners, relays, what is on air, and a listener chart](/images/console-overview.png)
+
 ## What you can see and do
 
 **Overview** shows the server at a glance:
@@ -35,12 +37,18 @@ Sign-in cookies are marked `Secure` by default, so browsers only send them over 
 - **On air**: every live mount with its current track title, station name and listener count.
 - **Listeners**: a chart of the last hour, 6 hours or 24 hours, with the 24-hour peak, new listeners and an estimate of unique listeners. The numbers come from the same in-memory [listener history](/guide/monitoring#listener-history) as the API, so they reset when Quikcast restarts.
 
+![The Mounts page, with state, now playing, listeners and traffic for each stream](/images/console-mounts.png)
+
 **Mounts** lists every stream with its status, **now playing** title, listener count, traffic and fallback. Each row has **Copy URL** and **Play** buttons. Open a mount for its detail page:
 
 - **Now playing**: the track title and the station's name, genre and bitrate as the encoder sent them.
 - **Listen**: the stream address, a **Copy URL** button and a **Play** button.
 - A **listener chart** for that mount alone.
 - Source, delivery and capacity details, and a **Disconnect source** action.
+
+![A mount detail page with now playing, the listen address, a listener chart and source details](/images/console-mount-detail.png)
+
+![The Relays page, showing each relay's state, origin and failures, with a Reconnect relay action](/images/console-relays.png)
 
 **Relays**, **HLS** and **Listeners** show the state of those parts and who is connected, 100 listeners at a time. **System** shows server details and the **Drain server** action.
 
