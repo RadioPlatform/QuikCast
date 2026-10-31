@@ -61,7 +61,7 @@ pub(crate) fn render(
         if query.is_empty() { "" } else { "?" },
     );
     Some(match format {
-        Format::M3u => format!("#EXTM3U\n#EXTINF:-1,{mount}\n{url}\n"),
+        Format::M3u => format!("{url}\n"),
         Format::Pls => {
             format!(
                 "[playlist]\nNumberOfEntries=1\nFile1={url}\nTitle1={mount}\nLength1=-1\nVersion=2\n"
@@ -100,7 +100,7 @@ mod tests {
     fn renders_each_format() -> TestResult {
         let h = headers("radio.example:8000")?;
         let m3u = render(Format::M3u, "/musica/high", "", &h, false).ok_or("m3u")?;
-        assert!(m3u.ends_with("http://radio.example:8000/musica/high\n"));
+        assert_eq!(m3u, "http://radio.example:8000/musica/high\n");
         let pls = render(Format::Pls, "/a", "", &h, true).ok_or("pls")?;
         assert!(pls.contains("File1=https://radio.example:8000/a\n"));
         let xspf = render(Format::Xspf, "/a", "expires=1&sig=x", &h, false).ok_or("xspf")?;
