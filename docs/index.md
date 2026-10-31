@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: Quikcast
-  text: A streaming server for internet radio.
-  tagline: Broadcast live audio to any player. One binary, one config file, every major audio format.
+  text: A high-performance audio streaming server.
+  tagline: Built in Rust for internet radio and live broadcasts. One binary, one config file, every major audio format.
   actions:
     - theme: brand
       text: Get started in 5 minutes
