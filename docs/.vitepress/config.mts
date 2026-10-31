@@ -85,8 +85,6 @@ export default withMermaid(defineConfig({
     search: { provider: 'local' },
     outline: { level: [2, 3], label: 'On this page' },
     footer: {
-      message: 'A QuikCast, RadioPlatform project by Streamafrica.',
-      copyright: 'Examples use placeholder hostnames and credentials. Never reuse them.',
-    },
+      message: 'A QuikCast, RadioPlatform project by Streamafrica.',    },
   },
 }))
