@@ -113,6 +113,8 @@ struct State {
     cancel: CancellationToken,
     connected: Option<Instant>,
     retry: Option<Instant>,
+    /// When an on-demand relay last saw no listeners.
+    idle_since: Option<Instant>,
 }
 pub(crate) struct Relay {
     config: RelayConfig,
@@ -164,7 +166,7 @@ impl Relay {
             consecutive_failures: 0,
             last_failure: None,
             state: "stopped",
-            desired_running: config.enabled,
+            desired_running: config.enabled && !config.on_demand,
             revision: 0,
             attempt: 0,
             generation: None,
@@ -175,10 +177,12 @@ impl Relay {
             next_retry_at: None,
             retry_in_ms: None,
             retry_delay_ms: None,
-            stopped_reason: Some(if config.enabled {
-                "starting"
-            } else {
+            stopped_reason: Some(if !config.enabled {
                 "disabled"
+            } else if config.on_demand {
+                "idle"
+            } else {
+                "starting"
             }),
             last_error: None,
             last_upstream_status: None,
@@ -201,6 +205,7 @@ impl Relay {
                 cancel: CancellationToken::new(),
                 connected: None,
                 retry: None,
+                idle_since: None,
             }),
             changed,
             retired: CancellationToken::new(),
@@ -234,7 +239,13 @@ impl Relay {
         if self.config.enabled == old.config.enabled {
             state.info.desired_running = previous.desired_running;
             if !previous.desired_running {
-                state.info.stopped_reason = Some("administrative_stop");
+                state.info.stopped_reason = if self.config.on_demand
+                    && previous.stopped_reason == Some("idle")
+                {
+                    Some("idle")
+                } else {
+                    Some("administrative_stop")
+                };
             }
         }
         Ok(())
@@ -263,6 +274,15 @@ impl Relay {
         expected: Option<u64>,
         runtime: &Runtime,
     ) -> Result<RelayInfo, Error> {
+        self.command_for(run, expected, runtime, "administrative_stop")
+    }
+    fn command_for(
+        &self,
+        run: bool,
+        expected: Option<u64>,
+        runtime: &Runtime,
+        stop_reason: &'static str,
+    ) -> Result<RelayInfo, Error> {
         if run {
             runtime.lifecycle.admit()?;
             if runtime.shutdown.is_cancelled() {
@@ -286,17 +306,69 @@ impl Relay {
             state.cancel = CancellationToken::new();
             state.info.revision = revision;
             state.info.desired_running = run;
-            state.info.stopped_reason = if run {
-                None
-            } else {
-                Some("administrative_stop")
-            };
+            state.info.stopped_reason = if run { None } else { Some(stop_reason) };
+            state.idle_since = None;
             state.info.next_retry_at = None;
             state.info.retry_delay_ms = None;
             state.retry = None;
             self.changed.send_replace(revision);
         }
         self.snapshot()
+    }
+    pub(crate) fn on_demand(&self) -> bool {
+        self.config.on_demand
+    }
+    pub(crate) fn wake_wait(&self) -> Duration {
+        Duration::from_millis(self.config.wake_wait_ms)
+    }
+    /// A listener wants this mount: start an idle on-demand relay. Relays that were
+    /// stopped or disabled by an operator stay stopped.
+    pub(crate) fn wake(&self, runtime: &Runtime) -> Result<(), Error> {
+        if !self.config.on_demand {
+            return Ok(());
+        }
+        let revision = {
+            let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+            if self.retired.is_cancelled() {
+                return Ok(());
+            }
+            state.idle_since = None;
+            if state.info.desired_running || state.info.stopped_reason != Some("idle") {
+                return Ok(());
+            }
+            state.info.revision
+        };
+        match self.command_for(true, Some(revision), runtime, "administrative_stop") {
+            Ok(_) | Err(Error::RelayConflict) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+    /// Called about once a second with the number of people wanting this mount.
+    /// Stops a running on-demand relay that has had no listeners for the idle timeout.
+    pub(crate) fn idle_check(&self, listeners: usize, runtime: &Runtime) {
+        if !self.config.on_demand {
+            return;
+        }
+        let revision = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            if listeners > 0 || !state.info.desired_running || self.retired.is_cancelled() {
+                state.idle_since = None;
+                return;
+            }
+            let since = *state.idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < Duration::from_millis(self.config.idle_timeout_ms) {
+                return;
+            }
+            state.info.revision
+        };
+        if self
+            .command_for(false, Some(revision), runtime, "idle")
+            .is_ok()
+        {
+            tracing::info!(mount=%self.config.mount, "on-demand relay idle; disconnected");
+        }
     }
     pub(crate) fn disconnect_source(
         &self,

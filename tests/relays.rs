@@ -1653,3 +1653,52 @@ async fn hls_credentials_go_to_the_playlist_origin_and_never_to_segment_hosts() 
     assert!(!info.contains("hls-password"));
     server.stop().await
 }
+
+#[tokio::test]
+async fn on_demand_relay_connects_for_listeners_and_disconnects_when_idle() -> Result {
+    let mut upstream=Upstream::start("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n",true).await?;
+    let mut settings = config(upstream.url());
+    settings.relays[0].on_demand = true;
+    settings.relays[0].wake_wait_ms = 1500;
+    settings.relays[0].idle_timeout_ms = 1500;
+    let server = Harness::start(settings).await?;
+    let info = server.state("stopped").await?;
+    assert_eq!(info["stopped_reason"], "idle");
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(upstream.count.load(Ordering::Relaxed), 0);
+    // The first listener wakes the relay and waits for audio.
+    let public = server.public;
+    let waiting = tokio::spawn(async move {
+        let mut stream = TcpStream::connect(public).await?;
+        stream
+            .write_all(b"GET /relay HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await?;
+        let headers = read_head(&mut stream).await?;
+        Result::Ok((stream, headers))
+    });
+    upstream.accepted().await?;
+    let (mut listener, headers) = waiting.await??;
+    assert!(headers.starts_with(b"HTTP/1.0 200"));
+    upstream.data(MP3[..4096].to_vec()).await?;
+    let mut received = vec![0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
+    assert_eq!(received, MP3[..4096]);
+    // Still connected while someone listens, longer than the idle timeout.
+    sleep(Duration::from_millis(2200)).await;
+    assert_eq!(server.state("connected").await?["state"], "connected");
+    drop(listener);
+    let info = timeout(Duration::from_secs(6), async {
+        loop {
+            let (_, info) = server.api("GET", "/api/relays/relay").await?;
+            if info["stopped_reason"] == "idle" && info["state"] == "stopped" {
+                return Result::Ok(info);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    assert_eq!(info["desired_running"], false);
+    server.stop().await?;
+    upstream.stop().await?;
+    Ok(())
+}

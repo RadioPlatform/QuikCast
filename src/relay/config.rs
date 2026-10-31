@@ -28,6 +28,12 @@ pub struct RelayConfig {
     pub username: Option<String>,
     pub secret_file: Option<PathBuf>,
     pub enabled: bool,
+    /// Connect upstream only while someone is listening. The first listener
+    /// wakes the relay and waits up to `wake_wait_ms` for audio; the relay
+    /// disconnects after `idle_timeout_ms` without listeners.
+    pub on_demand: bool,
+    pub idle_timeout_ms: u64,
+    pub wake_wait_ms: u64,
     /// Follow upstream 3xx redirects, at most this many hops per attempt.
     /// Zero (default) preserves historical behavior: any 3xx fails the
     /// attempt. Credentials are never forwarded across origins.
@@ -52,6 +58,9 @@ impl Default for RelayConfig {
             username: None,
             secret_file: None,
             enabled: true,
+            on_demand: false,
+            idle_timeout_ms: 30_000,
+            wake_wait_ms: 8_000,
             max_redirects: 0,
             hls_variant: HlsVariant::default(),
             connect_timeout_ms: 10_000,
@@ -384,10 +393,23 @@ fn validate_relay(
         ("initial_backoff_ms", relay.initial_backoff_ms),
         ("max_backoff_ms", relay.max_backoff_ms),
         ("stable_connection_ms", relay.stable_connection_ms),
+        ("idle_timeout_ms", relay.idle_timeout_ms),
     ] {
         if !(1..=3_600_000).contains(&value) {
             return Err(Error::validation(field, "must be 1..=3600000 milliseconds"));
         }
+    }
+    if relay.wake_wait_ms > 60_000 {
+        return Err(Error::validation(
+            "wake_wait_ms",
+            "must be 0..=60000 milliseconds",
+        ));
+    }
+    if relay.on_demand && relay.idle_timeout_ms < relay.wake_wait_ms {
+        return Err(Error::validation(
+            "idle_timeout_ms",
+            "must not be shorter than wake_wait_ms",
+        ));
     }
     Ok(())
 }

@@ -80,6 +80,30 @@ url = "https://stream.example/abc123"
 max_redirects = 3
 ```
 
+## Connect only when someone listens
+
+By default a relay connects at startup and stays connected. Set `on_demand = true` to pull the upstream only while there are listeners, which saves bandwidth and avoids holding connections to origins that charge per connection or limit concurrent clients.
+
+```toml
+[[relays]]
+mount = "/remote.mp3"
+url = "https://origin.example/live"
+on_demand = true
+idle_timeout_ms = 30000   # disconnect after 30 s with no listeners
+wake_wait_ms = 8000       # how long the first listener waits for audio
+```
+
+How it behaves:
+
+1. The relay starts idle. Nothing connects to the origin yet.
+2. The first listener to request the mount wakes the relay. That listener's request is held, up to `wake_wait_ms`, until audio arrives, then starts playing. If the origin is slow or down, they get the usual "not found" response and can retry.
+3. Everyone who joins while it is connected shares the one upstream connection.
+4. When the last listener leaves, the relay waits `idle_timeout_ms` and then disconnects. A listener who returns in that window finds the stream still running.
+
+The first listener waits for the origin to connect, so expect a short delay (usually one to a few seconds) before audio starts. Keep `idle_timeout_ms` at or above `wake_wait_ms`. If the mount has a [fallback](/guide/fallback), a waking listener is served the fallback straight away instead of waiting, and, as with any fallback, MP3 and AAC listeners move back to the relay once it is live.
+
+An on-demand relay shows `state: stopped` and `stopped_reason: idle` while waiting. A relay stopped through the management API stays stopped until you reconnect it; listeners do not wake it.
+
 ## Control a relay while running
 
 Relays are managed through the [management API](/reference/management-api) (you need `[management]` enabled):

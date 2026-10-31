@@ -658,6 +658,24 @@ Basic-auth credentials sent to the upstream. Set both or neither. There is no in
 
 Whether the relay starts with the server. `false` starts it stopped (the mount still stays reserved); you can start it later through the management API.
 
+### `on_demand`
+
+> **Type** `boolean` · **Default** `false`
+
+Connect to the upstream only while someone is listening. With `on_demand = true` the relay starts idle and does not touch the origin. The first listener to request the mount wakes it and waits up to `wake_wait_ms` for audio; the relay disconnects after `idle_timeout_ms` with no listeners. Listeners waiting on a [fallback](/guide/fallback) count as listeners. A relay you stopped through the management API stays stopped and is not woken. While idle, the relay reports `state` `stopped` with `stopped_reason` `idle`. See [on-demand relays](/guide/relays#connect-only-when-someone-listens).
+
+### `idle_timeout_ms`
+
+> **Type** `integer` · **Default** `30000` · **Range** 1–3,600,000 · **Applies** `on_demand` only
+
+How long an on-demand relay stays connected with no listeners before it disconnects. It must not be shorter than `wake_wait_ms`.
+
+### `wake_wait_ms`
+
+> **Type** `integer` · **Default** `8000` · **Range** 0–60,000 · **Applies** `on_demand` only
+
+How long the first listener waits for the relay to connect and deliver audio. If the origin is not ready in time, the listener gets the usual "not found" response and can retry.
+
 ### `max_redirects`
 
 > **Type** `integer` · **Default** `0` · **Range** 0–8

@@ -171,6 +171,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # username = "remote-user"           # Basic auth upstream. With url/urls: used for all.
 # secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
 #
+# on_demand = false                  # true: connect upstream only while someone listens
+# idle_timeout_ms = 30000            # on_demand: disconnect after this long with no listeners
+# wake_wait_ms = 8000                # on_demand: how long the first listener waits for audio
 # max_redirects = 0                  # 0: a 3xx fails the attempt; 1-8: follow; credentials never cross origins
 # hls_variant = "highest"           # audio-only HLS master playlist: "highest" or "lowest" bitrate
 # connect_timeout_ms = 10000

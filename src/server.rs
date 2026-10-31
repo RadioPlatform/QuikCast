@@ -785,13 +785,32 @@ async fn route(
                 &head.path,
             )
         } else {
-            config.routes.listener(
-                &head.path,
-                &runtime.listeners,
-                head.connection.clone(),
-                progress.bytes.clone(),
-                icy,
-            )
+            let relay = config.relays.get(&head.path).filter(|r| r.on_demand());
+            if let Some(relay) = relay
+                && let Err(error) = relay.wake(&runtime)
+            {
+                return error_response(&error, &runtime.metrics);
+            }
+            let deadline = relay.map(|r| tokio::time::Instant::now() + r.wake_wait());
+            loop {
+                let result = config.routes.listener(
+                    &head.path,
+                    &runtime.listeners,
+                    head.connection.clone(),
+                    progress.bytes.clone(),
+                    icy,
+                );
+                match deadline {
+                    Some(deadline)
+                        if matches!(result, Err(Error::NotFound))
+                            && tokio::time::Instant::now() < deadline
+                            && !runtime.shutdown.is_cancelled() =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ => break result,
+                }
+            }
         };
         let lease = match admission {
             Ok(lease) => lease,
@@ -1017,6 +1036,16 @@ async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result
                 && let Some(task) = worker.task.take()
             {
                 log_completion(task.await);
+            }
+        }
+        if config.relays.values().any(|relay| relay.on_demand())
+            && let Ok(mounts) = runtime.all_mounts()
+        {
+            for (path, relay) in &config.relays {
+                if relay.on_demand() {
+                    let listeners = mounts.iter().map(|m| m.listeners_requesting(path)).sum();
+                    relay.idle_check(listeners, &runtime);
+                }
             }
         }
         // Never pin obsolete admission data/MMDB across a supervisor wait.

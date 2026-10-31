@@ -628,7 +628,31 @@ url = "https://stream.example/abc123"
 max_redirects = 3
 ```
 
-### Control a relay while running
+### Connect only when someone listens
+
+By default a relay connects at startup and stays connected. Set `on_demand = true` to pull the upstream only while there are listeners, which saves bandwidth and avoids holding connections to origins that charge per connection or limit concurrent clients.
+
+```toml
+[[relays]]
+mount = "/remote.mp3"
+url = "https://origin.example/live"
+on_demand = true
+idle_timeout_ms = 30000   # disconnect after 30 s with no listeners
+wake_wait_ms = 8000       # how long the first listener waits for audio
+```
+
+How it behaves:
+
+1. The relay starts idle. Nothing connects to the origin yet.
+2. The first listener to request the mount wakes the relay. That listener's request is held, up to `wake_wait_ms`, until audio arrives, then starts playing. If the origin is slow or down, they get the usual "not found" response and can retry.
+3. Everyone who joins while it is connected shares the one upstream connection.
+4. When the last listener leaves, the relay waits `idle_timeout_ms` and then disconnects. A listener who returns in that window finds the stream still running.
+
+The first listener waits for the origin to connect, so expect a short delay (usually one to a few seconds) before audio starts. Keep `idle_timeout_ms` at or above `wake_wait_ms`. If the mount has a [fallback](/guide/fallback), a waking listener is served the fallback straight away instead of waiting, and, as with any fallback, MP3 and AAC listeners move back to the relay once it is live.
+
+An on-demand relay shows `state: stopped` and `stopped_reason: idle` while waiting. A relay stopped through the management API stays stopped until you reconnect it; listeners do not wake it.
+
+## Control a relay while running
 
 Relays are managed through the management API (you need `[management]` enabled):
 
@@ -2412,7 +2436,25 @@ Basic-auth credentials sent to the upstream. Set both or neither. There is no in
 
 Whether the relay starts with the server. `false` starts it stopped (the mount still stays reserved); you can start it later through the management API.
 
-#### `max_redirects`
+#### `on_demand`
+
+> **Type** `boolean` · **Default** `false`
+
+Connect to the upstream only while someone is listening. With `on_demand = true` the relay starts idle and does not touch the origin. The first listener to request the mount wakes it and waits up to `wake_wait_ms` for audio; the relay disconnects after `idle_timeout_ms` with no listeners. Listeners waiting on a [fallback](/guide/fallback) count as listeners. A relay you stopped through the management API stays stopped and is not woken. While idle, the relay reports `state` `stopped` with `stopped_reason` `idle`. See [on-demand relays](/guide/relays#connect-only-when-someone-listens).
+
+### `idle_timeout_ms`
+
+> **Type** `integer` · **Default** `30000` · **Range** 1–3,600,000 · **Applies** `on_demand` only
+
+How long an on-demand relay stays connected with no listeners before it disconnects. It must not be shorter than `wake_wait_ms`.
+
+### `wake_wait_ms`
+
+> **Type** `integer` · **Default** `8000` · **Range** 0–60,000 · **Applies** `on_demand` only
+
+How long the first listener waits for the relay to connect and deliver audio. If the origin is not ready in time, the listener gets the usual "not found" response and can retry.
+
+### `max_redirects`
 
 > **Type** `integer` · **Default** `0` · **Range** 0–8
 
@@ -4358,6 +4400,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # username = "remote-user"           # Basic auth upstream. With url/urls: used for all.
 # secret_file = "secrets/upstream-password" # With upstreams: default for entries with none of their own.
 #
+# on_demand = false                  # true: connect upstream only while someone listens
+# idle_timeout_ms = 30000            # on_demand: disconnect after this long with no listeners
+# wake_wait_ms = 8000                # on_demand: how long the first listener waits for audio
 # max_redirects = 0                  # 0: a 3xx fails the attempt; 1-8: follow; credentials never cross origins
 # hls_variant = "highest"           # audio-only HLS master playlist: "highest" or "lowest" bitrate
 # connect_timeout_ms = 10000
