@@ -284,7 +284,7 @@ impl Body for AudioBody {
                 match generation.read(&mut peek) {
                     Ok(Read::Data(bytes)) => {
                         if !source.agrees(
-                            &self.lease.requested_mount().to_owned(),
+                            self.lease.requested_mount(),
                             self.lease.generation.metadata.media,
                             &bytes,
                         ) {
