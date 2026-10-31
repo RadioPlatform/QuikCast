@@ -3922,14 +3922,22 @@ async fn intro_plays_before_live_audio_and_duration_limit_disconnects() -> TestR
     let server = TestServer::start(settings).await?;
     let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
     let mut listener = listener(&server).await?;
+    // The first live frame decides whether the clip fits the stream.
+    encoder.write_all(&AUDIO[..4096]).await?;
     // The whole clip arrives first, byte for byte, then the live stream follows.
     let mut received = vec![0; intro.len()];
     timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
     assert_eq!(received, intro);
-    encoder.write_all(&AUDIO[..4096]).await?;
+    encoder.write_all(&AUDIO[4096..16384]).await?;
+    // The live stream joins at the next frame boundary, so find where it picked up.
     let mut live = vec![0; 4096];
     timeout(Duration::from_secs(2), listener.read_exact(&mut live)).await??;
-    assert_eq!(live, &AUDIO[..4096]);
+    let at = AUDIO[4096..]
+        .windows(16)
+        .position(|w| w == &live[..16])
+        .ok_or("live audio is not from the source")?
+        + 4096;
+    assert_eq!(live, &AUDIO[at..at + 4096]);
     // The limit ends this listener's connection while the source stays up.
     let started = std::time::Instant::now();
     let mut rest = Vec::new();
@@ -3938,6 +3946,27 @@ async fn intro_plays_before_live_audio_and_duration_limit_disconnects() -> TestR
     assert_eq!(metric(&server.metrics, "active_sources"), 1);
     until(|| metric(&server.metrics, "active_listeners") == 0).await?;
     drop(encoder);
+    std::fs::remove_file(path)?;
+    server.stop().await
+}
+
+#[tokio::test]
+async fn intro_with_a_different_sample_rate_is_skipped() -> TestResult {
+    // 48 kHz mono clip against the 44.1 kHz stereo fixture stream.
+    let mut intro = vec![0xff, 0xfb, 0x94, 0xc0];
+    intro.extend(std::iter::repeat_n(0x55, 2000));
+    let path = temp_file("intro-mismatch", &intro)?;
+    let mut settings = config();
+    settings.mounts[0].intro = Some(path.clone());
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut listener = listener(&server).await?;
+    encoder.write_all(&AUDIO[..4096]).await?;
+    // Live audio starts immediately; none of the clip is sent.
+    let mut live = vec![0; 4096];
+    timeout(Duration::from_secs(2), listener.read_exact(&mut live)).await??;
+    assert_eq!(live, &AUDIO[..4096]);
+    drop((listener, encoder));
     std::fs::remove_file(path)?;
     server.stop().await
 }

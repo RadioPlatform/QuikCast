@@ -89,6 +89,7 @@ pub(crate) struct AudioBody {
     seam: crate::media::Seam,
     migratable: bool,
     intro: Bytes,
+    intro_source: Option<Arc<crate::intro::Intro>>,
     limit: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 impl AudioBody {
@@ -121,9 +122,11 @@ impl AudioBody {
             *current = Some(monitor);
         }
         let notification = ReusableBoxFuture::new(changed(lease.generation.subscribe()));
-        let intro = settings
-            .and_then(|s| s.intro.as_ref())
-            .filter(|intro| intro.matches(media))
+        let intro_source = settings
+            .and_then(|s| s.intro.clone())
+            .filter(|intro| intro.matches(media));
+        let intro = intro_source
+            .as_ref()
             .map(|intro| intro.bytes.clone())
             .unwrap_or_default();
         let limit = settings.and_then(|s| s.max_listener_duration).map(|max| {
@@ -147,6 +150,7 @@ impl AudioBody {
             seam: crate::media::Seam::new(media),
             migratable,
             intro,
+            intro_source,
             limit,
         }
     }
@@ -270,6 +274,32 @@ impl Body for AudioBody {
             self.gate.metadata_frame(false);
             self.pending_epoch = Some(self.gate.epoch());
             return Poll::Ready(Some(Ok(Frame::data(bytes))));
+        }
+        if let Some(source) = self.intro_source.clone() {
+            // Look at the first live frame before committing to the intro: a clip with
+            // a different sample rate or channel count would break the player's decoder.
+            let generation = self.lease.generation.clone();
+            loop {
+                let mut peek = self.lease.cursor;
+                match generation.read(&mut peek) {
+                    Ok(Read::Data(bytes)) => {
+                        if !source.agrees(
+                            &self.lease.requested_mount().to_owned(),
+                            self.lease.generation.metadata.media,
+                            &bytes,
+                        ) {
+                            self.intro = Bytes::new();
+                        }
+                        break;
+                    }
+                    Ok(Read::Wait) => match self.notification.poll(cx) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(receiver) => self.notification.set(changed(receiver)),
+                    },
+                    _ => break,
+                }
+            }
+            self.intro_source = None;
         }
         if !self.intro.is_empty() {
             // The live ring keeps moving while the clip plays; follow it so a long intro

@@ -2231,7 +2231,7 @@ The longest a single listener may stay connected to this mount. When the time is
 
 > **Type** `string` (file path) · **Default** none · **Applies** reload
 
-An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)**, at most 8 MiB, and in the **same format and, ideally, the same sample rate and channel layout** as the live stream. Quikcast sends the bytes as-is and never converts audio. ID3 tags are stripped. A listener whose live stream is a different format (for example an AAC intro on an MP3 mount) simply gets no intro. Ogg and FLAC mounts do not support intros.
+An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)** and at most 8 MiB. Quikcast sends the bytes as-is and never converts audio, so the clip must match the live stream's **format, sample rate and channel count**; bitrate may differ. Before sending the clip, Quikcast compares it with the stream's first frame. If anything differs (an AAC intro on an MP3 mount, 48 kHz against 44.1 kHz, mono against stereo), the listener gets no intro and a warning naming both formats is logged once. ID3 tags are stripped. Ogg and FLAC mounts do not support intros. Because the check needs the stream's first frame, the intro starts once the encoder is sending audio.
 
 ```toml
 [[mounts]]

@@ -151,6 +151,37 @@ pub(crate) fn adts(h: &[u8; 7]) -> Option<(usize, u16)> {
     ))
 }
 
+/// Decoder-relevant parameters read from a frame header: (sample rate, channels, profile).
+/// Bitrate is deliberately absent; frames may differ in it freely.
+pub(crate) fn stream_format(media: Media, h: &[u8; 7]) -> Option<(u32, u8, u8)> {
+    match media {
+        Media::Mp3 => {
+            mp3(h)?;
+            let divisor = match (h[1] >> 3) & 3 {
+                3 => 1,
+                2 => 2,
+                _ => 4,
+            };
+            let rate = [44100, 48000, 32000][usize::from((h[2] >> 2) & 3)] / divisor;
+            Some((rate, if h[3] >> 6 == 3 { 1 } else { 2 }, 0))
+        }
+        Media::Aac | Media::AacPlus => {
+            adts(h)?;
+            const RATES: [u32; 13] = [
+                96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000,
+                7350,
+            ];
+            let channels = ((h[2] & 1) << 2) | (h[3] >> 6);
+            Some((
+                RATES[usize::from((h[2] >> 2) & 15)],
+                if channels == 7 { 8 } else { channels },
+                h[2] >> 6,
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// Parameters that must remain stable across a continuous response. Bitrate and
 /// padding may vary; channel mode is deliberately compared conservatively.
 pub(crate) fn transition_header(media: Media, h: &[u8; 7]) -> Option<(usize, u16)> {
