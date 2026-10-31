@@ -21,8 +21,8 @@ export default withMermaid(defineConfig({
     ['meta', { name: 'theme-color', content: '#0d9488' }],
   ],
   themeConfig: {
-    logo: '/logo.svg',
-    siteTitle: 'Quikcast',
+    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'quikCast' },
+    siteTitle: false,
     nav: [
       { text: 'Guide', link: '/guide/introduction', activeMatch: '/guide/' },
       { text: 'Reference', link: '/reference/configuration', activeMatch: '/reference/' },

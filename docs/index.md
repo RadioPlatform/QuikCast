@@ -5,9 +5,6 @@ hero:
   name: Quikcast
   text: Audio streaming, without the ceremony.
   tagline: A small, fast server for internet radio and live broadcasts. One binary, one config file, every major audio format.
-  image:
-    src: /logo.svg
-    alt: Quikcast
   actions:
     - theme: brand
       text: Get started in 5 minutes

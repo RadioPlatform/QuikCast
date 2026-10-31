@@ -644,7 +644,7 @@ Set `enabled = false` on a relay to have it start stopped.
 ### Relay an HLS stream
 
 > **Warning: HLS relays are not reliable yet**
-Treat this feature as **experimental**. It has only been tested against generated test streams, not against a range of real stations, so some streams will not work, and a stream that works today can stop working when the station changes its packaging. You may hear gaps, repeated or skipped audio, or the relay may reconnect. Use an Icecast or SHOUTcast URL for the same station whenever one exists, and do not depend on an HLS relay for anything that must stay on air.
+Treat this feature as **experimental**. It has been tested, but HLS packaging varies a lot between stations, so it can be unreliable: some streams will not work, and a stream that works today can stop working when the station changes its packaging. You may hear gaps, repeated or skipped audio, or the relay may reconnect. Use an Icecast or SHOUTcast URL for the same station whenever one exists, and do not depend on an HLS relay for anything that must stay on air.
 
 Many stations publish only HLS (a `.m3u8` playlist with small audio segments). Point a relay at the playlist and Quikcast republishes it on your mount as an ordinary continuous stream, so your listeners and players do not need to know it started as HLS.
 
