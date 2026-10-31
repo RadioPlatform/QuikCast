@@ -788,12 +788,35 @@ html[data-theme="dark"] {
   .chart {
     margin: 0;
   }
+  .chart-plot {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .chart-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 150px;
+    margin-top: -6px;
+    margin-bottom: -6px;
+    text-align: right;
+    font-size: 11px;
+    line-height: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
   .bars {
     display: flex;
     align-items: flex-end;
     gap: 2px;
     height: 150px;
     border-bottom: 1px solid var(--chart-grid);
+    background:
+      linear-gradient(var(--chart-grid), var(--chart-grid)) 0 0 / 100% 1px
+        no-repeat,
+      linear-gradient(var(--chart-grid), var(--chart-grid)) 0 50% / 100% 1px
+        no-repeat;
   }
   .bar {
     flex: 1 1 0;
@@ -808,6 +831,7 @@ html[data-theme="dark"] {
   .chart-scale {
     @apply flex items-center justify-between;
     margin-top: 6px;
+    margin-left: 36px;
     font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;

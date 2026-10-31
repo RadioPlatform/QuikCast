@@ -665,6 +665,8 @@ async function history(mount) {
     return hit ? hit.data : null;
   }
 }
+const clock = (ms) =>
+  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 function historyChart(data) {
   const figure = element("figure", undefined, "chart");
   const recorded = data.minutes.map((m) => ({
@@ -703,28 +705,37 @@ function historyChart(data) {
       ),
     );
   } else {
+    // Fixed-ceiling axis: a single listener must not fill the whole chart.
+    const magnitude = 10 ** Math.floor(Math.log10(Math.max(peak, 1)));
+    const ceiling =
+      peak <= 4
+        ? 4
+        : [1, 2, 5, 10].map((n) => n * magnitude).find((n) => n >= peak);
+    const plot = element("div", undefined, "chart-plot");
+    const axis = element("div", undefined, "chart-axis");
+    axis.setAttribute("aria-hidden", "true");
+    for (const tick of [ceiling, ceiling / 2, 0])
+      axis.append(element("span", String(tick)));
     const bars = element("div", undefined, "bars");
     bars.setAttribute("role", "img");
     bars.setAttribute("aria-label", label);
     for (const bucket of buckets) {
       const bar = element("span", undefined, "bar");
-      bar.style.height =
-        Math.max(bucket.value ? 3 : 1, (bucket.value / peak) * 100) + "%";
+      bar.style.height = (bucket.value / ceiling) * 100 + "%";
       bar.title =
         bucket.value +
         (bucket.value === 1 ? " listener" : " listeners") +
         " · " +
-        new Date(bucket.at).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
+        clock(bucket.at);
       bars.append(bar);
     }
-    figure.append(bars);
+    plot.append(axis, bars);
+    figure.append(plot);
   }
   const scale = element("div", undefined, "chart-scale");
+  const start = buckets[0]?.at ?? Date.now();
   scale.append(
-    element("span", agoLabel(data.window_minutes)),
+    element("span", clock(start)),
     element("span", "Peak " + peak),
     element("span", "Now"),
   );
