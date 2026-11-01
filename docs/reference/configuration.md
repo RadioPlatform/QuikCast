@@ -366,7 +366,7 @@ The most bytes allowed for a single unfinished native FLAC frame. This is a size
 
 ## `[[mounts]]`
 
-A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it.
+A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
 
 Configure 1–64 mounts. Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
 
@@ -625,7 +625,7 @@ Descriptive station metadata used when an encoder sends none. An encoder's own `
 
 A **relay** pulls an existing internet stream and republishes it on one of your mounts. Use it to rebroadcast another station, build an edge server, or run a backup feed.
 
-The target mount must exist under `[[mounts]]`. Once a mount has a relay, the relay owns it: an encoder cannot connect there, even while the relay is stopped. You can have up to 16 relays, one per mount. Relay settings apply on reload; changing any of them restarts that relay.
+You can also write `[[relay]]`; use one spelling per file. The target mount must exist under `[[mounts]]`. Once a mount has a relay, the relay owns it: an encoder cannot connect there, even while the relay is stopped. You can have up to 16 relays, one per mount. Relay settings apply on reload; changing any of them restarts that relay.
 
 ```toml
 [[mounts]]

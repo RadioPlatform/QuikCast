@@ -22,8 +22,10 @@ pub struct Config {
     pub admin_listen: SocketAddr,
     pub log_filter: String,
     pub limits: Limits,
+    #[serde(alias = "mount")]
     pub mounts: Vec<MountConfig>,
     pub sources: SourcesConfig,
+    #[serde(alias = "relay")]
     pub relays: Vec<RelayConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
@@ -561,6 +563,27 @@ mod tests {
         config.limits.flac_frame_bytes = 1024 * 1024;
         config.limits.retained_audio_budget = 1;
         assert!(config.validate().is_err());
+        Ok(())
+    }
+    #[test]
+    fn singular_table_names_are_accepted_as_aliases() -> Result<(), Error> {
+        let singular: Config = toml::from_str(
+            "[[mount]]\npath='/a'\nsecret='0123456789abcdef'\n[mount.access]\nip_deny=['192.0.2.1']\n[[relay]]\nmount='/a'\nurl='https://origin.example/live'",
+        )?;
+        let plural: Config = toml::from_str(
+            "[[mounts]]\npath='/a'\nsecret='0123456789abcdef'\n[mounts.access]\nip_deny=['192.0.2.1']\n[[relays]]\nmount='/a'\nurl='https://origin.example/live'",
+        )?;
+        assert_eq!(singular.mounts.len(), 1);
+        assert_eq!(singular.relays.len(), 1);
+        assert_eq!(singular.mounts[0].path, plural.mounts[0].path);
+        singular.validate()?;
+        // Mixing both spellings of the same list is ambiguous and refused.
+        assert!(
+            toml::from_str::<Config>(
+                "[[mount]]\npath='/a'\nsecret='0123456789abcdef'\n[[mounts]]\npath='/b'\nsecret='0123456789abcdef'"
+            )
+            .is_err()
+        );
         Ok(())
     }
     #[test]
