@@ -1,9 +1,19 @@
-name: Build and release
+name: Release
 
+# Releases are started by hand: Actions > Release > Run workflow. The git tag does not
+# exist until every check and build has passed, so a failed run leaves nothing behind.
 on:
-  push:
-    tags:
-      - '*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, exactly as in Cargo.toml (for example 1.0.0)
+        required: true
+        type: string
+      prerelease:
+        description: Mark the release as a pre-release
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -11,27 +21,52 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  check:
-    name: Format and lint
+  verify:
+    name: Verify version
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Select Rust
-        run: rustup default stable
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Lint
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Check version and tag
+        env:
+          VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from the main branch (it ran on $REF)."
+            exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::Version '$VERSION' must look like 1.2.3 or 1.2.3-rc.1 (no leading v)."
+            exit 1
+          fi
+          manifest=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "quikcast") | .version')
+          if [ "$manifest" != "$VERSION" ]; then
+            echo "::error::Cargo.toml says version $manifest but you asked for $VERSION. Bump Cargo.toml (and Cargo.lock) first."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags "https://github.com/$REPO.git" "refs/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag $VERSION already exists."
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
 
   build:
     name: Build ${{ matrix.platform }}
-    needs: check
+    needs: [verify, ci]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -108,7 +143,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           # Reruns reuse their release; an already published release is complete.
@@ -132,9 +168,15 @@ jobs:
 
           Workflow: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID
           EOF
-            gh release create "$RELEASE_TAG" --verify-tag \
+            # The tag does not exist yet: GitHub creates it at this exact commit when the
+            # draft is published below, after every check, build and upload has succeeded.
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
               --title "Quikcast $RELEASE_TAG" \
               --notes-file release-notes.md --draft --latest=false
           fi
           gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+          if [ "$PRERELEASE" = true ]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+          fi
