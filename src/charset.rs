@@ -20,7 +20,10 @@ mod tests {
     #[test]
     fn latin1_decodes_and_unsafe_encodings_are_refused() {
         let latin1 = lookup("ISO8859-1").or_else(|| lookup("ISO-8859-1"));
-        assert_eq!(latin1.and_then(|e| decode(e, b"Beyonc\xe9")), Some("Beyoncé".into()));
+        assert_eq!(
+            latin1.and_then(|e| decode(e, b"Beyonc\xe9")),
+            Some("Beyoncé".into())
+        );
         assert!(lookup("UTF-16LE").is_none());
         assert!(lookup("no-such-charset").is_none());
         assert!(decode(encoding_rs::UTF_8, b"\xff").is_none());

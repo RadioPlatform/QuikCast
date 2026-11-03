@@ -1662,7 +1662,11 @@ async fn hls_credentials_go_to_the_playlist_origin_and_never_to_segment_hosts() 
 
 #[tokio::test]
 async fn on_demand_relay_connects_for_listeners_and_disconnects_when_idle() -> Result {
-    let mut upstream=Upstream::start("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n",true).await?;
+    let mut upstream = Upstream::start(
+        "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n\r\n",
+        true,
+    )
+    .await?;
     let mut settings = config(upstream.url());
     settings.relays[0].on_demand = true;
     settings.relays[0].wake_wait_ms = 1500;

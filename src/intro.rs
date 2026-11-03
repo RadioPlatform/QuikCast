@@ -2,7 +2,10 @@
 //! new listener before the live stream.
 use crate::{error::Error, media::Media};
 use bytes::Bytes;
-use std::{path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 pub(crate) const MAX_LISTENER_DURATION: u64 = 31_536_000;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -16,8 +19,8 @@ pub(crate) struct Intro {
 
 impl Intro {
     pub(crate) fn load(path: &Path) -> Result<Self, Error> {
-        let file = std::fs::File::open(path)
-            .map_err(|e| Error::caused("intro: cannot open file", e))?;
+        let file =
+            std::fs::File::open(path).map_err(|e| Error::caused("intro: cannot open file", e))?;
         let length = file.metadata().map_err(Error::from)?.len();
         if length == 0 || length > MAX_BYTES {
             return Err(Error::Configuration(

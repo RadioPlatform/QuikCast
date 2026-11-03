@@ -31,7 +31,12 @@ pub(crate) struct Preface {
 pub(crate) fn form_query(query: &str, max_fields: usize) -> Result<Vec<(String, String)>, Error> {
     form_query_bytes(query, max_fields)?
         .into_iter()
-        .map(|(key, value)| Ok((key, String::from_utf8(value).map_err(|_| Error::MalformedRequest)?)))
+        .map(|(key, value)| {
+            Ok((
+                key,
+                String::from_utf8(value).map_err(|_| Error::MalformedRequest)?,
+            ))
+        })
         .collect()
 }
 /// Like `form_query`, but values stay raw bytes so a caller can apply a legacy charset.
@@ -51,7 +56,8 @@ pub(crate) fn form_query_bytes(
             return Err(Error::MalformedRequest);
         }
         let (key, value) = pair.split_once('=').ok_or(Error::MalformedRequest)?;
-        let key = String::from_utf8(decode_form_value(key)?).map_err(|_| Error::MalformedRequest)?;
+        let key =
+            String::from_utf8(decode_form_value(key)?).map_err(|_| Error::MalformedRequest)?;
         if fields.iter().any(|(existing, _)| existing == &key) {
             return Err(Error::MalformedRequest);
         }

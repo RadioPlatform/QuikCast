@@ -918,7 +918,10 @@ fn metadata_update(
 ) -> Response<HttpBody> {
     let result = (|| {
         let update = crate::icy::Update::parse(&head.query, |mount| {
-            config.mounts.get(mount).and_then(|settings| settings.charset)
+            config
+                .mounts
+                .get(mount)
+                .and_then(|settings| settings.charset)
         })?;
         let mount = runtime.mount(&update.mount)?.ok_or(Error::NotFound)?;
         let credential = config

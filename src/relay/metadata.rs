@@ -263,7 +263,10 @@ mod tests {
         ] {
             assert!(parse_title(b, encoding_rs::UTF_8).is_err());
         }
-        assert_eq!(parse_title(b"StreamUrl='https://station.test';", encoding_rs::UTF_8), Ok(None));
+        assert_eq!(
+            parse_title(b"StreamUrl='https://station.test';", encoding_rs::UTF_8),
+            Ok(None)
+        );
         Ok(())
     }
     #[test]

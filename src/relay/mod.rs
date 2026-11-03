@@ -239,13 +239,12 @@ impl Relay {
         if self.config.enabled == old.config.enabled {
             state.info.desired_running = previous.desired_running;
             if !previous.desired_running {
-                state.info.stopped_reason = if self.config.on_demand
-                    && previous.stopped_reason == Some("idle")
-                {
-                    Some("idle")
-                } else {
-                    Some("administrative_stop")
-                };
+                state.info.stopped_reason =
+                    if self.config.on_demand && previous.stopped_reason == Some("idle") {
+                        Some("idle")
+                    } else {
+                        Some("administrative_stop")
+                    };
             }
         }
         Ok(())

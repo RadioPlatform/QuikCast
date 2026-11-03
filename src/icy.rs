@@ -87,8 +87,10 @@ mod tests {
         assert_eq!(block("")?, empty_block());
         assert_eq!(block(&"x".repeat(MAX_TITLE))?.len(), MAX_BLOCK);
         assert!(block(&"x".repeat(MAX_TITLE + 1)).is_err());
-        let update =
-            Update::parse("mount=%2Fstation.mp3&mode=updinfo&song=Beyonc%C3%A9%27s+%5C+Mix", |_| None)?;
+        let update = Update::parse(
+            "mount=%2Fstation.mp3&mode=updinfo&song=Beyonc%C3%A9%27s+%5C+Mix",
+            |_| None,
+        )?;
         assert_eq!(update.block, block("Beyoncé's \\ Mix")?);
         let prefix = "mount=%2Fx&mode=updinfo&";
         for suffix in [
@@ -105,7 +107,11 @@ mod tests {
         // A legacy charset, named per request or defaulted per mount, becomes UTF-8.
         let latin1 = crate::charset::lookup("ISO-8859-1");
         assert_eq!(
-            Update::parse(&format!("{prefix}song=Beyonc%E9&charset=ISO-8859-1"), |_| None)?.block,
+            Update::parse(
+                &format!("{prefix}song=Beyonc%E9&charset=ISO-8859-1"),
+                |_| None
+            )?
+            .block,
             block("Beyoncé")?
         );
         assert_eq!(

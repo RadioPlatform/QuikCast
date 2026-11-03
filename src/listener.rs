@@ -130,9 +130,9 @@ impl AudioBody {
             .map(|intro| intro.bytes.clone())
             .unwrap_or_default();
         let limit = settings.and_then(|s| s.max_listener_duration).map(|max| {
-            Box::pin(tokio::time::sleep_until(
-                tokio::time::Instant::from_std(lease.record.start() + max),
-            ))
+            Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(
+                lease.record.start() + max,
+            )))
         });
         Self {
             lease,
@@ -216,10 +216,9 @@ impl Body for AudioBody {
         if let Some(limit) = self.limit.as_mut()
             && limit.as_mut().poll(cx).is_ready()
         {
-            self.lease.reason.store(
-                DisconnectReason::DurationLimit as u8,
-                Ordering::Relaxed,
-            );
+            self.lease
+                .reason
+                .store(DisconnectReason::DurationLimit as u8, Ordering::Relaxed);
             return Poll::Ready(None);
         }
         // One frame is outstanding until transport flush. This also bounds tiny-chunk
@@ -304,11 +303,7 @@ impl Body for AudioBody {
         if !self.intro.is_empty() {
             // The live ring keeps moving while the clip plays; follow it so a long intro
             // cannot leave this listener behind the oldest retained audio.
-            if let Ok((cursor, _)) = self
-                .lease
-                .generation
-                .join(self.runtime.limits.join_bytes)
-            {
+            if let Ok((cursor, _)) = self.lease.generation.join(self.runtime.limits.join_bytes) {
                 self.lease
                     .position
                     .store(cursor.sequence, Ordering::Release);
