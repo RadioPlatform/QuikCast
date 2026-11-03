@@ -196,6 +196,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # username = "replica"
 # secret_file = "secrets/replica-password" # or secret = "...". 16-512 bytes
 # share = ["/radio.mp3"]             # omit: every public mount (signed-link mounts are never listed)
+# redirect_after = 200               # send listeners to replicas once a mount has this many; 0: all; omit: never
 #
 # On another server: copy every stream of the primary. No [[mounts]] needed there.
 # [replica]
@@ -206,6 +207,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # on_demand = true                   # connect to the primary only while someone listens
 # max_streams = 16                   # 1-48, also bounded by 64 mounts/relays and limits.relay_allocation_budget
 # only = ["/radio.mp3"]              # omit: everything the primary lists
+# public_url = "https://eu.example.com"   # this replica's own address; lets the primary redirect listeners here
 
 # ---------------------------------------------------------------------------
 # Independent MPEG-TS / packed-audio / fMP4 HLS               (reload credentials, CORS, auth; restart for capacities)

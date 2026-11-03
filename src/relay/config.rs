@@ -49,6 +49,9 @@ pub struct RelayConfig {
     pub max_backoff_ms: u64,
     pub stable_connection_ms: u64,
     pub jitter_percent: u8,
+    /// Extra request headers set by Quikcast itself (replica announcements); never from TOML.
+    #[serde(skip)]
+    pub extra_headers: Vec<(String, String)>,
 }
 impl Default for RelayConfig {
     fn default() -> Self {
@@ -73,6 +76,7 @@ impl Default for RelayConfig {
             max_backoff_ms: 60_000,
             stable_connection_ms: 30_000,
             jitter_percent: 20,
+            extra_headers: Vec::new(),
         }
     }
 }

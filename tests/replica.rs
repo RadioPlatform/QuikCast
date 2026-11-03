@@ -229,3 +229,72 @@ async fn replica_follows_the_primary_and_relays_on_demand() -> Result {
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn primary_redirects_listeners_to_announced_replicas() -> Result {
+    let dir = temp_dir()?;
+    let primary_path = dir.join("primary.toml");
+    std::fs::write(
+        &primary_path,
+        format!(
+            "listen='127.0.0.1:0'\nadmin_listen='127.0.0.1:0'\n[primary]\nsecret='{REPLICA}'\nredirect_after=0\n[[mount]]\npath='/radio.mp3'\nsecret='{SOURCE}'\n"
+        ),
+    )?;
+    let primary = Running::start(Server::from_path(&primary_path)?).await?;
+    let stop = CancellationToken::new();
+    let radio = encoder(primary.public, "/radio.mp3", stop.clone()).await?;
+    // With nobody announced yet, a listener is served directly.
+    let (direct, body) = get(primary.public, "/radio.mp3", None).await?;
+    assert!(direct.contains(" 200 "), "{direct}");
+    assert!(!body.is_empty());
+
+    let port = {
+        let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        probe.local_addr()?.port()
+    };
+    let replica_path = dir.join("replica.toml");
+    std::fs::write(
+        &replica_path,
+        format!(
+            "listen='127.0.0.1:{port}'\nadmin_listen='127.0.0.1:0'\n[replica]\nprimary='http://{}'\nsecret='{REPLICA}'\nrefresh_secs=5\npublic_url='http://127.0.0.1:{port}'\n",
+            primary.public
+        ),
+    )?;
+    let replica = Running::start(Server::from_path(&replica_path)?).await?;
+
+    // The replica announces itself and the streams it follows on its second check.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let location = loop {
+        let (head, _) = get(primary.public, "/radio.mp3", None).await?;
+        if head.contains(" 302 ") {
+            let line = head
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("location:"))
+                .ok_or("no Location header")?;
+            break line["location:".len()..].trim().to_owned();
+        }
+        assert!(Instant::now() < deadline, "never redirected: {head}");
+        sleep(Duration::from_millis(500)).await;
+    };
+    assert_eq!(location, format!("http://127.0.0.1:{port}/radio.mp3"));
+
+    // A replica's own audio request is marked and must not be bounced.
+    let mut socket = TcpStream::connect(primary.public).await?;
+    socket
+        .write_all(b"GET /radio.mp3 HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-Replica: 1\r\n\r\n")
+        .await?;
+    let marked = head(&mut socket).await?;
+    assert!(marked.contains(" 200 "), "{marked}");
+
+    // Following the redirect reaches the replica, which serves the stream.
+    let (served, body) = get(replica.public, "/radio.mp3", None).await?;
+    assert!(served.contains(" 200 "), "{served}");
+    assert!(!body.is_empty());
+
+    stop.cancel();
+    radio.await?;
+    replica.stop().await?;
+    primary.stop().await?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

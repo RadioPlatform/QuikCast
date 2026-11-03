@@ -28,6 +28,12 @@ use std::{
 pub(crate) const MAX_STREAMS: usize = 48;
 const MAX_MOUNTS: usize = 64;
 const LIST_LIMIT: usize = 256 * 1024;
+/// Set on the audio requests a replica makes, so the primary never redirects them.
+const REPLICA_MARK: &str = "x-quikcast-replica";
+const ANNOUNCE_URL: &str = "x-quikcast-replica-url";
+const ANNOUNCE_STREAMS: &str = "x-quikcast-replica-streams";
+const ANNOUNCE_REFRESH: &str = "x-quikcast-replica-refresh";
+const MAX_PEERS: usize = 64;
 
 fn default_username() -> String {
     "replica".into()
@@ -43,6 +49,9 @@ pub struct PrimaryConfig {
     pub secret_file: Option<PathBuf>,
     /// Only list these mounts. Omit to list every public mount.
     pub share: Option<Vec<String>>,
+    /// Send new listeners to replicas once a mount has this many. `0` sends everyone.
+    /// Omit to never redirect.
+    pub redirect_after: Option<usize>,
 }
 impl PrimaryConfig {
     pub(crate) fn credential(&self) -> Result<Credential, Error> {
@@ -82,6 +91,8 @@ pub struct ReplicaConfig {
     pub max_streams: usize,
     /// Only replicate these mounts. Omit to replicate everything the primary lists.
     pub only: Option<Vec<String>>,
+    /// This replica's own public address. When set, the primary may redirect listeners here.
+    pub public_url: Option<String>,
 }
 fn default_refresh() -> u64 {
     30
@@ -92,29 +103,36 @@ fn default_on_demand() -> bool {
 fn default_max_streams() -> usize {
     16
 }
+/// `https://host:port` with no path, query or credentials.
+fn origin(url: &str) -> Result<String, Error> {
+    let endpoint = Endpoint::parse(url)?;
+    let path = endpoint.uri.path();
+    if (path != "/" && !path.is_empty()) || endpoint.uri.query().is_some() {
+        return Err(Error::validation(
+            "url",
+            "must be a server address without a path, such as https://radio.example.com",
+        ));
+    }
+    let authority = endpoint
+        .uri
+        .authority()
+        .ok_or(Error::StateUnavailable)?
+        .as_str();
+    Ok(format!(
+        "{}://{authority}",
+        if endpoint.tls { "https" } else { "http" }
+    ))
+}
 impl ReplicaConfig {
     /// `https://host:port` with no path, query or credentials.
     fn base(&self) -> Result<String, Error> {
-        let endpoint = Endpoint::parse(&self.primary).map_err(|e| e.context("primary"))?;
-        let path = endpoint.uri.path();
-        if (path != "/" && !path.is_empty()) || endpoint.uri.query().is_some() {
-            return Err(Error::validation(
-                "primary",
-                "must be a server address without a path, such as https://radio.example.com",
-            ));
-        }
-        let authority = endpoint
-            .uri
-            .authority()
-            .ok_or(Error::StateUnavailable)?
-            .as_str();
-        Ok(format!(
-            "{}://{authority}",
-            if endpoint.tls { "https" } else { "http" }
-        ))
+        origin(&self.primary).map_err(|e| e.context("primary"))
     }
     pub(crate) fn validate(&self) -> Result<(), Error> {
         self.base()?;
+        if let Some(url) = &self.public_url {
+            origin(url).map_err(|e| e.context("public_url"))?;
+        }
         if !(5..=3600).contains(&self.refresh_secs) {
             return Err(Error::validation("refresh_secs", "must be 5..=3600"));
         }
@@ -177,6 +195,7 @@ impl ReplicaConfig {
 pub(crate) struct PrimaryService {
     pub credential: Arc<Credential>,
     pub share: Option<BTreeSet<String>>,
+    pub redirect_after: Option<usize>,
 }
 impl PrimaryService {
     pub(crate) fn prepare(config: &PrimaryConfig) -> Result<Self, Error> {
@@ -184,6 +203,7 @@ impl PrimaryService {
         Ok(Self {
             credential: Arc::new(config.credential()?),
             share: config.share.as_ref().map(|s| s.iter().cloned().collect()),
+            redirect_after: config.redirect_after,
         })
     }
 }
@@ -206,6 +226,7 @@ impl ReplicaService {
                 on_demand: config.on_demand,
                 max_streams: config.max_streams,
                 only: config.only.clone(),
+                public_url: config.public_url.clone(),
             }),
         })
     }
@@ -239,6 +260,12 @@ impl State {
     }
     fn clear(&self) -> bool {
         self.set(&BTreeSet::new())
+    }
+    fn paths(&self) -> Vec<String> {
+        self.streams
+            .lock()
+            .map(|streams| streams.keys().cloned().collect())
+            .unwrap_or_default()
     }
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.streams
@@ -287,6 +314,7 @@ impl State {
                 url: Some(format!("{base}{path}")),
                 on_demand,
                 max_redirects: 3,
+                extra_headers: vec![(REPLICA_MARK.into(), "1".into())],
                 ..RelayConfig::default()
             });
             config.mounts.push(MountConfig {
@@ -307,6 +335,86 @@ impl State {
     }
 }
 
+/// Replicas that recently announced themselves, kept by a primary for listener redirects.
+#[derive(Default)]
+pub(crate) struct Peers {
+    seen: Mutex<BTreeMap<String, Peer>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+struct Peer {
+    streams: BTreeSet<String>,
+    expires: std::time::Instant,
+}
+impl Peers {
+    fn record(&self, url: String, streams: BTreeSet<String>, refresh: u64) {
+        let Ok(mut seen) = self.seen.lock() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        seen.retain(|_, peer| peer.expires > now);
+        if seen.len() >= MAX_PEERS && !seen.contains_key(&url) {
+            return;
+        }
+        // Miss two refreshes in a row and the replica no longer receives listeners.
+        let ttl = Duration::from_secs(refresh.saturating_mul(3).clamp(30, 3 * 3600));
+        seen.insert(
+            url,
+            Peer {
+                streams,
+                expires: now + ttl,
+            },
+        );
+    }
+    /// The next live replica that carries `path`, taking turns.
+    fn pick(&self, path: &str) -> Option<String> {
+        let seen = self.seen.lock().ok()?;
+        let now = std::time::Instant::now();
+        let live: Vec<_> = seen
+            .iter()
+            .filter(|(_, peer)| peer.expires > now && peer.streams.contains(path))
+            .map(|(url, _)| url.clone())
+            .collect();
+        if live.is_empty() {
+            return None;
+        }
+        let turn = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        live.get(turn % live.len()).cloned()
+    }
+}
+
+/// A `302` sending this listener to a replica, when the primary is configured to and
+/// a live replica carries the mount. `full` means this server just refused the listener
+/// for lack of room, which redirects regardless of how many are connected.
+pub(crate) fn redirect(
+    head: &crate::protocol::Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+    full: bool,
+) -> Option<http::Response<crate::server::HttpBody>> {
+    let after = config.primary.as_ref()?.redirect_after?;
+    // A replica pulling audio from this primary must be served, not bounced onward.
+    if head.headers.contains_key(REPLICA_MARK) {
+        return None;
+    }
+    if !full {
+        let mount = config.static_mounts.get(&head.path)?;
+        if mount.listener_count() < after {
+            return None;
+        }
+    }
+    let target = runtime.peers.pick(&head.path)?;
+    crate::observability::add(&runtime.metrics.listeners_redirected, 1);
+    let mut response = crate::server::finite(http::StatusCode::FOUND, "");
+    response.headers_mut().insert(
+        http::header::LOCATION,
+        HeaderValue::from_str(&format!("{target}{}", head.path)).ok()?,
+    );
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    Some(response)
+}
+
 /// Handle `GET /api/streams` on the public listener, for replicas.
 pub(crate) fn list(
     head: &crate::protocol::Head,
@@ -323,6 +431,7 @@ pub(crate) fn list(
     {
         return crate::server::error_response(&Error::Unauthorized, &runtime.metrics);
     }
+    announce(head, runtime);
     let mut streams = BTreeMap::new();
     for (path, settings) in &config.mounts {
         if settings.listener_auth.is_open() {
@@ -360,6 +469,25 @@ pub(crate) fn list(
     response
 }
 
+/// A replica that sends its own address and streams can be redirected to.
+fn announce(head: &crate::protocol::Head, runtime: &Runtime) {
+    let value = |name: &str| head.headers.get(name).and_then(|v| v.to_str().ok());
+    let Some(url) = value(ANNOUNCE_URL).and_then(|url| origin(url).ok()) else {
+        return;
+    };
+    let streams = value(ANNOUNCE_STREAMS)
+        .unwrap_or_default()
+        .split(',')
+        .filter(|path| crate::protocol::valid_mount_path(path).unwrap_or(false))
+        .map(str::to_owned)
+        .take(MAX_STREAMS)
+        .collect();
+    let refresh = value(ANNOUNCE_REFRESH)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    runtime.peers.record(url, streams, refresh);
+}
+
 #[derive(Deserialize)]
 struct Listing {
     streams: Vec<ListedStream>,
@@ -372,15 +500,30 @@ struct ListedStream {
 async fn fetch(
     transport: &Transport,
     service: &ReplicaService,
+    followed: Vec<String>,
     own: [SocketAddr; 2],
 ) -> Result<BTreeSet<String>, String> {
     let replica = &service.config;
     let url = format!("{}/api/streams", replica.base().map_err(|e| e.to_string())?);
     let endpoint = Endpoint::parse(&url).map_err(|e| e.to_string())?;
-    let settings = RelayConfig {
+    let mut settings = RelayConfig {
         max_redirects: 2,
         ..RelayConfig::default()
     };
+    if let Ok(public) = replica
+        .public_url
+        .as_deref()
+        .map(origin)
+        .transpose()
+        .map(|url| url.unwrap_or_default())
+        && !public.is_empty()
+    {
+        settings.extra_headers = vec![
+            (ANNOUNCE_URL.into(), public),
+            (ANNOUNCE_STREAMS.into(), followed.join(",")),
+            (ANNOUNCE_REFRESH.into(), replica.refresh_secs.to_string()),
+        ];
+    }
     let scope = TaskScope::default();
     let result = async {
         let response = transport
@@ -449,7 +592,7 @@ pub(crate) async fn supervise(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Re
             let fetched = tokio::select! {
                 biased;
                 _ = runtime.shutdown.cancelled() => return Ok(()),
-                fetched = fetch(client, service, own) => fetched,
+                fetched = fetch(client, service, runtime.replica.paths(), own) => fetched,
             };
             match fetched {
                 Ok(listed) => {
@@ -577,6 +720,25 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn peers_take_turns_and_only_carry_what_they_announced() {
+        let peers = Peers::default();
+        assert!(peers.pick("/a.mp3").is_none());
+        peers.record(
+            "https://eu.example.com".into(),
+            paths(&["/a.mp3", "/b.mp3"]),
+            30,
+        );
+        peers.record("https://us.example.com".into(), paths(&["/a.mp3"]), 30);
+        let first = peers.pick("/a.mp3");
+        let second = peers.pick("/a.mp3");
+        assert!(first.is_some() && second.is_some() && first != second);
+        assert_eq!(
+            peers.pick("/b.mp3").as_deref(),
+            Some("https://eu.example.com")
+        );
+        assert!(peers.pick("/c.mp3").is_none());
+    }
+    #[test]
     fn replica_settings_are_validated() {
         for text in [
             "primary='https://radio.example.com/live'\nsecret='x'",
@@ -585,6 +747,7 @@ mod tests {
             "primary='https://radio.example.com'",
             "primary='https://radio.example.com'\nsecret='x'\nonly=['/api/x']",
             "primary='ftp://radio.example.com'\nsecret='x'",
+            "primary='https://radio.example.com'\nsecret='x'\npublic_url='https://eu.example.com/live'",
         ] {
             let parsed: Result<ReplicaConfig, _> = toml::from_str(text);
             assert!(parsed.is_ok_and(|c| c.validate().is_err()), "{text}");

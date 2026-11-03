@@ -48,6 +48,7 @@ pub(crate) struct Runtime {
     pub(crate) started: std::time::Instant,
     pub(crate) started_at: u64,
     pub(crate) replica: crate::replica::State,
+    pub(crate) peers: crate::replica::Peers,
 }
 impl Runtime {
     /// The configured mounts as of the current snapshot.
@@ -108,6 +109,7 @@ impl Server {
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
             replica: Default::default(),
+            peers: Default::default(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
@@ -775,6 +777,12 @@ async fn route(
         crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
         return signed_auth_denied(&head);
     }
+    if head.method == Method::GET
+        && requested.is_some()
+        && let Some(response) = crate::replica::redirect(&head, &runtime, &config, false)
+    {
+        return response;
+    }
     let icy = head
         .headers
         .get("icy-metadata")
@@ -826,7 +834,17 @@ async fn route(
         };
         let lease = match admission {
             Ok(lease) => lease,
-            Err(error) => return error_response(&error, &runtime.metrics),
+            Err(error) => {
+                if matches!(
+                    error,
+                    Error::CapacityExhausted | Error::ListenerLimitReached
+                ) && requested.is_some()
+                    && let Some(response) = crate::replica::redirect(&head, &runtime, &config, true)
+                {
+                    return response;
+                }
+                return error_response(&error, &runtime.metrics);
+            }
         };
         let media = lease.generation.metadata.media;
         if let Ok(mut counter) = progress.mount_bytes.lock() {

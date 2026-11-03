@@ -50,6 +50,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `audio_bytes_served_total` | counter | Of those, the audio itself. |
 | `icy_metadata_bytes_served_total` | counter | Of those, embedded song-title blocks. |
 | `fallback_listener_admissions_total` | counter | Listeners served by a [fallback](/guide/fallback) mount instead of the one they asked for. |
+| `listeners_redirected_total` | counter | Listeners sent to a [replica](/guide/replicas#send-listeners-to-replicas) with an HTTP redirect. |
 
 ## Access control
 

@@ -757,6 +757,7 @@ Share the list of this server's streams with [replica servers](/guide/replicas).
 username = "replica"
 secret_file = "secrets/replica-password"
 share = ["/radio.mp3"]
+redirect_after = 200
 ```
 
 ### `username` and `secret` / `secret_file`
@@ -771,6 +772,12 @@ The login a replica must present to read the stream list at `GET /api/streams` o
 
 Only list these mounts. Mounts protected by signed links, and mounts that are copies made by a replica, are never listed.
 
+### `redirect_after`
+
+> **Type** `integer` · **Default** none (never redirect) · **Applies** reload
+
+Send new listeners to [replicas](/guide/replicas#send-listeners-to-replicas) once a mount already has this many. `0` redirects every listener. A listener the primary has no room for is redirected whatever the number. Nothing is redirected until a replica has announced itself with `public_url`.
+
 ## `[replica]`
 
 Copy the streams of another Quikcast server. See [Primary and replica](/guide/replicas). A server with a `[replica]` section may have no `[[mounts]]` of its own, and it must be started from a config file, because it applies stream changes by reloading it.
@@ -784,6 +791,7 @@ refresh_secs = 30
 on_demand = true
 max_streams = 16
 only = ["/radio.mp3"]
+public_url = "https://eu.example.com"
 ```
 
 ### `primary`
@@ -821,6 +829,12 @@ The most streams to copy, before the global limits of 64 mounts and 64 relays an
 > **Type** `array of strings` · **Default** all listed streams · **Applies** reload
 
 Copy only these paths.
+
+### `public_url`
+
+> **Type** `string` · **Default** none · **Applies** reload
+
+This replica's own public address, such as `https://eu.example.com`, with no path. When set, the replica tells the primary its address and the streams it carries, so the primary can [redirect listeners](/guide/replicas#send-listeners-to-replicas) to it. Listeners must be able to reach this address.
 
 ## `[hls]`
 

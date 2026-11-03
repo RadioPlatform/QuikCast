@@ -630,6 +630,14 @@ impl Transport {
         if let Some(auth) = auth {
             request.headers_mut().insert("authorization", auth.clone());
         }
+        for (name, value) in &config.extra_headers {
+            if let (Ok(name), Ok(value)) = (
+                http::HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                request.headers_mut().insert(name, value);
+            }
+        }
         let response = timeout(
             Duration::from_millis(config.header_timeout_ms),
             sender.send_request(request),

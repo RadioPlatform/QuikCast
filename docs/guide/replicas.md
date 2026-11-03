@@ -70,6 +70,39 @@ The replica needs no `[[mounts]]` of its own. Start it and, within a few seconds
 - **Everything is visible as normal relays.** Replicated streams show up under Relays and Mounts in the [console](/guide/operator-console) and in the management API like any other relay. Stopping one with **Reconnect relay** or the API works as usual.
 - **Listeners count on the replica.** A replica's listeners connect to the replica. The primary sees one connection per stream, not one per listener, so the primary's load stays flat as you add replicas.
 
+## Send listeners to replicas
+
+A primary can send listeners to its replicas, as Icecast does with "redirect". The listener's player is told to connect to a replica instead, so the audio stops flowing through the primary. Turn it on in two places.
+
+On each replica, say what its own public address is. The replica then announces itself, and the streams it carries, to the primary every time it checks the list:
+
+```toml
+[replica]
+primary = "https://radio.example.com"
+secret_file = "secrets/primary-password"
+public_url = "https://eu.example.com"
+```
+
+On the primary, choose when to redirect:
+
+```toml
+[primary]
+secret_file = "secrets/replica-password"
+redirect_after = 200
+```
+
+With `redirect_after = 200`, the first 200 listeners of each mount connect to the primary. Everyone after that gets an HTTP `302` to a replica that carries the mount, taking turns between replicas. `redirect_after = 0` sends every listener to the replicas, which is the way to keep the primary for encoders and replicas only. A listener the primary has no room for (a full `listener_limit` or the global limit) is redirected too, whatever the number.
+
+What to know:
+
+- **Nothing changes until a replica announces itself.** If no replica is available for a mount, listeners are served by the primary as before.
+- **Replicas drop out when they go quiet.** A replica that misses two checks in a row stops receiving listeners, so a replica that is down is not handed out.
+- **Replicas are never redirected.** Their own audio requests are marked, so a replica always gets its stream from the primary.
+- **Players must follow redirects.** Browsers, VLC, FFmpeg and most apps do. A few very old players do not, so test the ones your listeners use. Keep `redirect_after` above zero if you are unsure.
+- **Signed-link mounts are never redirected**, because replicas do not carry them.
+- **`public_url` is just an address**, like `primary`: no path. It must be reachable by your listeners, not only by the primary.
+- **Metrics.** `listeners_redirected_total` counts every redirect.
+
 ## Limits and sizing
 
 | Setting | Default | Meaning |

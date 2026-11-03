@@ -501,6 +501,9 @@ impl Mount {
         tracing::info!(mount=%self.path, generation=target.id, result="cancelled", disconnect_reason="administrative_disconnect", "source disconnected administratively");
         Ok(true)
     }
+    pub(crate) fn listener_count(&self) -> usize {
+        self.records.lock().map_or(0, |records| records.len())
+    }
     /// Listeners on this mount that asked for `requested` (fallback listeners included).
     pub(crate) fn listeners_requesting(&self, requested: &str) -> usize {
         self.records.lock().map_or(0, |records| {

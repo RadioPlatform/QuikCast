@@ -22,6 +22,7 @@ pub struct Metrics {
     pub(crate) listener_access_denied_geo: AtomicU64,
     pub(crate) listener_access_denied_user_agent: AtomicU64,
     pub(crate) fallback_listener_admissions: AtomicU64,
+    pub(crate) listeners_redirected: AtomicU64,
     pub(crate) relay_failovers: AtomicU64,
     pub(crate) relay_upstream_failures: AtomicU64,
     pub(crate) relay_attempts: AtomicU64,
@@ -260,6 +261,11 @@ impl Metrics {
                 "counter",
             ),
             (
+                "listeners_redirected_total",
+                get(&self.listeners_redirected),
+                "counter",
+            ),
+            (
                 "fallback_listener_admissions_total",
                 get(&self.fallback_listener_admissions),
                 "counter",
@@ -451,7 +457,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            63
+            64
         );
     }
 }
