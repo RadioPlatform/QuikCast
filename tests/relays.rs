@@ -138,6 +138,7 @@ fn config(url: String) -> Config {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         })
@@ -683,6 +684,7 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
         source_access: None,
         charset: None,
         max_listener_duration: 0,
+        fallback_when_full: false,
         intro: None,
         listener_auth: Default::default(),
     });

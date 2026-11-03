@@ -427,6 +427,12 @@ path = "/automation.mp3"
 secret_file = "secrets/automation-source"
 ```
 
+### `fallback_when_full`
+
+> **Type** `boolean` · **Default** `false` · **Applies** reload · **Requires** `fallback`
+
+When this mount has reached its `listener_limit`, serve new listeners from its `fallback` instead of refusing them. See [overflow when a mount is full](/guide/fallback#overflow-when-a-mount-is-full). Each mount in a chain decides for itself. If every mount is full the listener is refused. Server-wide `limits.max_listeners` is not affected.
+
 ### `listener_limit`
 
 > **Type** `integer` · **Default** inherit `limits.listeners_per_mount` · **Range** 0 to `max_listeners` · **Applies** restart

@@ -90,6 +90,7 @@ username = "source"                  # default "source"
 secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret = "0123456789abcdef"        # inline alternative (prefer secret_file)
 # fallback = "/backup.mp3"           # another configured mount; chains up to 8 long
+# fallback_when_full = true          # at listener_limit, serve new listeners from the fallback (needs fallback)
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited

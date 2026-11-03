@@ -122,6 +122,9 @@ pub struct MountConfig {
     pub access: Option<AccessPolicyConfig>,
     #[serde(default)]
     pub source_access: Option<SourceAccessConfig>,
+    /// When this mount is full, serve new listeners from its fallback instead of refusing them.
+    #[serde(default)]
+    pub fallback_when_full: bool,
     /// Character set of metadata updates for this mount. Default UTF-8.
     #[serde(default)]
     pub charset: Option<String>,
@@ -465,6 +468,12 @@ impl Config {
                     format!("duplicate canonical mount {:?}", mount.path),
                 ));
             }
+            if mount.fallback_when_full && mount.fallback.is_none() {
+                return Err(Error::validation(
+                    format!("mounts[{index}].fallback_when_full"),
+                    "requires a fallback mount",
+                ));
+            }
             if let Some(charset) = &mount.charset
                 && crate::charset::lookup(charset).is_none()
             {
@@ -551,6 +560,7 @@ mod tests {
                 source_access: None,
                 charset: None,
                 max_listener_duration: 0,
+                fallback_when_full: false,
                 intro: None,
                 listener_auth: Default::default(),
             }],
@@ -571,6 +581,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         });
@@ -632,6 +643,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         });

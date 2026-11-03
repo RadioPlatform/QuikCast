@@ -74,21 +74,29 @@ pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<Strin
     Ok(result)
 }
 
+/// Each hop remembers whether a full mount spills listeners onward to the next one.
 pub(crate) struct Routes {
-    chains: HashMap<String, Vec<Arc<Mount>>>,
+    chains: HashMap<String, Vec<(Arc<Mount>, bool)>>,
 }
 impl Routes {
     pub(crate) fn new(
         config: &[MountConfig],
         mounts: &HashMap<String, Arc<Mount>>,
     ) -> Result<Self, Error> {
+        let spill: HashMap<&str, bool> = config
+            .iter()
+            .map(|m| (m.path.as_str(), m.fallback_when_full))
+            .collect();
         let chains = chains(config)?
             .into_iter()
             .map(|(path, chain)| {
                 let chain = chain
                     .iter()
-                    .map(|p| mounts.get(p).cloned().ok_or(Error::StateUnavailable))
-                    .collect::<Result<_, _>>()?;
+                    .map(|p| {
+                        let mount = mounts.get(p).cloned().ok_or(Error::StateUnavailable)?;
+                        Ok((mount, spill.get(p.as_str()).copied().unwrap_or(false)))
+                    })
+                    .collect::<Result<_, Error>>()?;
                 Ok((path, chain))
             })
             .collect::<Result<_, Error>>()?;
@@ -102,7 +110,8 @@ impl Routes {
         bytes: Arc<AtomicU64>,
         icy: bool,
     ) -> Result<ListenerLease, Error> {
-        for mount in self.chains.get(requested).ok_or(Error::NotFound)? {
+        let mut full = false;
+        for (mount, spill) in self.chains.get(requested).ok_or(Error::NotFound)? {
             match mount.listener_with_context(
                 global,
                 connection.clone(),
@@ -111,10 +120,16 @@ impl Routes {
                 requested,
             ) {
                 Err(Error::NotFound) => continue,
+                Err(Error::ListenerLimitReached) if *spill => full = true,
                 result => return result,
             }
         }
-        Err(Error::NotFound)
+        // Every mount that could serve was full: say so, rather than "not found".
+        Err(if full {
+            Error::ListenerLimitReached
+        } else {
+            Error::NotFound
+        })
     }
     pub(crate) fn live_enabled(&self, requested: &str) -> bool {
         self.chains
@@ -139,7 +154,7 @@ impl Routes {
         } else {
             1
         };
-        for mount in chain.iter().take(count) {
+        for (mount, _) in chain.iter().take(count) {
             if lease.serves(mount) && !lease.generation.cancelled.is_cancelled() {
                 return Ok(false);
             }
@@ -152,7 +167,7 @@ impl Routes {
         Ok(false)
     }
     pub(crate) fn metadata(&self, requested: &str) -> Result<http::HeaderMap, Error> {
-        for mount in self.chains.get(requested).ok_or(Error::NotFound)? {
+        for (mount, _) in self.chains.get(requested).ok_or(Error::NotFound)? {
             match mount.metadata() {
                 Err(Error::NotFound) => continue,
                 result => return result,
@@ -178,6 +193,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         }
@@ -519,11 +535,16 @@ secret = "0123456789abcdef"
         lifecycle: Arc<crate::lifecycle::Lifecycle>,
     }
     fn setup(local: usize, global: usize) -> Result<Setup, Error> {
-        let configs = vec![
+        setup_with(local, global, false)
+    }
+    fn setup_with(local: usize, global: usize, spill: bool) -> Result<Setup, Error> {
+        let mut configs = vec![
             config("/main", Some("/backup")),
             config("/backup", Some("/last")),
             config("/last", None),
         ];
+        configs[0].fallback_when_full = spill;
+        configs[1].fallback_when_full = spill;
         let metrics = Arc::new(Metrics::default());
         let lifecycle = Arc::new(crate::lifecycle::Lifecycle::default());
         let mounts: [Arc<Mount>; 3] = configs
@@ -636,6 +657,45 @@ secret = "0123456789abcdef"
             Some("audio/mpeg")
         );
         Ok(())
+    }
+    #[test]
+    fn full_mounts_spill_to_their_fallback_only_when_asked() -> Result<(), Error> {
+        for spill in [false, true] {
+            let s = setup_with(1, 8, spill)?;
+            let mut sources = Vec::new();
+            for mount in &s.mounts {
+                let mut source = mount.claim(SourceMetadata::default())?;
+                source.start()?;
+                sources.push(source);
+            }
+            let first = listen(&s)?;
+            assert!(Arc::ptr_eq(&first.generation, &sources[0].generation));
+            if !spill {
+                // The default is unchanged: a full mount refuses, it does not overflow.
+                assert!(matches!(listen(&s), Err(Error::ListenerLimitReached)));
+                continue;
+            }
+            let second = listen(&s)?;
+            assert!(Arc::ptr_eq(&second.generation, &sources[1].generation));
+            // /backup is full too and also spills, so the third lands on /last.
+            let third = listen(&s)?;
+            assert!(Arc::ptr_eq(&third.generation, &sources[2].generation));
+            // Everything is full: the answer is "full", not "not found".
+            assert!(matches!(listen(&s), Err(Error::ListenerLimitReached)));
+            assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+            drop(first);
+            // A freed slot is used again by the next listener.
+            let again = listen(&s)?;
+            assert!(Arc::ptr_eq(&again.generation, &sources[0].generation));
+        }
+        Ok(())
+    }
+    #[test]
+    fn fallback_when_full_requires_a_fallback() {
+        let parsed: Result<crate::config::Config, _> = toml::from_str(
+            "[[mount]]\npath='/a'\nsecret='0123456789abcdef'\nfallback_when_full=true",
+        );
+        assert!(parsed.is_ok_and(|c| c.validate().is_err()));
     }
     #[test]
     fn concurrent_fallback_admissions_cannot_oversubscribe_or_double_count() -> Result<(), Error> {

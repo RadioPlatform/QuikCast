@@ -346,6 +346,7 @@ pub(crate) fn mount_set(
                 access: _,
                 source_access: _,
                 listener_auth: _,
+                fallback_when_full: _,
                 charset: _,
                 max_listener_duration: _,
                 intro: _,

@@ -520,6 +520,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         });
@@ -553,6 +554,7 @@ mod tests {
                 source_access: None,
                 charset: None,
                 max_listener_duration: 0,
+                fallback_when_full: false,
                 intro: None,
                 listener_auth: Default::default(),
             });
@@ -580,6 +582,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         });
@@ -651,6 +654,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
         });
