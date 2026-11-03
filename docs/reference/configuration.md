@@ -20,6 +20,7 @@ Each setting is introduced like this:
 ### Rules that apply to the whole file
 
 - **Unknown keys are rejected.** A typo such as `listner_limit` stops startup instead of being ignored.
+- **`[[mount]]` and `[[relay]]` also work.** `[[mounts]]` and `[[relays]]` are lists, one block per entry, so the guides use the plural. If the singular reads better to you, `[[mount]]` and `[[relay]]` are accepted too, along with their sub-tables (`[mount.access]`, `[mount.listener_auth]`). Use one spelling per file: mixing `[[mount]]` with `[[mounts]]` stops startup with `duplicate field mounts` (and likewise for relays).
 - **Root keys come first.** `listen`, `admin_listen` and `log_filter` must appear before the first `[table]` header, or TOML assigns them to that table.
 - **Paths are relative to the config file.** A `*_file` value such as `secrets/radio-source` resolves beside the configuration file, not the working directory. Absolute paths stay absolute. `~` and `$VARIABLES` are not expanded.
 - **Size limit.** The configuration file itself may be at most 128 KiB.

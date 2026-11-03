@@ -32,6 +32,10 @@ That's the whole file. It defines one **mount**, a stream at `/radio.mp3`, and s
 `secrets/radio-source` is looked up next to `quikcast.toml`, wherever you start the program from.
 :::
 
+::: tip `[[mounts]]` or `[[mount]]`
+Both spellings work. `[[mounts]]` is the name of the list, with one block per mount; `[[mount]]` (and `[[relay]]`) are accepted if you prefer the singular. Pick one per file.
+:::
+
 ## 3. Check it, then start it
 
 ```sh
