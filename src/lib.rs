@@ -34,6 +34,7 @@ mod history;
 mod charset;
 mod intro;
 mod reload;
+mod replica;
 mod source_access;
 
 mod listener_auth;

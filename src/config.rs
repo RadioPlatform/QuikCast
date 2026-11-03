@@ -13,6 +13,7 @@ pub use crate::trusted_proxies::{TrustedProxiesConfig, TrustedProxyProvider};
 pub use crate::access::{AccessConfig, AccessPolicyConfig};
 pub use crate::listener_auth::ListenerAuthConfig;
 pub use crate::relay::config::{HlsVariant, RelayConfig, UpstreamConfig};
+pub use crate::replica::{PrimaryConfig, ReplicaConfig};
 pub use crate::source_access::SourceAccessConfig;
 
 #[derive(Deserialize)]
@@ -27,6 +28,8 @@ pub struct Config {
     pub sources: SourcesConfig,
     #[serde(alias = "relay")]
     pub relays: Vec<RelayConfig>,
+    pub primary: Option<PrimaryConfig>,
+    pub replica: Option<ReplicaConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
     pub ui: UiConfig,
@@ -45,6 +48,8 @@ impl Default for Config {
             mounts: Vec::new(),
             sources: SourcesConfig::default(),
             relays: Vec::new(),
+            primary: None,
+            replica: None,
             hls: None,
             management: None,
             ui: UiConfig::default(),
@@ -291,6 +296,22 @@ impl Config {
                 }
             }
         }
+        if let Some(parent) = path.parent() {
+            if let Some(file) = config
+                .primary
+                .as_mut()
+                .and_then(|primary| primary.secret_file.as_mut())
+            {
+                *file = parent.join(&*file);
+            }
+            if let Some(file) = config
+                .replica
+                .as_mut()
+                .and_then(|replica| replica.secret_file.as_mut())
+            {
+                *file = parent.join(&*file);
+            }
+        }
         if let (Some(parent), Some(tls)) = (path.parent(), &mut config.tls) {
             tls.resolve(parent);
         }
@@ -312,11 +333,14 @@ impl Config {
         if let Some(hls) = &self.hls {
             hls.validate().map_err(|e| e.context("hls"))?;
         }
-        if (self.mounts.is_empty() && self.hls.is_none() && source_credential.is_none())
+        if (self.mounts.is_empty()
+            && self.hls.is_none()
+            && self.replica.is_none()
+            && source_credential.is_none())
             || self.mounts.len() > 64
         {
             return Err(Error::Configuration(
-                "mounts: configure up to 64 static mounts and at least one mount, HLS, or global source credentials",
+                "mounts: configure up to 64 static mounts and at least one mount, HLS, a [replica], or global source credentials",
             ));
         }
         if !self.admin_listen.ip().is_loopback() {
@@ -484,7 +508,7 @@ impl MountConfig {
     }
 }
 
-fn load_credential(
+pub(crate) fn load_credential(
     username: &str,
     secret: &Option<String>,
     secret_file: &Option<std::path::PathBuf>,

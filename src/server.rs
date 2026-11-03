@@ -47,6 +47,7 @@ pub(crate) struct Runtime {
     listeners: Arc<Semaphore>,
     pub(crate) started: std::time::Instant,
     pub(crate) started_at: u64,
+    pub(crate) replica: crate::replica::State,
 }
 impl Runtime {
     /// The configured mounts as of the current snapshot.
@@ -106,6 +107,7 @@ impl Server {
             dynamic_mounts: Arc::new(crate::mounts::DynamicMounts::new(dynamic_capacity)),
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
+            replica: Default::default(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
@@ -218,6 +220,7 @@ impl BoundServer {
         let mut tasks = JoinSet::new();
         let own = [self.public.local_addr()?, self.admin.local_addr()?];
         tasks.spawn(supervise_relays(self.runtime.clone(), own));
+        tasks.spawn(crate::replica::supervise(self.runtime.clone(), own));
         let mut accept_error = None;
         let mut maintenance = interval(Duration::from_secs(1));
         maintenance.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -663,6 +666,15 @@ async fn route(
             return error_response(&Error::MalformedRequest, &runtime.metrics);
         }
         return metadata_update(&head, &runtime, &config);
+    }
+    if !admin && head.path == "/api/streams" {
+        if head.method != Method::GET {
+            return method_not_allowed("GET");
+        }
+        if head.framing != Framing::Raw && head.framing != Framing::Length(0) {
+            return error_response(&Error::MalformedRequest, &runtime.metrics);
+        }
+        return crate::replica::list(&head, &runtime, &config);
     }
     if admin && (head.path == "/api" || head.path.starts_with("/api/")) {
         return crate::management::route(&head, &runtime, &config);

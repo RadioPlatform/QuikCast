@@ -45,6 +45,7 @@ export default withMermaid(defineConfig({
             { text: 'Streams and mounts', link: '/guide/mounts' },
             { text: 'Backup streams (fallback)', link: '/guide/fallback' },
             { text: 'Relay another station', link: '/guide/relays' },
+            { text: 'Primary and replica', link: '/guide/replicas' },
             { text: 'HLS for browsers and apps', link: '/guide/hls' },
           ],
         },

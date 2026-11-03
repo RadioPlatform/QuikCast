@@ -75,7 +75,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # max_listeners = 10000              # all mounts together
 # listeners_per_mount = 10000        # default per mount (0 = up to max_listeners)
 # retained_audio_budget = 2147483648 # bytes of retained audio, all mounts
-# relay_allocation_budget = 33554432 # 2 MiB per relay, at most 16 relays
+# relay_allocation_budget = 33554432 # 2 MiB per relay, at most 64 relays
 # header_timeout_ms = 5000
 # source_timeout_ms = 10000          # idle encoder
 # write_timeout_ms = 10000           # stalled listener
@@ -187,6 +187,25 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # max_backoff_ms = 60000
 # stable_connection_ms = 30000       # a connection this long resets backoff
 # jitter_percent = 20                # 0-50
+
+# ---------------------------------------------------------------------------
+# Primary and replica servers                                 (reload)
+# ---------------------------------------------------------------------------
+# On the server your encoders use: let replicas read its stream list (GET /api/streams).
+# [primary]
+# username = "replica"
+# secret_file = "secrets/replica-password" # or secret = "...". 16-512 bytes
+# share = ["/radio.mp3"]             # omit: every public mount (signed-link mounts are never listed)
+#
+# On another server: copy every stream of the primary. No [[mounts]] needed there.
+# [replica]
+# primary = "https://radio.example.com"   # address only, no path
+# username = "replica"
+# secret_file = "secrets/primary-password" # or secret = "..."
+# refresh_secs = 30                  # 5-3600, how often the stream list is checked
+# on_demand = true                   # connect to the primary only while someone listens
+# max_streams = 16                   # 1-48, also bounded by 64 mounts/relays and limits.relay_allocation_budget
+# only = ["/radio.mp3"]              # omit: everything the primary lists
 
 # ---------------------------------------------------------------------------
 # Independent MPEG-TS / packed-audio / fMP4 HLS               (reload credentials, CORS, auth; restart for capacities)

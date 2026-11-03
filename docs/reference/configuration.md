@@ -339,7 +339,7 @@ The total memory, in bytes, Quikcast promises it can use for audio rings, parser
 
 ### `relay_allocation_budget`
 
-Memory set aside for relay workers, at least 2 MiB per configured relay (up to 16). Disabled relays still count. Default 32 MiB.
+Memory set aside for relay workers, at least 2 MiB per configured relay (up to 64). Disabled relays still count. Default 32 MiB.
 
 ### `header_timeout_ms`
 
@@ -626,7 +626,7 @@ Descriptive station metadata used when an encoder sends none. An encoder's own `
 
 A **relay** pulls an existing internet stream and republishes it on one of your mounts. Use it to rebroadcast another station, build an edge server, or run a backup feed.
 
-You can also write `[[relay]]`; use one spelling per file. The target mount must exist under `[[mounts]]`. Once a mount has a relay, the relay owns it: an encoder cannot connect there, even while the relay is stopped. You can have up to 16 relays, one per mount. Relay settings apply on reload; changing any of them restarts that relay.
+You can also write `[[relay]]`; use one spelling per file. The target mount must exist under `[[mounts]]`. Once a mount has a relay, the relay owns it: an encoder cannot connect there, even while the relay is stopped. You can have up to 64 relays, one per mount. Relay settings apply on reload; changing any of them restarts that relay.
 
 ```toml
 [[mounts]]
@@ -747,6 +747,80 @@ All values are milliseconds from 1 to 3,600,000 unless stated.
 Redirects and HLS references from a **public** upstream may only lead to other public addresses. Targets on loopback, private, link-local or reserved ranges, and `0.0.0.0`/`::`, are refused (`destination_not_allowed`). Upstreams you configure on a private address are trusted, and so is anything they redirect to.
 
 Outbound HTTPS is always verified against the bundled public certificate roots. There is no option to disable verification, add a private CA or use client certificates.
+
+## `[primary]`
+
+Share the list of this server's streams with [replica servers](/guide/replicas). Omit the table to keep the endpoint off.
+
+```toml
+[primary]
+username = "replica"
+secret_file = "secrets/replica-password"
+share = ["/radio.mp3"]
+```
+
+### `username` and `secret` / `secret_file`
+
+> **Type** `string` · **Default** username `"replica"` · **Password** 16–512 bytes · **Applies** reload
+
+The login a replica must present to read the stream list at `GET /api/streams` on the public listener. Configure exactly one of `secret` or `secret_file` (prefer the file). Use a password that is different from every encoder, management and console password.
+
+### `share`
+
+> **Type** `array of strings` · **Default** every public mount · **Applies** reload
+
+Only list these mounts. Mounts protected by signed links, and mounts that are copies made by a replica, are never listed.
+
+## `[replica]`
+
+Copy the streams of another Quikcast server. See [Primary and replica](/guide/replicas). A server with a `[replica]` section may have no `[[mounts]]` of its own, and it must be started from a config file, because it applies stream changes by reloading it.
+
+```toml
+[replica]
+primary = "https://radio.example.com"
+username = "replica"
+secret_file = "secrets/primary-password"
+refresh_secs = 30
+on_demand = true
+max_streams = 16
+only = ["/radio.mp3"]
+```
+
+### `primary`
+
+> **Type** `string` · **Required** · **Applies** reload
+
+The primary server's address, such as `https://radio.example.com` or `http://10.0.0.5:8000`. It must have no path. Streams are relayed from the same address at their original paths.
+
+### `username` and `secret` / `secret_file`
+
+> **Type** `string` · **Default** username `"replica"` · **Applies** reload
+
+The login for the primary's `[primary]` section. Configure exactly one of `secret` or `secret_file`. 1–512 printable bytes, no spaces.
+
+### `refresh_secs`
+
+> **Type** `integer` · **Default** `30` · **Range** 5–3600 · **Applies** reload
+
+How often the primary's stream list is checked. A failed check keeps the current streams.
+
+### `on_demand`
+
+> **Type** `boolean` · **Default** `true` · **Applies** reload
+
+Whether replicated relays connect to the primary only while someone is listening. See [`on_demand`](#on-demand) on relays.
+
+### `max_streams`
+
+> **Type** `integer` · **Default** `16` · **Range** 1–48 · **Applies** reload
+
+The most streams to copy, before the global limits of 64 mounts and 64 relays and `limits.relay_allocation_budget`. Streams beyond the limit are skipped with a warning, in alphabetical order.
+
+### `only`
+
+> **Type** `array of strings` · **Default** all listed streams · **Applies** reload
+
+Copy only these paths.
 
 ## `[hls]`
 

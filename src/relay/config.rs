@@ -6,7 +6,7 @@ use std::{collections::HashSet, path::PathBuf};
 
 // Separate from retained encoded-media accounting; includes per-worker transport/DNS staging.
 pub(crate) const WORKER_RESERVATION: usize = 2 * 1024 * 1024;
-pub(crate) const MAX_RELAYS: usize = 16;
+pub(crate) const MAX_RELAYS: usize = 64;
 pub(crate) const MAX_UPSTREAMS: usize = 8;
 
 /// Which variant to follow when an HLS upstream offers several bitrates.

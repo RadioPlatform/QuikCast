@@ -50,6 +50,8 @@ pub(crate) struct Snapshot {
     pub hls_cors: Option<http::HeaderValue>,
     pub relays: BTreeMap<String, Arc<Relay>>,
     pub relay_transport: Option<Arc<crate::relay::transport::Transport>>,
+    pub primary: Option<crate::replica::PrimaryService>,
+    pub replica: Option<crate::replica::ReplicaService>,
 }
 
 /// No secrets are retained in the restart comparison. Every top-level/mount field
@@ -73,6 +75,8 @@ impl StaticConfig {
             mounts: _,
             sources: _,
             relays: _,
+            primary: _,
+            replica: _,
             hls,
             management: _,
             ui: _,
@@ -278,9 +282,21 @@ impl Snapshot {
         };
         let ui = crate::ui::Console::prepare(&config.ui, mounts, old.and_then(|s| s.ui.as_ref()))
             .map_err(|e| e.context("ui"))?;
+        let primary = config
+            .primary
+            .as_ref()
+            .map(|p| crate::replica::PrimaryService::prepare(p).map_err(|e| e.context("primary")))
+            .transpose()?;
+        let replica = config
+            .replica
+            .as_ref()
+            .map(|r| crate::replica::ReplicaService::prepare(r).map_err(|e| e.context("replica")))
+            .transpose()?;
         Ok(Self {
             ui,
             relay_transport,
+            primary,
+            replica,
             generation: old.map_or(Ok(1), |s| {
                 s.generation.checked_add(1).ok_or(Error::SequenceExhausted)
             })?,
@@ -390,7 +406,8 @@ impl ReloadHandle {
                     .config_source
                     .as_ref()
                     .ok_or(Error::Configuration("server has no startup config path"))?;
-                let config = load(&source.path, source.log_override.as_deref())?;
+                let mut config = load(&source.path, source.log_override.as_deref())?;
+                runtime.replica.apply(&mut config);
                 let old = runtime.config.load_full();
                 let mounts = mount_set(
                     &config,

@@ -61,6 +61,10 @@ pub(crate) struct Grant {
     pub query: String,
 }
 impl Policy {
+    /// Whether anyone may listen without a signed link.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(self, Self::None)
+    }
     pub(crate) fn build(config: &ListenerAuthConfig) -> Result<Self, Error> {
         let ListenerAuthConfig::SignedUrl {
             secret_file,
