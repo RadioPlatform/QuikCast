@@ -28,7 +28,7 @@ export default withMermaid(defineConfig({
       { text: 'Guide', link: '/guide/introduction', activeMatch: '/guide/' },
       { text: 'Reference', link: '/reference/configuration', activeMatch: '/reference/' },
       { text: 'Releases', link: 'https://github.com/RadioPlatform/QuikCast/releases' },
-      { text: 'ai.md', link: '/ai.md', target: '_blank', rel: 'noopener' },
+      { text: 'ai.md', link: 'https://quikcastdocs.streamafrica.net/ai.md', target: '_blank', rel: 'noopener' },
     ],
     sidebar: {
       '/guide/': [
