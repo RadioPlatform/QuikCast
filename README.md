@@ -38,7 +38,7 @@ The [quickstart](docs/guide/quickstart.md) walks through it step by step. The do
 
 ## Documentation
 
-The documentation lives in [`docs/`](docs/) and is built with VitePress (`cd docs && npm ci && npm run dev`).
+The documentation is published at <https://quikcastdocs.streamafrica.net/>. The source lives in [`docs/`](docs/) and is built with VitePress (`cd docs && npm ci && npm run dev`).
 
 - **Guide:** [What is Quikcast?](docs/guide/introduction.md), [Install](docs/guide/installation.md), [Quickstart](docs/guide/quickstart.md), [Connect an encoder](docs/guide/connect-encoder.md)
 - **Streaming:** [Mounts](docs/guide/mounts.md), [Backup streams](docs/guide/fallback.md), [Relays](docs/guide/relays.md), [HLS](docs/guide/hls.md)

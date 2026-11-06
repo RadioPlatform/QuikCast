@@ -10,6 +10,7 @@ export default withMermaid(defineConfig({
   base,
   cleanUrls: true,
   lastUpdated: true,
+  sitemap: { hostname: 'https://quikcastdocs.streamafrica.net/' },
   // public/ is copied verbatim; keep raw Markdown there (ai.md) out of page rendering.
   srcExclude: ['internal/**', 'node_modules/**', 'public/**'],
   vite: {
@@ -87,6 +88,7 @@ export default withMermaid(defineConfig({
     search: { provider: 'local' },
     outline: { level: [2, 3], label: 'On this page' },
     footer: {
-      message: 'A QuikCast, RadioPlatform project by Streamafrica.',    },
+      message: 'A QuikCast, RadioPlatform project by Streamafrica.',
+    },
   },
 }))
