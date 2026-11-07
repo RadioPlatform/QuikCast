@@ -277,6 +277,11 @@ impl Config {
         {
             *file = parent.join(&*file);
         }
+        if let (Some(parent), Some(hls)) = (path.parent(), &mut config.hls)
+            && let Some(directory) = &mut hls.directory
+        {
+            *directory = parent.join(&*directory);
+        }
         if let (Some(parent), Some(management)) = (path.parent(), &mut config.management)
             && let Some(file) = &mut management.token_file
         {

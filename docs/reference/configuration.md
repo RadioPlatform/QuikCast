@@ -846,7 +846,7 @@ This replica's own public address, such as `https://eu.example.com`, with no pat
 
 A separate subsystem that serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
-Everything is held in memory and lost on restart. Passwords, CORS and signed-URL rules reload; capacity settings need a restart.
+Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. Passwords, CORS and signed-URL rules reload; capacity settings and `directory` need a restart.
 
 ```toml
 [hls]
@@ -867,7 +867,28 @@ The ingest username (Basic authentication).
 
 > **Type** `string` · **Default** none · **Password** 16–512 bytes
 
-The ingest password. Set exactly one. It must differ from every mount password.
+The ingest password. Set exactly one. It must differ from every mount password. When [`directory`](#directory) is set, both may be left out; the ingest API is then disabled.
+
+### `directory`
+
+> **Type** `string` · **Default** none · **Applies** restart
+
+A directory whose subdirectories are served as HLS streams at `/hls/<subdirectory>/...`. A relative path is relative to the configuration file. The directory must exist and be readable at startup (`--check` verifies it). Names must be 1–64 letters, digits, `_` or `-`.
+
+Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac` or `.mp3` are served, up to 16 MiB each, at most four levels below the stream. Dotfiles (such as `.state_*.json`), other extensions, `..` paths and symlinks that leave the stream directory return `404`. `/hls/<stream>/master.m3u8` falls back to `<stream>.m3u8` when the directory has no `master.m3u8`. A stream registered through the ingest API takes precedence over a directory of the same name.
+
+Playlists are sent `Cache-Control: no-cache`, segments `public, max-age=3600`. CORS, signed links, `[access]` rules and the HLS metrics behave as for ingested streams. See [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
+
+```toml
+[hls]
+directory = "/var/lib/radio/hls"
+```
+
+### `directory_listener_window_secs`
+
+> **Type** `integer` · **Default** `60` · **Range** 5–3600 · **Applies** restart
+
+Only used with `directory`. A client IP counts as an active listener of a directory stream (`active_listeners` in `GET /api/hls`) if it fetched a playlist or segment within this many seconds.
 
 ### `cors_origin`
 

@@ -91,6 +91,8 @@ impl StaticConfig {
                 secret_file: _,
                 cors_origin: _,
                 listener_auth: _,
+                directory_listener_window_secs,
+                directory,
                 max_streams,
                 renditions_per_stream,
                 max_renditions,
@@ -106,6 +108,8 @@ impl StaticConfig {
                 secret_file: None,
                 cors_origin: None,
                 listener_auth: Default::default(),
+                directory: directory.clone(),
+                directory_listener_window_secs: *directory_listener_window_secs,
                 max_streams: *max_streams,
                 renditions_per_stream: *renditions_per_stream,
                 max_renditions: *max_renditions,
@@ -234,8 +238,13 @@ impl Snapshot {
         let hls_credential = config
             .hls
             .as_ref()
-            .map(|h| h.credential().map(Arc::new).map_err(|e| e.context("hls")))
-            .transpose()?;
+            .map(|h| {
+                h.ingest_credential()
+                    .map(|c| c.map(Arc::new))
+                    .map_err(|e| e.context("hls"))
+            })
+            .transpose()?
+            .flatten();
         if let Some(hls) = &hls_credential
             && (settings.values().any(|m| hls.same_secret(&m.credential))
                 || source_credential

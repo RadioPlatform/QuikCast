@@ -574,6 +574,24 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 
 Enabled HLS with no registered streams returns `[]`. Disabled HLS returns 404 `hls_not_found`.
 
+When [`[hls] directory`](/reference/configuration#directory) is set, each stream directory that no ingested stream shadows is listed as well, with `"source": "directory"` instead of the ingest fields:
+
+```json
+{
+  "name": "radio",
+  "source": "directory",
+  "state": "active",
+  "playlist_count": 2,
+  "retained_bytes": 481920,
+  "active_listeners": 12,
+  "listener_window_seconds": 60,
+  "playlist_requests": 5231,
+  "segment_requests": 5198
+}
+```
+
+`state` is `active` when the directory holds a playlist and `empty` otherwise. `active_listeners` is the number of distinct client IPs that fetched a playlist or segment within `listener_window_seconds`; the request counters count successful reads since startup. `GET /api/hls/{stream}` returns the same object; the `/renditions` endpoints do not apply to directory streams.
+
 
 ### GET /api/hls/{stream}
 

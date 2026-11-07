@@ -19,6 +19,8 @@ pub struct HlsConfig {
     pub rendition_budget: usize,
     pub allocation_budget: usize,
     pub cors_origin: Option<String>,
+    pub directory: Option<PathBuf>,
+    pub directory_listener_window_secs: u64,
 }
 impl Default for HlsConfig {
     fn default() -> Self {
@@ -36,11 +38,20 @@ impl Default for HlsConfig {
             rendition_budget: 128 * 1024 * 1024,
             allocation_budget: 512 * 1024 * 1024,
             cors_origin: None,
+            directory: None,
+            directory_listener_window_secs: 60,
         }
     }
 }
 impl HlsConfig {
-    pub(crate) fn credential(&self) -> Result<Credential, Error> {
+    /// The ingest credential; `None` when only directory serving is configured.
+    pub(crate) fn ingest_credential(&self) -> Result<Option<Credential>, Error> {
+        if self.directory.is_some() && self.secret.is_none() && self.secret_file.is_none() {
+            return Ok(None);
+        }
+        self.credential().map(Some)
+    }
+    fn credential(&self) -> Result<Credential, Error> {
         MountConfig {
             path: String::new(),
             fallback: None,
@@ -99,7 +110,31 @@ impl HlsConfig {
                 "cannot cover eight segments plus four playlists",
             ));
         }
-        if self.secret.is_some() == self.secret_file.is_some() {
+        if let Some(directory) = &self.directory {
+            if self.secret.is_some() && self.secret_file.is_some() {
+                return Err(Error::Configuration(
+                    "specify at most one HLS secret or secret_file",
+                ));
+            }
+            if !(5..=3600).contains(&self.directory_listener_window_secs) {
+                return Err(Error::validation(
+                    "directory_listener_window_secs",
+                    "must be 5..=3600",
+                ));
+            }
+            if !directory.is_dir() {
+                return Err(Error::validation(
+                    "directory",
+                    format!("{} is not an existing directory", directory.display()),
+                ));
+            }
+            if let Err(error) = std::fs::read_dir(directory) {
+                return Err(Error::validation(
+                    "directory",
+                    format!("{} is not readable: {error}", directory.display()),
+                ));
+            }
+        } else if self.secret.is_some() == self.secret_file.is_some() {
             return Err(Error::Configuration(
                 "specify one HLS secret or secret_file",
             ));

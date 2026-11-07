@@ -802,8 +802,26 @@ fn hls_endpoint(
     let path = head.path.strip_prefix("/api/hls/").unwrap_or("");
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
-        [""] => Ok(json(StatusCode::OK, &hls.operational_streams()?)),
-        [stream] => Ok(json(StatusCode::OK, &hls.operational_stream(stream)?)),
+        [""] => {
+            let mut items = hls
+                .operational_streams()?
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| Error::StateUnavailable)?;
+            for info in hls.directory_streams() {
+                items.push(serde_json::to_value(info).map_err(|_| Error::StateUnavailable)?);
+            }
+            items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            Ok(json(StatusCode::OK, &items))
+        }
+        [stream] => match hls.operational_stream(stream) {
+            Err(Error::NotFound) => match hls.directory_stream(stream) {
+                Some(info) => Ok(json(StatusCode::OK, &info)),
+                None => Err(Error::NotFound),
+            },
+            other => Ok(json(StatusCode::OK, &other?)),
+        },
         [stream, "renditions"] => Ok(json(StatusCode::OK, &hls.operational_renditions(stream)?)),
         [stream, "renditions", rendition] => Ok(json(
             StatusCode::OK,

@@ -126,6 +126,7 @@ pub(crate) struct Hls {
     _charge: Charge,
     pub(super) uploads: Arc<tokio::sync::Semaphore>,
     pub(super) mutations: Arc<tokio::sync::Semaphore>,
+    pub(super) directory: Option<super::directory::Directory>,
 }
 struct Writer(Vec<u8>);
 impl Write for Writer {
@@ -154,7 +155,11 @@ impl Hls {
             items: HashMap::new(),
             _charge: None,
         });
+        let directory = config.directory.clone().map(|root| {
+            super::directory::Directory::new(root, config.directory_listener_window_secs)
+        });
         Ok(Self {
+            directory,
             uploads: Arc::new(tokio::sync::Semaphore::new(config.max_uploads)),
             mutations: Arc::new(tokio::sync::Semaphore::new(8)),
             config,
@@ -1572,6 +1577,20 @@ impl Hls {
         }
         items.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(items)
+    }
+    /// Streams served from the configured directory that no ingested stream shadows.
+    pub(crate) fn directory_streams(&self) -> Vec<super::DirectoryStreamInfo> {
+        let index = self.streams.load();
+        self.directory
+            .as_ref()
+            .map(|d| d.streams())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|info| !index.items.contains_key(&info.name))
+            .collect()
+    }
+    pub(crate) fn directory_stream(&self, name: &str) -> Option<super::DirectoryStreamInfo> {
+        self.directory.as_ref()?.stream_by_name(name)
     }
     pub(crate) fn operational_stream(&self, name: &str) -> Result<StreamInfo, Error> {
         self.stream(name, None)?.operational(name)

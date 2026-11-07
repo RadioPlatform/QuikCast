@@ -122,6 +122,9 @@ struct PublicObject {
     tag: String,
     mime: &'static str,
     kind: Kind,
+    /// In-memory objects are named by generation and never change; files in a
+    /// served directory may be rewritten, so they get a bounded lifetime instead.
+    immutable: bool,
 }
 enum Api {
     Master,
@@ -136,12 +139,15 @@ impl Hls {
         head: &Head,
         admin: bool,
         progress: &WriteProgress,
-        credential: std::sync::Arc<crate::auth::Credential>,
+        credential: Option<std::sync::Arc<crate::auth::Credential>>,
         config: &crate::reload::Snapshot,
     ) -> Response<HttpBody> {
         count(&self.metrics.hls_requests);
         let result = if admin && head.path.starts_with("/internal/v1/hls/") {
-            self.mutate(request.into_body(), head, &credential).await
+            match &credential {
+                Some(credential) => self.mutate(request.into_body(), head, credential).await,
+                None => Err(Error::NotFound),
+            }
         } else if !admin && head.path.starts_with("/hls/") {
             if head.method == Method::GET {
                 count(&self.metrics.hls_get_responses);
@@ -167,7 +173,8 @@ impl Hls {
             } else {
                 None
             };
-            self.serve_authorized(head, config.hls_cors.as_ref(), grant.as_ref())
+            self.serve_public(head, config.hls_cors.as_ref(), grant.as_ref())
+                .await
         } else {
             Err(Error::NotFound)
         };
@@ -208,6 +215,56 @@ impl Hls {
                 response
             }
         }
+    }
+    /// Serve a public request, from the in-memory store or, when no ingested stream
+    /// has that name, from the configured directory.
+    async fn serve_public(
+        &self,
+        head: &Head,
+        cors: Option<&http::HeaderValue>,
+        grant: Option<&crate::listener_auth::Grant>,
+    ) -> Result<Response<HttpBody>, Error> {
+        let preloaded = self.directory_object(head).await?;
+        let kind = preloaded.as_ref().map(|object| object.kind);
+        let response = self.respond(head, cors, grant, preloaded)?;
+        if let (Some(kind), Some(directory)) = (kind, &self.directory)
+            && head.method == Method::GET
+            && matches!(
+                response.status(),
+                StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED
+            )
+            && let Some(stream) = head.path.split('/').nth(2)
+        {
+            directory.record(stream, head.connection.client_ip, kind);
+        }
+        Ok(response)
+    }
+    /// `Ok(None)` means the request belongs to the in-memory store (or is not a read).
+    async fn directory_object(&self, head: &Head) -> Result<Option<PublicObject>, Error> {
+        let Some(directory) = &self.directory else {
+            return Ok(None);
+        };
+        if !matches!(head.method, Method::GET | Method::HEAD) {
+            return Ok(None);
+        }
+        empty(head)?;
+        let parts: Vec<_> = head.path.trim_start_matches('/').split('/').collect();
+        if parts.len() < 3 || parts[0] != "hls" {
+            return Ok(None);
+        }
+        match self.stream(parts[1], None) {
+            Ok(_) => return Ok(None),
+            Err(Error::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        let loaded = directory.load(parts[1], &parts[2..]).await?;
+        Ok(Some(PublicObject {
+            bytes: loaded.bytes,
+            tag: loaded.tag,
+            mime: loaded.mime,
+            kind: loaded.kind,
+            immutable: false,
+        }))
     }
     async fn mutate(
         &self,
@@ -615,6 +672,7 @@ impl Hls {
                 tag: snapshot.tag.clone(),
                 mime: "application/vnd.apple.mpegurl",
                 kind: Kind::Playlist,
+                immutable: true,
             });
         }
         if parts.len() != 4 {
@@ -635,6 +693,7 @@ impl Hls {
                 tag: snapshot.tag.clone(),
                 mime: "application/vnd.apple.mpegurl",
                 kind: Kind::Playlist,
+                immutable: true,
             });
         }
         if let Some(file) = parts[3].strip_suffix(".mp4") {
@@ -654,6 +713,7 @@ impl Hls {
                 tag: format!("\"{}-init-{}\"", rendition.generation, init.id),
                 mime: init.format.mime(),
                 kind: init.kind,
+                immutable: true,
             });
         }
         let (file, extension) = parts[3].rsplit_once('.').ok_or(Error::NotFound)?;
@@ -675,6 +735,7 @@ impl Hls {
             tag: format!("\"{}-{sequence}\"", rendition.generation),
             mime: segment.format.mime(),
             kind: segment.kind,
+            immutable: true,
         })
     }
     #[cfg(test)]
@@ -683,13 +744,14 @@ impl Hls {
         head: &Head,
         cors: Option<&http::HeaderValue>,
     ) -> Result<Response<HttpBody>, Error> {
-        self.serve_authorized(head, cors, None)
+        self.respond(head, cors, None, None)
     }
-    fn serve_authorized(
+    fn respond(
         &self,
         head: &Head,
         cors: Option<&http::HeaderValue>,
         grant: Option<&crate::listener_auth::Grant>,
+        preloaded: Option<PublicObject>,
     ) -> Result<Response<HttpBody>, Error> {
         empty(head)?;
         if head.method == Method::OPTIONS {
@@ -715,13 +777,19 @@ impl Hls {
         if parts.len() < 3 {
             return Err(Error::NotFound);
         }
-        let stream = self.stream(parts[1], None)?;
         let PublicObject {
             mut bytes,
             mut tag,
             mime,
             kind,
-        } = self.public_object(&parts, &stream)?;
+            immutable,
+        } = match preloaded {
+            Some(object) => object,
+            None => {
+                let stream = self.stream(parts[1], None)?;
+                self.public_object(&parts, &stream)?
+            }
+        };
         let playlist = kind == Kind::Playlist;
         if playlist && let Some(grant) = grant {
             let charge = Charge::new(&self.global, None, 4 * PLAYLIST_CAP, &self.metrics)?;
@@ -797,6 +865,8 @@ impl Hls {
                 "private, no-store"
             } else if playlist {
                 "no-cache"
+            } else if !immutable {
+                "public, max-age=3600"
             } else {
                 "public, max-age=31536000, immutable"
             }),

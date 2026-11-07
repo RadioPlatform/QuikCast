@@ -691,12 +691,12 @@ async fn route(
         }
         let credential = config.hls_credential.clone();
 
-        return match (&runtime.hls, credential) {
-            (Some(hls), Some(credential)) => {
+        return match &runtime.hls {
+            Some(hls) => {
                 hls.route(request, &head, admin, &progress, credential, &config)
                     .await
             }
-            _ => error_response(&Error::NotFound, &runtime.metrics),
+            None => error_response(&Error::NotFound, &runtime.metrics),
         };
     }
     if admin {
