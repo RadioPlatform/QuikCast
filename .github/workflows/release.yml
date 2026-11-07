@@ -79,12 +79,6 @@ jobs:
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux-arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
-          - os: macos-15
-            target: aarch64-apple-darwin
-            platform: macos-arm64
     defaults:
       run:
         shell: bash
@@ -139,6 +133,20 @@ jobs:
       - name: Create checksums
         working-directory: dist
         run: sha256sum *.tar.gz > SHA256SUMS
+      - name: Upload to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # Objects land at quikcast/releases/<version>/<file>; reruns overwrite them.
+          aws s3 cp dist/ "s3://$R2_BUCKET/quikcast/releases/$VERSION/" \
+            --recursive --exclude '*' --include '*.tar.gz' --include 'SHA256SUMS' \
+            --endpoint-url "$R2_ENDPOINT"
       - name: Publish binaries
         env:
           GH_TOKEN: ${{ github.token }}
@@ -157,7 +165,7 @@ jobs:
             cat > release-notes.md <<EOF
           Release $RELEASE_TAG at commit $GITHUB_SHA.
 
-          Includes Linux x64/ARM64 and macOS Intel/Apple Silicon binaries.
+          Includes Linux x64/ARM64 binaries.
           The country MMDB and operator UI are embedded; no Python or Node.js runtime is required.
           Copy config/quikcast.example.toml, create its referenced secret files, and run:
 
