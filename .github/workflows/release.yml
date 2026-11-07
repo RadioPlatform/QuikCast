@@ -133,6 +133,27 @@ jobs:
       - name: Create checksums
         working-directory: dist
         run: sha256sum *.tar.gz > SHA256SUMS
+      - name: Create release manifest
+        working-directory: dist
+        env:
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files='[]'
+          for f in *.tar.gz; do
+            platform=${f#quikcast-}; platform=${platform%.tar.gz}
+            files=$(jq -c --arg name "$f" --arg platform "$platform" \
+              --arg sha256 "$(sha256sum "$f" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$f")" \
+              '. + [{name: $name, platform: $platform, size: $size, sha256: $sha256}]' <<<"$files")
+          done
+          jq -n --arg version "$VERSION" --arg commit "$GITHUB_SHA" \
+            --argjson prerelease "$PRERELEASE" --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run "https://github.com/$REPO/actions/runs/$GITHUB_RUN_ID" --argjson files "$files" \
+            '{version: $version, commit: $commit, prerelease: $prerelease, built_at: $built_at, workflow_run: $run, files: $files}' \
+            > manifest.json
+          cat manifest.json
       - name: Upload to Cloudflare R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -145,7 +166,7 @@ jobs:
           set -euo pipefail
           # Objects land at quikcast/releases/<version>/<file>; reruns overwrite them.
           aws s3 cp dist/ "s3://$R2_BUCKET/quikcast/releases/$VERSION/" \
-            --recursive --exclude '*' --include '*.tar.gz' --include 'SHA256SUMS' \
+            --recursive --exclude '*' --include '*.tar.gz' --include 'SHA256SUMS' --include 'manifest.json' \
             --endpoint-url "$R2_ENDPOINT"
       - name: Publish binaries
         env:
@@ -182,7 +203,7 @@ jobs:
               --title "Quikcast $RELEASE_TAG" \
               --notes-file release-notes.md --draft --latest=false
           fi
-          gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS dist/manifest.json --clobber
           if [ "$PRERELEASE" = true ]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
           else
