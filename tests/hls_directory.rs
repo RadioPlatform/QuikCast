@@ -435,6 +435,69 @@ async fn directory_streams_are_listed_with_listener_counts() -> Result {
 }
 
 #[tokio::test]
+async fn listener_sessions_are_reported_per_client_with_forwarded_address_and_country() -> Result {
+    let scratch = populated()?;
+    let mut config = config(&scratch.root());
+    config.trusted_proxies.ips = vec!["127.0.0.1".into()];
+    let server = Harness::start(config).await?;
+    assert_eq!(
+        server.api("/api/hls/radio/listeners").await?.json()?,
+        serde_json::json!([])
+    );
+
+    let forwarded = "X-Forwarded-For: 8.8.8.8\r\nUser-Agent: TestPlayer/1.0\r\n";
+    server.get("/hls/radio/master.m3u8", forwarded).await?;
+    server.get("/hls/radio/radio_0.ts", forwarded).await?;
+    server.get("/hls/radio/radio_0.ts", forwarded).await?;
+    // Failed requests and a different client without a proxy header.
+    server.get("/hls/radio/missing.ts", forwarded).await?;
+    server
+        .get("/hls/radio/master.m3u8", "User-Agent: Direct/2\r\n")
+        .await?;
+
+    let reply = server.api("/api/hls/radio/listeners").await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("content-type"), Some("application/json"));
+    let sessions = reply.json()?;
+    let sessions = sessions.as_array().ok_or("array")?;
+    assert_eq!(sessions.len(), 2);
+    let remote = sessions
+        .iter()
+        .find(|s| s["ip"] == "8.8.8.8")
+        .ok_or("forwarded client")?;
+    assert_eq!(remote["user_agent"], "TestPlayer/1.0");
+    assert_eq!(remote["country"], "US");
+    assert_eq!(remote["playlist_requests"], 1);
+    assert_eq!(remote["segment_requests"], 2);
+    assert_eq!(
+        remote["bytes_served"],
+        (PLAYLIST.len() + 2 * SEGMENT.len()) as u64
+    );
+    assert_eq!(remote["id"].as_str().ok_or("id")?.len(), 16);
+    assert!(remote["first_seen"].as_u64().ok_or("first_seen")? > 1_600_000_000);
+    assert!(remote["last_seen"].as_u64() >= remote["first_seen"].as_u64());
+    assert!(remote["duration_seconds"].as_u64().ok_or("duration")? <= 2);
+    let direct = sessions
+        .iter()
+        .find(|s| s["ip"] == "127.0.0.1")
+        .ok_or("direct client")?;
+    assert_eq!(direct["country"], serde_json::Value::Null);
+    assert_ne!(direct["id"], remote["id"]);
+
+    let info = server.api("/api/hls/radio").await?.json()?;
+    assert_eq!(info["active_sessions"], 2);
+    assert_eq!(info["session_timeout_seconds"], 30);
+    assert_eq!(server.api("/api/hls/absent/listeners").await?.status, 404);
+    assert_eq!(
+        server.api("/api/hls/radio/listeners?x=1").await?.status,
+        400
+    );
+    let denied = request(server.admin, "GET", "/api/hls/radio/listeners", "").await?;
+    assert_eq!(denied.status, 401);
+    server.stop().await
+}
+
+#[tokio::test]
 async fn directory_only_config_disables_ingest_and_still_enforces_access() -> Result {
     let scratch = populated()?;
     let mut config = config(&scratch.root());
@@ -579,6 +642,14 @@ mod configuration {
         assert!(
             window.contains("directory_listener_window_secs"),
             "{window}"
+        );
+        let timeout = error(
+            &root,
+            "[hls]\ndirectory = \"hls\"\ndirectory_session_timeout_secs = 4\n",
+        )?;
+        assert!(
+            timeout.contains("directory_session_timeout_secs"),
+            "{timeout}"
         );
         let both = error(
             &root,

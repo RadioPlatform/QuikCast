@@ -12,5 +12,5 @@ pub use config::HlsConfig;
 pub(super) use config::PLAYLIST_CAP;
 pub(crate) use store::Hls;
 
-pub(crate) use directory::DirectoryStreamInfo;
+pub(crate) use directory::{DirectoryStreamInfo, SessionInfo};
 pub(crate) use store::OperationalSummary;

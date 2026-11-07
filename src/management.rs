@@ -394,7 +394,7 @@ pub(crate) fn dispatch(
         return listener_endpoint(head, runtime, &params, id);
     }
     if head.path == "/api/hls" || head.path.starts_with("/api/hls/") {
-        return hls_endpoint(head, runtime, &params);
+        return hls_endpoint(head, runtime, config, &params);
     }
     Ok(failure(
         StatusCode::NOT_FOUND,
@@ -784,6 +784,7 @@ fn listener_endpoint(
 fn hls_endpoint(
     head: &Head,
     runtime: &Runtime,
+    config: &crate::reload::Snapshot,
     params: &[(String, String)],
 ) -> Result<Response<HttpBody>, Error> {
     if head.method != Method::GET {
@@ -822,6 +823,13 @@ fn hls_endpoint(
             },
             other => Ok(json(StatusCode::OK, &other?)),
         },
+        [stream, "listeners"] => {
+            let mut sessions = hls.directory_sessions(stream).ok_or(Error::NotFound)?;
+            for session in &mut sessions {
+                session.country = config.access.country_code(session.ip);
+            }
+            Ok(json(StatusCode::OK, &sessions))
+        }
         [stream, "renditions"] => Ok(json(StatusCode::OK, &hls.operational_renditions(stream)?)),
         [stream, "renditions", rendition] => Ok(json(
             StatusCode::OK,

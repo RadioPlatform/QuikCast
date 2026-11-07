@@ -235,7 +235,14 @@ impl Hls {
             )
             && let Some(stream) = head.path.split('/').nth(2)
         {
-            directory.record(stream, head.connection.client_ip, kind);
+            let user_agent = head.connection.user_agent.as_deref();
+            let bytes = response
+                .headers()
+                .get(http::header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0);
+            directory.record(stream, head.connection.client_ip, user_agent, kind, bytes);
         }
         Ok(response)
     }

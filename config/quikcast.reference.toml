@@ -225,6 +225,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # max_uploads = 4
 # rendition_budget = 134217728
 # allocation_budget = 536870912
+# directory = "/var/lib/radio/hls"            # serve HLS written by an external muxer
+# directory_listener_window_secs = 60        # window for unique-IP active_listeners
+# directory_session_timeout_secs = 30        # window for GET /api/hls/STREAM/listeners sessions
 # Signed-URL protection per HLS stream (up to 64; key is "/hls/STREAM"):
 # [hls.listener_auth."/hls/private"]
 # type = "signed_url"

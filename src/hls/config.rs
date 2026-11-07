@@ -21,6 +21,7 @@ pub struct HlsConfig {
     pub cors_origin: Option<String>,
     pub directory: Option<PathBuf>,
     pub directory_listener_window_secs: u64,
+    pub directory_session_timeout_secs: u64,
 }
 impl Default for HlsConfig {
     fn default() -> Self {
@@ -40,6 +41,7 @@ impl Default for HlsConfig {
             cors_origin: None,
             directory: None,
             directory_listener_window_secs: 60,
+            directory_session_timeout_secs: 30,
         }
     }
 }
@@ -119,6 +121,12 @@ impl HlsConfig {
             if !(5..=3600).contains(&self.directory_listener_window_secs) {
                 return Err(Error::validation(
                     "directory_listener_window_secs",
+                    "must be 5..=3600",
+                ));
+            }
+            if !(5..=3600).contains(&self.directory_session_timeout_secs) {
+                return Err(Error::validation(
+                    "directory_session_timeout_secs",
                     "must be 5..=3600",
                 ));
             }

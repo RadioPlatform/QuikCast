@@ -890,6 +890,12 @@ directory = "/var/lib/radio/hls"
 
 Only used with `directory`. A client IP counts as an active listener of a directory stream (`active_listeners` in `GET /api/hls`) if it fetched a playlist or segment within this many seconds.
 
+### `directory_session_timeout_secs`
+
+> **Type** `integer` · **Default** `30` · **Range** 5–3600 · **Applies** restart
+
+Only used with `directory`. A listener session of a directory stream (`GET /api/hls/{stream}/listeners`) is active if its client requested a playlist or segment within this many seconds. Longer idle sessions are dropped. At most 10,000 sessions are kept per stream; the least recently active are evicted first.
+
 ### `cors_origin`
 
 > **Type** `string` · **Default** none (CORS off) · **Max length** 256 bytes

@@ -16,8 +16,8 @@ use std::{
     io::Read,
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, RwLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Largest file served from a directory.
@@ -26,6 +26,9 @@ pub(super) const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 4;
 const MAX_CONCURRENT_READS: usize = 16;
 const MAX_CLIENTS_PER_STREAM: usize = 65_536;
+/// Listener sessions kept per stream; the least recently active are evicted first.
+const MAX_SESSIONS_PER_STREAM: usize = 10_000;
+const MAX_USER_AGENT_BYTES: usize = 256;
 const PLAYLIST_MIME: &str = "application/vnd.apple.mpegurl";
 
 pub(super) struct Loaded {
@@ -66,18 +69,44 @@ pub(super) fn path_ok(parts: &[&str]) -> bool {
         && parts.last().is_some_and(|name| content(name).is_some())
 }
 
-#[derive(Default)]
-struct StreamStats {
-    clients: HashMap<IpAddr, Instant>,
+/// One HLS client, identified by a hash of its address and user agent.
+struct Session {
+    ip: IpAddr,
+    user_agent: Option<Box<str>>,
+    first: Instant,
+    last: Instant,
     playlist_requests: u64,
     segment_requests: u64,
+    bytes: u64,
+}
+
+struct StreamStats {
+    clients: HashMap<IpAddr, Instant>,
+    sessions: HashMap<u64, Session>,
+    swept: Instant,
+    playlist_requests: u64,
+    segment_requests: u64,
+}
+impl StreamStats {
+    fn new(now: Instant) -> Self {
+        Self {
+            clients: HashMap::new(),
+            sessions: HashMap::new(),
+            swept: now,
+            playlist_requests: 0,
+            segment_requests: 0,
+        }
+    }
 }
 
 pub(super) struct Directory {
     root: PathBuf,
     window: Duration,
+    session_timeout: Duration,
     reads: Arc<tokio::sync::Semaphore>,
-    stats: Mutex<HashMap<String, StreamStats>>,
+    /// The outer lock is only written when a stream is first seen; requests take the
+    /// read lock and then contend only on their own stream.
+    stats: RwLock<HashMap<String, Arc<Mutex<StreamStats>>>>,
 }
 
 #[derive(serde::Serialize)]
@@ -89,18 +118,63 @@ pub(crate) struct DirectoryStreamInfo {
     pub retained_bytes: u64,
     pub active_listeners: usize,
     pub listener_window_seconds: u64,
+    pub active_sessions: usize,
+    pub session_timeout_seconds: u64,
     pub playlist_requests: u64,
     pub segment_requests: u64,
 }
 
+/// One active HLS listener session of a directory stream.
+#[derive(serde::Serialize)]
+pub(crate) struct SessionInfo {
+    pub id: String,
+    pub ip: IpAddr,
+    pub user_agent: Option<String>,
+    /// ISO 3166-1 alpha-2 code; filled in by the caller, `None` when unknown.
+    pub country: Option<String>,
+    pub first_seen: u64,
+    pub last_seen: u64,
+    pub duration_seconds: u64,
+    pub playlist_requests: u64,
+    pub segment_requests: u64,
+    pub bytes_served: u64,
+}
+
+fn session_key(ip: IpAddr, user_agent: Option<&str>) -> u64 {
+    let mut hash = Sha256::new();
+    match ip {
+        IpAddr::V4(ip) => hash.update(ip.octets()),
+        IpAddr::V6(ip) => hash.update(ip.octets()),
+    }
+    hash.update([0]);
+    hash.update(user_agent.unwrap_or("").as_bytes());
+    let digest = hash.finalize();
+    u64::from_be_bytes([
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+    ])
+}
+
+fn truncated(user_agent: &str) -> &str {
+    let mut end = user_agent.len().min(MAX_USER_AGENT_BYTES);
+    while !user_agent.is_char_boundary(end) {
+        end -= 1;
+    }
+    &user_agent[..end]
+}
+
 impl Directory {
-    pub(super) fn new(root: PathBuf, window_secs: u64) -> Self {
+    pub(super) fn new(root: PathBuf, window_secs: u64, session_timeout_secs: u64) -> Self {
         Self {
             root,
             window: Duration::from_secs(window_secs),
+            session_timeout: Duration::from_secs(session_timeout_secs),
             reads: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_READS)),
-            stats: Mutex::new(HashMap::new()),
+            stats: RwLock::new(HashMap::new()),
         }
+    }
+
+    fn stream_stats(&self, stream: &str) -> Option<Arc<Mutex<StreamStats>>> {
+        self.stats.read().ok()?.get(stream).cloned()
     }
 
     pub(super) async fn load(&self, stream: &str, rel: &[&str]) -> Result<Loaded, Error> {
@@ -128,27 +202,132 @@ impl Directory {
         .map_err(|_| Error::StateUnavailable)?
     }
 
-    /// Remember a served request so the stream shows its recent unique clients.
-    pub(super) fn record(&self, stream: &str, client: Option<IpAddr>, kind: Kind) {
-        let Ok(mut stats) = self.stats.lock() else {
+    /// Remember a served request so the stream shows its recent unique clients and
+    /// per-client sessions. `bytes` is the response body length.
+    pub(super) fn record(
+        &self,
+        stream: &str,
+        client: Option<IpAddr>,
+        user_agent: Option<&str>,
+        kind: Kind,
+        bytes: u64,
+    ) {
+        let existing = self.stream_stats(stream);
+        let entry = match existing {
+            Some(entry) => entry,
+            None => {
+                let Ok(mut all) = self.stats.write() else {
+                    return;
+                };
+                all.entry(stream.to_owned())
+                    .or_insert_with(|| Arc::new(Mutex::new(StreamStats::new(Instant::now()))))
+                    .clone()
+            }
+        };
+        // Hash before taking the lock.
+        let key = client.map(|ip| (ip, session_key(ip, user_agent)));
+        let Ok(mut entry) = entry.lock() else {
             return;
         };
         let now = Instant::now();
-        let entry = stats.entry(stream.to_owned()).or_default();
-        match kind {
-            Kind::Playlist => entry.playlist_requests += 1,
-            Kind::MediaSegment | Kind::Initialization => entry.segment_requests += 1,
+        let playlist = kind == Kind::Playlist;
+        if playlist {
+            entry.playlist_requests += 1;
+        } else {
+            entry.segment_requests += 1;
         }
-        if let Some(ip) = client {
-            if entry.clients.len() >= MAX_CLIENTS_PER_STREAM {
+        let Some((ip, key)) = key else {
+            return;
+        };
+        if entry.clients.len() >= MAX_CLIENTS_PER_STREAM {
+            entry
+                .clients
+                .retain(|_, seen| now.duration_since(*seen) < self.window);
+        }
+        if entry.clients.len() < MAX_CLIENTS_PER_STREAM || entry.clients.contains_key(&ip) {
+            entry.clients.insert(ip, now);
+        }
+        if now.duration_since(entry.swept) >= self.session_timeout {
+            let timeout = self.session_timeout;
+            entry
+                .sessions
+                .retain(|_, s| now.duration_since(s.last) < timeout);
+            entry.swept = now;
+        }
+        if !entry.sessions.contains_key(&key) {
+            if entry.sessions.len() >= MAX_SESSIONS_PER_STREAM {
+                let timeout = self.session_timeout;
                 entry
-                    .clients
-                    .retain(|_, seen| now.duration_since(*seen) < self.window);
+                    .sessions
+                    .retain(|_, s| now.duration_since(s.last) < timeout);
+                if entry.sessions.len() >= MAX_SESSIONS_PER_STREAM {
+                    // Still full of live sessions: drop the least recently active 1/16
+                    // at once so a flood does not rescan on every request.
+                    let mut order: Vec<(Instant, u64)> =
+                        entry.sessions.iter().map(|(k, s)| (s.last, *k)).collect();
+                    let drop = MAX_SESSIONS_PER_STREAM / 16;
+                    order.select_nth_unstable(drop);
+                    for (_, evicted) in &order[..drop] {
+                        entry.sessions.remove(evicted);
+                    }
+                }
             }
-            if entry.clients.len() < MAX_CLIENTS_PER_STREAM || entry.clients.contains_key(&ip) {
-                entry.clients.insert(ip, now);
-            }
+            entry.sessions.insert(
+                key,
+                Session {
+                    ip,
+                    user_agent: user_agent.map(|ua| truncated(ua).into()),
+                    first: now,
+                    last: now,
+                    playlist_requests: 0,
+                    segment_requests: 0,
+                    bytes: 0,
+                },
+            );
         }
+        if let Some(session) = entry.sessions.get_mut(&key) {
+            session.last = now;
+            if playlist {
+                session.playlist_requests += 1;
+            } else {
+                session.segment_requests += 1;
+            }
+            session.bytes = session.bytes.saturating_add(bytes);
+        }
+    }
+
+    /// Sessions of `stream` active within the session timeout, most recent first.
+    pub(crate) fn sessions(&self, stream: &str) -> Vec<SessionInfo> {
+        let Some(entry) = self.stream_stats(stream) else {
+            return Vec::new();
+        };
+        let Ok(entry) = entry.lock() else {
+            return Vec::new();
+        };
+        let now = Instant::now();
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let at = |instant: Instant| unix.saturating_sub(now.duration_since(instant).as_secs());
+        let mut items: Vec<_> = entry
+            .sessions
+            .iter()
+            .filter(|(_, s)| now.duration_since(s.last) < self.session_timeout)
+            .map(|(key, s)| SessionInfo {
+                id: format!("{key:016x}"),
+                ip: s.ip,
+                user_agent: s.user_agent.as_deref().map(str::to_owned),
+                country: None,
+                first_seen: at(s.first),
+                last_seen: at(s.last),
+                duration_seconds: s.last.duration_since(s.first).as_secs(),
+                playlist_requests: s.playlist_requests,
+                segment_requests: s.segment_requests,
+                bytes_served: s.bytes,
+            })
+            .collect();
+        items.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then_with(|| a.id.cmp(&b.id)));
+        items
     }
 
     pub(crate) fn streams(&self) -> Vec<DirectoryStreamInfo> {
@@ -186,8 +365,9 @@ impl Directory {
         let (mut playlists, mut bytes) = (0, 0);
         scan(&path, 1, &mut playlists, &mut bytes);
         let now = Instant::now();
-        let stats = self.stats.lock().ok()?;
-        let entry = stats.get(name);
+        let stats = self.stream_stats(name);
+        let entry = stats.as_ref().and_then(|e| e.lock().ok());
+        let entry = entry.as_deref();
         Some(DirectoryStreamInfo {
             name: name.to_owned(),
             source: "directory",
@@ -201,6 +381,13 @@ impl Directory {
                     .count()
             }),
             listener_window_seconds: self.window.as_secs(),
+            active_sessions: entry.map_or(0, |e| {
+                e.sessions
+                    .values()
+                    .filter(|s| now.duration_since(s.last) < self.session_timeout)
+                    .count()
+            }),
+            session_timeout_seconds: self.session_timeout.as_secs(),
             playlist_requests: entry.map_or(0, |e| e.playlist_requests),
             segment_requests: entry.map_or(0, |e| e.segment_requests),
         })
@@ -308,6 +495,76 @@ fn read(root: &Path, stream: &str, rel: &[String]) -> Result<Loaded, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn directory(timeout_secs: u64) -> Directory {
+        Directory::new(PathBuf::from("."), 60, timeout_secs)
+    }
+
+    #[test]
+    fn sessions_are_keyed_by_address_and_user_agent_and_count_traffic()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = directory(30);
+        let a: IpAddr = [203, 0, 113, 1].into();
+        let b: IpAddr = [203, 0, 113, 2].into();
+        directory.record("s", Some(a), Some("player/1"), Kind::Playlist, 100);
+        directory.record("s", Some(a), Some("player/1"), Kind::MediaSegment, 900);
+        directory.record("s", Some(a), Some("other/2"), Kind::Playlist, 10);
+        directory.record("s", Some(b), None, Kind::Initialization, 5);
+        directory.record("s", None, Some("anon"), Kind::Playlist, 1);
+        let sessions = directory.sessions("s");
+        assert_eq!(sessions.len(), 3);
+        let main = sessions
+            .iter()
+            .find(|s| s.ip == a && s.user_agent.as_deref() == Some("player/1"))
+            .ok_or("session")?;
+        assert_eq!(main.id.len(), 16);
+        assert_eq!(main.playlist_requests, 1);
+        assert_eq!(main.segment_requests, 1);
+        assert_eq!(main.bytes_served, 1000);
+        assert_eq!(main.first_seen, main.last_seen);
+        assert_eq!(main.duration_seconds, 0);
+        assert_eq!(
+            session_key(a, Some("player/1")),
+            session_key(a, Some("player/1"))
+        );
+        assert_ne!(session_key(a, Some("player/1")), session_key(a, None));
+        assert!(directory.sessions("missing").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_sessions_expire() {
+        let directory = directory(1);
+        let ip: IpAddr = [203, 0, 113, 1].into();
+        directory.record("s", Some(ip), None, Kind::Playlist, 1);
+        assert_eq!(directory.sessions("s").len(), 1);
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(directory.sessions("s").is_empty());
+        directory.record("s", Some(ip), None, Kind::Playlist, 1);
+        assert_eq!(directory.sessions("s").len(), 1);
+    }
+
+    #[test]
+    fn sessions_are_bounded_and_evict_the_oldest() {
+        let directory = directory(3600);
+        let address = |n: u32| IpAddr::from(n.to_be_bytes());
+        for n in 0..MAX_SESSIONS_PER_STREAM as u32 + 50 {
+            directory.record("s", Some(address(n)), None, Kind::Playlist, 1);
+        }
+        let sessions = directory.sessions("s");
+        assert!(sessions.len() <= MAX_SESSIONS_PER_STREAM);
+        assert!(sessions.len() > MAX_SESSIONS_PER_STREAM / 2);
+        let newest = address(MAX_SESSIONS_PER_STREAM as u32 + 49);
+        assert!(sessions.iter().any(|s| s.ip == newest));
+        assert!(!sessions.iter().any(|s| s.ip == address(0)));
+    }
+
+    #[test]
+    fn user_agents_are_truncated_on_a_character_boundary() {
+        let long = "é".repeat(MAX_USER_AGENT_BYTES);
+        assert!(truncated(&long).len() <= MAX_USER_AGENT_BYTES);
+        assert!(long.starts_with(truncated(&long)));
+    }
 
     #[test]
     fn only_hls_extensions_have_a_content_type() {

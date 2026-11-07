@@ -136,10 +136,11 @@ HLS has no connection to count, so Quikcast reports **unique client IPs** that f
 ```json
 {"name": "radio", "source": "directory", "state": "active", "playlist_count": 2,
  "retained_bytes": 481920, "active_listeners": 12, "listener_window_seconds": 60,
+ "active_sessions": 14, "session_timeout_seconds": 30,
  "playlist_requests": 5231, "segment_requests": 5198}
 ```
 
-`GET /api/hls/radio` returns the same object for one stream. Counts reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address rather than the proxy's.
+`GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the individual listener sessions (a client address plus user agent that was active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). Counts and sessions reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address rather than the proxy's.
 
 ## Supported formats
 

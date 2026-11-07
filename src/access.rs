@@ -375,6 +375,14 @@ impl Access {
             Err(_) => Country::LookupError,
         }
     }
+    /// ISO 3166-1 alpha-2 code for `ip` from the same database as `countries_deny`;
+    /// `None` for local addresses, unknown addresses and lookup errors.
+    pub(crate) fn country_code(&self, ip: IpAddr) -> Option<String> {
+        match self.lookup(ip) {
+            Country::Found(code) => Some(String::from_utf8_lossy(&code).into_owned()),
+            _ => None,
+        }
+    }
     pub(crate) fn evaluate(
         &self,
         ip: IpAddr,

@@ -156,7 +156,11 @@ impl Hls {
             _charge: None,
         });
         let directory = config.directory.clone().map(|root| {
-            super::directory::Directory::new(root, config.directory_listener_window_secs)
+            super::directory::Directory::new(
+                root,
+                config.directory_listener_window_secs,
+                config.directory_session_timeout_secs,
+            )
         });
         Ok(Self {
             directory,
@@ -1591,6 +1595,13 @@ impl Hls {
     }
     pub(crate) fn directory_stream(&self, name: &str) -> Option<super::DirectoryStreamInfo> {
         self.directory.as_ref()?.stream_by_name(name)
+    }
+    /// Active listener sessions of a directory stream; `None` when no directory stream
+    /// has that name.
+    pub(crate) fn directory_sessions(&self, name: &str) -> Option<Vec<super::SessionInfo>> {
+        let directory = self.directory.as_ref()?;
+        directory.stream_by_name(name)?;
+        Some(directory.sessions(name))
     }
     pub(crate) fn operational_stream(&self, name: &str) -> Result<StreamInfo, Error> {
         self.stream(name, None)?.operational(name)

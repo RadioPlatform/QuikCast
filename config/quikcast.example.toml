@@ -83,6 +83,8 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 # username = "hls"
 # secret_file = "secrets/hls-ingest"
 # cors_origin = "https://player.example" # Omit to disable CORS.
+# directory = "/var/lib/radio/hls"       # Serve HLS files written by another program.
+# directory_session_timeout_secs = 30    # Listener sessions in GET /api/hls/STREAM/listeners.
 
 # Capacity limits. These are the defaults; uncomment only what you change.
 # [limits]
