@@ -1446,7 +1446,7 @@ public_url = "https://radio.example.com"
 
 #### Dark mode
 
-The **theme** button above Log out cycles **Auto**, **Light** and **Dark**. Auto follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
+The **theme** icon above Log out (and in the corner of the public status page) cycles between automatic, light and dark. Automatic follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
 
 ### Public status page
 
@@ -1459,7 +1459,7 @@ mode = "public"
 public_mounts = ["/radio.mp3"]
 ```
 
-It shows the station state, uptime and listener count, and lists only the mounts you name in `public_mounts`. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as unavailable), so only list mounts you are happy to disclose.
+It lists only the mounts you name in `public_mounts`: a green dot for a live stream with its codec and listener count, and a hollow dot for one that is offline. A notice appears at the top only if the server is draining or shutting down. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as offline), so only list mounts you are happy to disclose.
 
 `/ui/status` returns the same information as JSON in either mode, without signing in. This is useful for a status widget on your website.
 

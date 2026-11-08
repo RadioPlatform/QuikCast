@@ -23,7 +23,11 @@ const expanded = new Set();
 let facts = { public_url: null, listen_port: 0, tls: false };
 let historyMinutes = 60;
 const historyCache = new Map();
-const THEMES = { auto: "Auto theme", light: "Light theme", dark: "Dark theme" };
+const THEMES = {
+  auto: "Theme: automatic",
+  light: "Theme: light",
+  dark: "Theme: dark",
+};
 const THEME_KEY = "quikcast-theme";
 let theme = "auto";
 
@@ -47,9 +51,10 @@ function applyTheme(next) {
   }
   const label = document.querySelector("#theme-label");
   if (label) label.textContent = THEMES[theme];
-  document
-    .querySelector("#theme")
-    ?.setAttribute("aria-label", THEMES[theme] + ". Activate to change.");
+  const toggle = document.querySelector("#theme");
+  toggle?.setAttribute("aria-label", THEMES[theme] + ". Activate to change.");
+  toggle?.setAttribute("title", THEMES[theme]);
+  toggle?.setAttribute("data-mode", theme);
 }
 function cycleTheme() {
   const order = ["auto", "light", "dark"];
@@ -127,20 +132,83 @@ function duration(ms) {
   const minutes = (seconds / 60n) % 60n;
   return (days ? days + "d " : "") + hours + "h " + minutes + "m";
 }
+const ACRONYMS = {
+  ip: "IP",
+  geoip: "GeoIP",
+  hls: "HLS",
+  id: "ID",
+  url: "URL",
+  tls: "TLS",
+  ui: "UI",
+  acl: "ACL",
+  api: "API",
+};
+function humanLabel(path) {
+  const words = path.replaceAll("_", " ").split(" ").filter(Boolean);
+  const text = words.map((w) => ACRONYMS[w.toLowerCase()] || w).join(" ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+function chips(items) {
+  const list = element("ul", undefined, "chips");
+  for (const item of items) list.append(element("li", value(item)));
+  return list;
+}
 function kv(data) {
   const node = element("dl", undefined, "facts");
-  function visit(object, prefix = "") {
-    for (const [key, v] of Object.entries(object)) {
-      const label = prefix + key.replaceAll("_", " ");
-      if (v && typeof v === "object" && !(v instanceof Node)) {
-        visit(v, label + " · ");
-      } else {
-        const row = element("div", undefined, "fact");
-        const dd = element("dd");
-        dd.append(v instanceof Node ? v : document.createTextNode(value(v)));
-        row.append(element("dt", label), dd);
-        node.append(row);
-      }
+  function addFact(label, v) {
+    const row = element("div", undefined, "fact");
+    const dd = element("dd");
+    dd.append(v instanceof Node ? v : document.createTextNode(value(v)));
+    row.append(element("dt", label), dd);
+    node.append(row);
+  }
+  function visit(object) {
+    // Plain facts first, then nested groups, so a fact never reads as part of
+    // the group heading above it.
+    const isGroup = ([, v]) =>
+      v &&
+      typeof v === "object" &&
+      !(v instanceof Node) &&
+      !Array.isArray(v) &&
+      Object.keys(v).length > 0;
+    const entries = Object.entries(object);
+    for (const [key, v] of [
+      ...entries.filter((entry) => !isGroup(entry)),
+      ...entries.filter(isGroup),
+    ]) {
+      const isTime = /_at$/.test(key);
+      const isSpan = /_ms$/.test(key);
+      const label = humanLabel(isSpan ? key.replace(/_ms$/, "") : key);
+      const primitiveList =
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => item === null || typeof item !== "object");
+      if (primitiveList) {
+        addFact(label, chips(v));
+      } else if (
+        v &&
+        typeof v === "object" &&
+        !(v instanceof Node) &&
+        Object.keys(v).length === 0
+      ) {
+        addFact(label, "None");
+      } else if (isGroup([key, v])) {
+        node.append(element("div", label, "fact-group"));
+        visit(v);
+      } else if (isTime && v !== null && v !== undefined && Number(v) > 1e11) {
+        const when = element("span", new Date(Number(v)).toLocaleString());
+        when.title = value(v) + " ms since epoch";
+        addFact(label, when);
+      } else if (
+        isSpan &&
+        v !== null &&
+        v !== undefined &&
+        /^\d+$/.test(String(v))
+      ) {
+        const span = element("span", age(v));
+        span.title = value(v) + " ms";
+        addFact(label, span);
+      } else addFact(label, v);
     }
   }
   visit(data);
@@ -517,17 +585,9 @@ function nowPlaying(mount) {
   const title = mount?.source?.track?.title;
   return typeof title === "string" && title.trim() ? title : "";
 }
-function stationLine(mount) {
-  const meta = mount?.source?.source_metadata || {};
-  const bitrate = meta.declared_bitrate_kbps;
-  return [
-    meta.name,
-    meta.genre,
-    bitrate ? bitrate + " kbit/s" : "",
-    mount?.source?.codec,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function stationName(mount) {
+  const name = mount?.source?.source_metadata?.name;
+  return typeof name === "string" ? name.trim() : "";
 }
 
 // ---- listen links and the test player ----------------------------------
@@ -646,8 +706,6 @@ function rangeLabel(minutes) {
   if (minutes === 60) return "hour";
   return minutes >= 60 ? minutes / 60 + " hours" : minutes + " minutes";
 }
-const agoLabel = (minutes) =>
-  (minutes === 60 ? "1 hour" : rangeLabel(minutes)) + " ago";
 async function history(mount) {
   const key = (mount || "") + "|" + historyMinutes;
   const hit = historyCache.get(key);
@@ -727,7 +785,7 @@ function historyChart(data) {
       bar.title =
         bucket.value +
         (bucket.value === 1 ? " listener" : " listeners") +
-        " · " +
+        " at " +
         clock(bucket.at);
       bars.append(bar);
     }
@@ -806,7 +864,6 @@ function onAirPanel(mounts) {
         title || "No track title",
         "on-air-title" + (title ? "" : " muted"),
       ),
-      element("div", stationLine(m), "on-air-meta"),
     );
     item.append(
       text,
@@ -830,59 +887,65 @@ async function render() {
   const view = element("div");
   if (mode === "public") {
     const s = await api("/ui/status");
-    const heading = element("div");
-    heading.append(
-      element(
-        "h1",
-        s.state === "running"
-          ? "Operational"
-          : s.state === "draining"
-            ? "Draining"
+    const running = s.state === "running";
+    const total = s.mounts.length;
+    if (!running) {
+      // Only an unusual state earns a message; "everything is fine" is the default.
+      const notice = element("section", undefined, "public-service");
+      const dot = element("span", undefined, "dot dot-warn");
+      dot.setAttribute("aria-hidden", "true");
+      notice.append(
+        dot,
+        element(
+          "h1",
+          s.state === "draining"
+            ? "Not accepting new listeners"
             : "Shutting down",
-        "status-heading " +
-          (s.state === "running" ? "status-good" : "status-warn"),
-      ),
-    );
-    const summary = element("section", undefined, "public-service");
-    summary.append(heading, element("span", "v" + s.version, "muted"));
-    view.append(summary);
-    const metrics = element("div", undefined, "metric-strip public-metrics");
-    for (const [label, count] of [
-      ["Live sources", s.active_sources],
-      ["Listeners", s.listeners],
-      ["Uptime", duration(s.uptime_ms)],
-    ]) {
-      const metric = element("div", undefined, "metric");
-      metric.append(
-        element("p", label, "metric-label"),
-        element("strong", value(count), "metric-value"),
+          "status-heading",
+        ),
       );
-      metrics.append(metric);
+      view.append(notice);
     }
-    view.append(metrics);
-    const heading2 = element("div", undefined, "section-heading");
-    heading2.append(element("h2", "Streams"));
-    view.append(heading2);
-    view.append(
-      s.mounts.length
-        ? table(
-            [
-              [
-                "Stream",
-                (m) =>
-                  stack(
-                    tech(m.mount),
-                    [m.codec, m.content_type].filter(Boolean).join(" · ") ||
-                      "No active source",
-                  ),
-              ],
-              ["Status", (m) => stateText(m.available ? "Online" : "Offline")],
-              ["Listeners", (m) => m.listeners],
-            ],
-            s.mounts,
-          )
-        : emptyState("No public streams", "No streams are shared publicly."),
-    );
+    if (!total) {
+      view.append(
+        emptyState("No public streams", "Nothing is shared here yet."),
+      );
+      return view;
+    }
+    const list = element("ul", undefined, "stream-list");
+    for (const m of s.mounts) {
+      const row = element(
+        "li",
+        undefined,
+        "stream-row" + (m.available ? "" : " is-offline"),
+      );
+      const rowDot = element(
+        "span",
+        undefined,
+        "dot " + (m.available ? "dot-good" : "dot-off"),
+      );
+      rowDot.setAttribute("aria-hidden", "true");
+      const name = element("div", undefined, "stream-id");
+      name.append(
+        tech(m.mount),
+        element(
+          "span",
+          m.available ? (m.codec || "").toUpperCase() || "Live" : "Offline",
+          "cell-secondary",
+        ),
+      );
+      row.append(
+        rowDot,
+        name,
+        element(
+          "span",
+          m.available ? m.listeners + " listening" : "",
+          "stream-count",
+        ),
+      );
+      list.append(row);
+    }
+    view.append(list);
     return view;
   }
   if (!csrf) {
@@ -900,21 +963,21 @@ async function render() {
       api("/ui/api/mounts"),
       history(""),
     ]);
-    const status = element("div", undefined, "service-status");
-    status.append(
-      (() => {
-        const state = element("div", undefined, "server-state");
-        state.append(
-          element("span", "Server", "muted"),
-          stateText(
-            s.state === "accepting" ? "Accepting connections" : s.state,
-          ),
-        );
-        return state;
-      })(),
-      element("span", "Uptime " + duration(s.uptime_ms), "muted"),
-    );
-    view.append(status);
+    if (s.state !== "accepting") {
+      // Only an unusual state earns a notice; accepting connections is the default.
+      const notice = element("div", undefined, "service-status");
+      notice.append(stateText(s.state === "draining" ? "Draining" : s.state));
+      notice.append(
+        element(
+          "span",
+          s.state === "draining"
+            ? "Not accepting new connections; existing ones finish."
+            : "The server is shutting down.",
+          "muted",
+        ),
+      );
+      view.append(notice);
+    }
     const metrics = element("div", undefined, "metric-strip");
     for (const [label, count, context] of [
       ["Live sources", s.active_sources, s.configured_mounts + " mounts"],
@@ -1017,7 +1080,7 @@ async function render() {
           m.source ? track || "No track title" : "Nothing on air",
           "now-playing-title" + (track ? "" : " is-idle"),
         ),
-        element("p", stationLine(m) || "No source connected", "muted"),
+        element("p", stationName(m) || "No source connected", "muted"),
       );
       playing.append(text);
       view.append(playing);
@@ -1139,7 +1202,7 @@ async function render() {
             [
               "Now playing",
               (m) =>
-                stack(nowPlaying(m) || "—", m.source ? stationLine(m) : ""),
+                stack(nowPlaying(m) || "—", m.source ? stationName(m) : ""),
             ],
             ["Listeners", (m) => m.active_listeners],
             ["Source age", (m) => age(m.source?.age_ms)],
@@ -1179,11 +1242,8 @@ async function render() {
             (r) =>
               stack(
                 r.current_upstream || "—",
-                "Candidate " +
-                  value(r.current_upstream_index) +
-                  " · " +
-                  r.upstream_count +
-                  " origins",
+                r.upstream_count +
+                  (r.upstream_count === 1 ? " origin" : " origins"),
               ),
           ],
           ["Connected since", (r) => r.connected_since],

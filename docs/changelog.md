@@ -1,0 +1,94 @@
+# Changelog
+
+What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
+
+## 0.2.5 (2026-11-08)
+
+**Console behind a path prefix.** When a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/ui` forwarded as `/ui`), the proxy can send `X-Forwarded-Prefix: /28000` and the console's pages, scripts, sign-in and session cookie all work under that prefix. The header is only honoured from addresses in `[trusted_proxies]`. See [Behind a path prefix](/guide/operator-console#behind-a-path-prefix).
+
+**Calmer console.**
+
+- The public status page is now just your streams: a dot for live or offline, the codec, and how many people are listening. A notice appears only if the server is draining or shutting down. The version number and the summary line are gone.
+- The theme control is an icon (automatic, light or dark) instead of a text label.
+- The Overview no longer shows an "Accepting connections" badge. A notice appears only when the server is draining or shutting down.
+- The System page and the diagnostics panels read like settings, not a data dump: proper labels, real dates, readable durations, capabilities as tags, and related facts grouped under a heading.
+- Smaller statistic cards on the Overview, and the dot-joined summary text under on-air mounts, in relay origins and in chart tooltips is gone.
+
+## 0.2.3 (2026-11-08)
+
+- **Remote management.** `[management] allow_remote = true` lets the admin listener bind a non-loopback address so another system, such as a control panel, can read stats and manage listeners over the network. It needs a management token of at least 32 bytes, can be limited with `allowed_ips`, can be served over HTTPS with `tls = true`, and throttles failed sign-ins (10 per minute per client, then `429`). Without the switch nothing changes: the admin listener still refuses non-loopback addresses.
+
+## 0.2.2 (2026-11-07)
+
+- **HLS listener sessions.** `GET /api/hls/{stream}/listeners` lists the active listeners of an HLS stream served from a directory: IP address, user agent, country, first and last seen, request counts and bytes served. `GET /api/hls` and `GET /api/hls/{stream}` now report `active_sessions` and `session_timeout_seconds`. New setting: `[hls] directory_session_timeout_secs` (default 30).
+- Release downloads now include a `manifest.json` with the size and SHA-256 checksum of each file.
+
+## 0.2.1 (2026-11-07)
+
+- Releases are built for Linux (x64 and arm64) only; macOS builds were dropped.
+- Release binaries are now published to Cloudflare R2.
+
+## 0.2.0 (2026-11-07)
+
+- Release process: releases are started by hand and the tag is only created once CI and the builds pass. No change to the server.
+
+## 0.1.2 (2026-11-07)
+
+- **Primary and replica servers.** A replica follows a primary's list of streams, and listeners are redirected from a busy primary to the replicas it announces. See [Primary and replica](/guide/replicas).
+- **`fallback_when_full`.** Overflow listeners can be sent to a mount's fallback when it reaches its limit. See [Backup streams](/guide/fallback).
+- **HLS from a directory.** Quikcast can serve HLS streams from a folder with `[hls] directory`. See [HLS for browsers and apps](/guide/hls).
+
+## 0.1.1 (2026-11-03)
+
+- Maintenance release. No change to behaviour.
+
+## 0.1.0 (2026-11-01)
+
+- **On-demand relays.** A relay can connect only while someone is listening. See [Relay another station](/guide/relays).
+- **New mount options:** `charset`, `max_listener_duration` and `intro`. An intro that does not match the live stream's format is skipped.
+- `[[mount]]` and `[[relay]]` are accepted as aliases for `[[mounts]]` and `[[relays]]`.
+
+## 0.0.9 (2026-10-31)
+
+- Console visual refinements.
+- A `.m3u` playlist is served at the bare stream URL.
+
+## 0.0.8.1 (2026-10-29)
+
+- Maintenance release.
+
+## 0.0.8 (2026-10-29)
+
+- New `[ui] session_duration` sets how long a console sign-in lasts.
+- Adding and removing `[[mounts]]` now applies on reload.
+- Windows builds were removed.
+
+## 0.0.7 (2026-10-29)
+
+- File descriptor limits are handled gracefully.
+- `.m3u`, `.pls` and `.xspf` playlists are served for mounts.
+- The default retained audio budget is now 2 GiB.
+- Added `ai.md`, a single-file configuration guide for AI agents.
+
+## 0.0.6 (2026-10-25)
+
+- **TLS, PROXY protocol and listener history.**
+- **HLS relays.**
+- Relays refuse private destinations that a public upstream points them at.
+- Docker deployment and IP list files.
+- Operator console improvements.
+
+## 0.0.5 (2026-10-13)
+
+- Relay redirects and HLS `If-Range` support.
+- Security hardening and a refreshed operator console.
+
+## 0.0.4 (2026-10-10)
+
+- Live fallback and Cloudflare proxy trust.
+- Dynamic continuous source mounts.
+- Clearer configuration error messages.
+
+## 0.0.1 to 0.0.3 (2026-10-09)
+
+The first releases: the management API with a drain lifecycle, FLAC and mount fallback, access controls, more HLS codecs, signed listener URLs, a small operator console, a bundled GeoIP database, and the build and release workflows.

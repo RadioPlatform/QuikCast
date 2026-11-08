@@ -367,25 +367,25 @@ html[data-theme="dark"] {
     margin-bottom: 24px;
   }
   .metric {
-    padding: 24px;
+    padding: 18px 20px;
     min-width: 0;
     background: var(--card);
     border-radius: 8px;
   }
   .metric-label {
-    @apply text-sm mb-3;
+    @apply text-sm mb-2;
     font-weight: 500;
     color: var(--label);
   }
   .metric-value {
-    font-size: 40px;
+    font-size: 28px;
     line-height: 1.2;
     font-weight: 600;
-    letter-spacing: -1.5px;
+    letter-spacing: -0.5px;
     font-variant-numeric: tabular-nums;
   }
   .metric .muted {
-    margin-top: 8px;
+    margin-top: 4px;
   }
   .overview-groups,
   .detail-groups {
@@ -416,6 +416,17 @@ html[data-theme="dark"] {
     @apply grid gap-4 py-3;
     grid-template-columns: minmax(0, 1fr) auto;
     font-size: 13px;
+  }
+  .fact-group {
+    margin-top: 18px;
+    padding-bottom: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--label);
+    border-bottom: 1px solid var(--line);
+  }
+  .fact-group:first-child {
+    margin-top: 0;
   }
   .fact dt {
     overflow-wrap: anywhere;
@@ -614,20 +625,83 @@ html[data-theme="dark"] {
     margin: auto;
   }
   .public-service {
-    @apply flex flex-wrap items-center justify-between gap-4;
-    margin-bottom: 30px;
-  }
-  .public-service h1 {
-    font-size: 32px;
-    margin: 12px 0 8px;
-  }
-  .status-heading {
     display: flex;
     align-items: center;
     gap: 14px;
+    margin-bottom: 8px;
   }
-  .public-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .public-service .status-heading {
+    font-size: 28px;
+    margin: 0;
+  }
+  .dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--muted);
+  }
+  .dot-good {
+    background: var(--good);
+  }
+  .dot-warn {
+    background: var(--warn);
+  }
+  .dot-off {
+    background: transparent;
+    border: 2px solid var(--muted);
+  }
+  .stream-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  .stream-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .stream-row.is-offline {
+    color: var(--muted);
+  }
+  .stream-id {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    min-width: 0;
+  }
+  .stream-id code {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .stream-count {
+    font-size: 13px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .chips li {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--neutral-bg);
+    color: var(--label);
+    font-size: 12px;
+    font-weight: 500;
   }
   .login-page {
     @apply flex items-center justify-center;
@@ -807,16 +881,30 @@ html[data-theme="dark"] {
     font-variant-numeric: tabular-nums;
   }
   .bars {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: flex-end;
     gap: 2px;
     height: 150px;
     border-bottom: 1px solid var(--chart-grid);
-    background:
-      linear-gradient(var(--chart-grid), var(--chart-grid)) 0 0 / 100% 1px
-        no-repeat,
-      linear-gradient(var(--chart-grid), var(--chart-grid)) 0 50% / 100% 1px
-        no-repeat;
+  }
+  .bars::before,
+  .bars::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--chart-grid);
+    z-index: -1;
+    pointer-events: none;
+  }
+  .bars::before {
+    top: 0;
+  }
+  .bars::after {
+    top: 50%;
   }
   .bar {
     flex: 1 1 0;
@@ -882,10 +970,6 @@ html[data-theme="dark"] {
   .on-air-title {
     font-weight: 600;
     overflow-wrap: anywhere;
-  }
-  .on-air-meta {
-    font-size: 12px;
-    color: var(--muted);
   }
   .on-air-count {
     font-variant-numeric: tabular-nums;
@@ -976,21 +1060,49 @@ html[data-theme="dark"] {
     color: var(--danger-fg);
   }
   .theme-toggle {
-    @apply flex items-center gap-3 rounded-md text-left;
-    padding: 11px 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
     color: #aeb7c7;
   }
   .theme-toggle:hover {
     background: #272f3d;
     color: #fff;
   }
+  .rail .theme-toggle {
+    width: auto;
+    justify-content: flex-start;
+    padding: 11px 14px;
+  }
+  .theme-toggle svg {
+    display: none;
+  }
+  .theme-toggle:not([data-mode]) .icon-auto,
+  .theme-toggle[data-mode="auto"] .icon-auto,
+  .theme-toggle[data-mode="light"] .icon-light,
+  .theme-toggle[data-mode="dark"] .icon-dark {
+    display: block;
+  }
   .public-header .theme-toggle {
     color: var(--muted);
-    padding: 6px 10px;
   }
   .public-header .theme-toggle:hover {
     background: var(--neutral-bg);
     color: var(--ink);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   .public-header-end {
     @apply flex items-center gap-3;
@@ -1007,7 +1119,7 @@ html[data-theme="dark"] {
   .rail .brand {
     font-size: 22px;
   }
-  .metric-strip:not(.public-metrics) {
+  .metric-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1109,18 +1221,8 @@ html[data-theme="dark"] {
   .public-main {
     padding: 32px 20px;
   }
-  .public-metrics {
-    gap: 10px;
-  }
-  .public-metrics .metric {
-    padding: 16px 12px;
-  }
-  .public-metrics .metric-value {
-    font-size: 25px;
-    letter-spacing: -0.8px;
-  }
-  .public-metrics .metric-label {
-    font-size: 11px;
+  .public-service .status-heading {
+    font-size: 22px;
   }
   .filter-count {
     width: 100%;
@@ -1129,10 +1231,6 @@ html[data-theme="dark"] {
   .chart-stats {
     grid-template-columns: 1fr;
     gap: 12px;
-  }
-  .theme-toggle {
-    padding: 4px 8px;
-    font-size: 12px;
   }
   .player {
     padding: 12px 20px;

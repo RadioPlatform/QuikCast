@@ -33,15 +33,15 @@ Sign-in cookies are marked `Secure` by default, so browsers only send them over 
 
 **Overview** shows the server at a glance:
 
-- Live sources, listeners, relays and HLS streams.
-- **On air**: every live mount with its current track title, station name and listener count.
+- Live sources, listeners, relays and HLS streams. A notice appears at the top only when the server is draining or shutting down; the normal state shows nothing.
+- **On air**: every live mount with its current track title and listener count.
 - **Listeners**: a chart of the last hour, 6 hours or 24 hours, with the 24-hour peak, new listeners and an estimate of unique listeners. The numbers come from the same in-memory [listener history](/guide/monitoring#listener-history) as the API, so they reset when Quikcast restarts.
 
 ![The Mounts page, with state, now playing, listeners and traffic for each stream](/images/console-mounts.png)
 
 **Mounts** lists every stream with its status, **now playing** title, listener count, traffic and fallback. Each row has **Copy URL** and **Play** buttons. Open a mount for its detail page:
 
-- **Now playing**: the track title and the station's name, genre and bitrate as the encoder sent them.
+- **Now playing**: the track title and the station's name, as the encoder sent them.
 - **Listen**: the stream address, a **Copy URL** button and a **Play** button.
 - A **listener chart** for that mount alone.
 - Source, delivery and capacity details, and a **Disconnect source** action.
@@ -77,9 +77,9 @@ public_url = "https://radio.example.com"
 
 If a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/ui` forwarded as `/ui`), it should send `X-Forwarded-Prefix: /28000`. See [HTTPS and proxies](/guide/https-and-proxies). The header is only honoured from addresses in `[trusted_proxies]`.
 
-### Dark mode
+### Light and dark theme
 
-The **theme** button above Log out cycles **Auto**, **Light** and **Dark**. Auto follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
+The **theme** icon above Log out (and in the corner of the public status page) cycles between automatic, light and dark: a half-filled circle, a sun and a moon. Automatic follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
 
 ## Public status page
 
@@ -92,9 +92,11 @@ mode = "public"
 public_mounts = ["/radio.mp3"]
 ```
 
-It shows the station state, uptime and listener count, and lists only the mounts you name in `public_mounts`. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as unavailable), so only list mounts you are happy to disclose.
+![The public status page: one row per public stream, with a dot for live or offline, the codec and how many people are listening](/images/public-status.png)
 
-`/ui/status` returns the same information as JSON in either mode, without signing in. This is useful for a status widget on your website.
+It lists only the mounts you name in `public_mounts`: a green dot for a live stream with its codec and listener count, and a hollow dot for one that is offline. A notice appears at the top only if the server is draining or shutting down. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as offline), so only list mounts you are happy to disclose.
+
+`/ui/status` returns the server state, uptime, listener count and the same stream list as JSON in either mode, without signing in. This is useful for a status widget on your website.
 
 ## Sign-in protection
 

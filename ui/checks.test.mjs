@@ -521,16 +521,13 @@ test("now playing text prefers the track title and describes the station", () =>
     },
   };
   assert.equal(h.context.nowPlaying(mount), "  Artist - Song  ");
-  assert.equal(
-    h.context.stationLine(mount),
-    "Night Radio · Jazz · 128 kbit/s · aac-adts",
-  );
+  assert.equal(h.context.stationName(mount), "Night Radio");
   assert.equal(
     h.context.nowPlaying({ source: { track: { title: "   " } } }),
     "",
   );
   assert.equal(h.context.nowPlaying({ source: null }), "");
-  assert.equal(h.context.stationLine({ source: null }), "");
+  assert.equal(h.context.stationName({ source: null }), "");
 });
 test("theme choice applies to the page, persists, and survives blocked storage", () => {
   const h = harness("private");
@@ -698,10 +695,8 @@ test("mount detail shows now playing, a copyable listen URL and a test player", 
   const content = h.nodes["#content"];
   assert.match(content.textContent, /Now playing/);
   assert.match(content.textContent, /Aphex Twin - Xtal/);
-  assert.match(
-    content.textContent,
-    /Night Radio · Ambient · 192 kbit\/s · mp3/,
-  );
+  assert.match(content.textContent, /Night Radio/);
+  assert.doesNotMatch(content.textContent, / · /);
   assert.match(
     content.textContent,
     /Using the public address from the server configuration/,
