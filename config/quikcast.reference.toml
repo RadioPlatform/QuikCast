@@ -19,7 +19,7 @@
 # Listeners and logging                                       (restart)
 # ---------------------------------------------------------------------------
 listen = "127.0.0.1:8000"       # Public: listeners, encoders, HLS. Use 0.0.0.0:8000 in Docker.
-admin_listen = "127.0.0.1:9090" # Health, metrics, management API. MUST be loopback.
+admin_listen = "127.0.0.1:9090" # Health, metrics, management API. Loopback unless [management] allow_remote = true.
 log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Unix only.
 
 # ---------------------------------------------------------------------------
@@ -45,6 +45,13 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # [management]
 # token_file = "secrets/management-token" # exactly ONE of token_file / token
 # token = "inline-machine-secret"         # prefer token_file
+# Remote management (e.g. a hosting panel on another host). Default: off.
+# allow_remote = false  # true: admin_listen may bind a non-loopback address, e.g. "0.0.0.0:8001".
+#                       # RESTART to change. Requires a >= 32-byte token; failed auths are throttled
+#                       # per client (10 per 60 s -> 429). /health and /metrics on that port stay open.
+# allowed_ips = []      # (reload) peer IP/CIDR allow-list, e.g. ["203.0.113.10"]; empty = any peer with the token
+# tls = false           # (reload) serve the admin listener over TLS with the top-level [tls] certificate.
+#                       # Without TLS the token travels in clear text: use a TLS proxy, VPN or firewall.
 
 # ---------------------------------------------------------------------------
 # Operator console                                            (reload)

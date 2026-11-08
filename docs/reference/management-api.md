@@ -1,6 +1,6 @@
 # Management API
 
-The unversioned `/api` surface runs on `admin_listen`, which must bind loopback. Forward it through a private proxy when remote administration is needed. Continuous audio, source authentication, metadata updates, public HLS, HLS ingest, health, and metrics retain their existing independent routes and credentials.
+The unversioned `/api` surface runs on `admin_listen`, which binds loopback by default. For a remote management client either forward it through a private proxy, or opt in with `[management] allow_remote = true` (see [Remote access](#remote-access)). Continuous audio, source authentication, metadata updates, public HLS, HLS ingest, health, and metrics retain their existing independent routes and credentials.
 
 `GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token.
 
@@ -43,6 +43,30 @@ curl -H "Authorization: Bearer $QUIKCAST_TOKEN" http://127.0.0.1:9090/api/server
 ```
 
 All management requests have no body. Omit Content-Length or send `Content-Length: 0`. Nonempty/chunked bodies and Expect requests receive 400 `invalid_request`. Queries reject unknown and duplicate parameters. JSON responses use `application/json` and `Cache-Control: no-store`. Connections close after each response. Successful DELETE returns 204 with no body. Unsupported methods receive 405 `method_not_allowed` and an Allow header.
+
+
+## Remote access
+
+A remote client such as a hosting panel needs only `GET /api/stats`, `GET /api/mounts`, `GET /api/listeners?mount=...&limit=...&after=...` and `DELETE /api/listeners/{id}`. To allow it:
+
+```toml
+admin_listen = "0.0.0.0:8001"
+
+[management]
+token_file = "secrets/management-token"
+allow_remote = true
+allowed_ips = ["203.0.113.10"]  # optional but recommended
+tls = true                      # optional, needs [tls]
+```
+
+`allow_remote` is off by default and needs a restart. With it on, the token must be at least 32 bytes, failed authentications are throttled per client (10 per 60 seconds, then `429 too_many_failures` with `Retry-After`), and `allowed_ips` and `tls` become available. Full details and limits are in [configuration](/reference/configuration#remote-management).
+
+Security notes:
+
+- Without `tls = true` the token travels in clear text. Terminate TLS in a proxy in front of the port, or use a VPN or private network and a firewall.
+- The listener also serves unauthenticated `/health/*` and `/metrics`, plus HLS ingest under its own credential; restrict them with `allowed_ips` or a firewall.
+- The token is all-powerful for management (drain, disconnect, source control). Use a generated secret, keep it out of source control, and rotate it by editing the token file and sending `SIGHUP`.
+- Failed-authentication throttling is per client IP and does not stop a distributed attack.
 
 ## Using the examples
 

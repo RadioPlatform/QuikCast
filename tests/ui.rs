@@ -128,6 +128,7 @@ async fn administrative_admission_survives_public_handshake_and_connection_satur
     c.management = Some(quikcast::config::ManagementConfig {
         token: Some(token.into()),
         token_file: None,
+        ..Default::default()
     });
     let server = Server::new(c)?.bind().await?;
     let addr = server.address()?;
@@ -250,6 +251,7 @@ async fn slow_login_bodies_are_bounded_and_release_capacity_on_disconnect() -> R
     c.management = Some(quikcast::config::ManagementConfig {
         token: Some(token.into()),
         token_file: None,
+        ..Default::default()
     });
     let server = Server::new(c)?.bind().await?;
     let addr = server.address()?;

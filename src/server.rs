@@ -49,6 +49,7 @@ pub(crate) struct Runtime {
     pub(crate) started_at: u64,
     pub(crate) replica: crate::replica::State,
     pub(crate) peers: crate::replica::Peers,
+    pub(crate) admin_failures: crate::management::AuthThrottle,
 }
 impl Runtime {
     /// The configured mounts as of the current snapshot.
@@ -110,6 +111,7 @@ impl Server {
             started_at: crate::management::unix_ms(),
             replica: Default::default(),
             peers: Default::default(),
+            admin_failures: Default::default(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
@@ -159,6 +161,15 @@ impl Server {
         self.runtime.metrics.clone()
     }
     pub async fn bind(self) -> Result<BoundServer, Error> {
+        if !self.admin_listen.ip().is_loopback() {
+            let config = self.runtime.config.load();
+            tracing::warn!(
+                admin_listen=%self.admin_listen,
+                tls=config.management_remote.as_ref().is_some_and(|r| r.tls),
+                allow_list=config.management_remote.as_ref().is_some_and(|r| !r.allowed.is_empty()),
+                "management API is reachable beyond loopback"
+            );
+        }
         Ok(BoundServer {
             public: TcpListener::bind(self.listen).await?,
             admin: TcpListener::bind(self.admin_listen).await?,
@@ -469,7 +480,19 @@ async fn handle(
         .fetch_add(1, Ordering::Relaxed);
     let handshaking = HandshakeCount(runtime.metrics.clone());
     let mut peer = peer;
-    if !admin {
+    if admin {
+        let config = runtime.config.load();
+        if let Some(remote) = &config.management_remote
+            && !remote.allowed.is_empty()
+        {
+            let ip = crate::client::canonical_ip(peer.ip());
+            if !remote.allowed.iter().any(|network| network.contains(ip)) {
+                runtime.metrics.rejected(&Error::Unauthorized);
+                tracing::debug!(remote_ip=%peer.ip(),"admin peer outside management.allowed_ips");
+                return Ok(());
+            }
+        }
+    } else {
         let trusted = &runtime.config.load().trusted_proxies;
         if trusted.proxy_protocol() {
             // A listener expecting PROXY protocol never speaks HTTP to other peers.
@@ -497,7 +520,20 @@ async fn handle(
             }
         }
     }
-    let mut socket = match runtime.config.load().tls.clone().filter(|_| !admin) {
+    let admin_tls = admin
+        && runtime
+            .config
+            .load()
+            .management_remote
+            .as_ref()
+            .is_some_and(|r| r.tls);
+    let mut socket = match runtime
+        .config
+        .load()
+        .tls
+        .clone()
+        .filter(|_| !admin || admin_tls)
+    {
         Some(acceptor) => {
             let accepted = tokio::select! {
                 biased;

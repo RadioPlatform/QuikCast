@@ -945,6 +945,7 @@ async fn typed_hls_upload_publication_and_independent_lifecycles() -> TestResult
     settings.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     let server = TestServer::start(settings).await?;
     let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
@@ -1426,6 +1427,7 @@ async fn native_management_controls_real_source_and_listener_transports() -> Tes
     settings.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     settings.mounts[0].listener_limit = Some(1);
     settings.trusted_proxies.ips = vec!["127.0.0.1/32".into()];
@@ -1537,6 +1539,7 @@ async fn administrative_disconnect_cancels_framed_source_body() -> TestResult {
     settings.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     let server = TestServer::start(settings).await?;
     let mut encoder = TcpStream::connect(server.address).await?;
@@ -1595,6 +1598,7 @@ fn drain_settings() -> Config {
     settings.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     settings
 }
@@ -1952,6 +1956,7 @@ async fn flac_initial_late_fanout_reconnect_management_and_isolation() -> TestRe
     settings.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     let server = TestServer::start(settings).await?;
     for generation in 1..=2 {
@@ -2183,6 +2188,7 @@ async fn ogg_flac_fanout_late_join_chains_reconnect_and_management() -> TestResu
         settings.management = Some(quikcast::config::ManagementConfig {
             token: Some(MANAGEMENT_TOKEN.into()),
             token_file: None,
+            ..Default::default()
         });
         let server = TestServer::start(settings).await?;
         for _ in 0..2 {
@@ -3449,6 +3455,7 @@ fn dynamic_config() -> Config {
     c.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,
+        ..Default::default()
     });
     c
 }
@@ -3970,5 +3977,70 @@ async fn intro_with_a_different_sample_rate_is_skipped() -> TestResult {
     assert_eq!(live, &AUDIO[..4096]);
     drop((listener, encoder));
     std::fs::remove_file(path)?;
+    server.stop().await
+}
+
+fn remote_management(allowed_ips: &[&str]) -> quikcast::config::ManagementConfig {
+    quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        allow_remote: true,
+        allowed_ips: allowed_ips.iter().map(|ip| (*ip).into()).collect(),
+        ..Default::default()
+    }
+}
+async fn status_of(server: &TestServer, authorization: &str, path: &str) -> TestResult<u16> {
+    let response = request(
+        server.admin,
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{authorization}\r\n").as_bytes(),
+    )
+    .await?;
+    let head = std::str::from_utf8(&response)?;
+    Ok(head.split_whitespace().nth(1).ok_or("status")?.parse()?)
+}
+#[tokio::test]
+async fn remote_management_serves_authenticated_clients_and_throttles_failures() -> TestResult {
+    let mut settings = config();
+    settings.management = Some(remote_management(&["127.0.0.0/8"]));
+    let server = TestServer::start(settings).await?;
+    let good = format!("Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    for path in [
+        "/api/stats",
+        "/api/mounts",
+        "/api/listeners?mount=%2Fstation.mp3&limit=10",
+    ] {
+        assert_eq!(status_of(&server, &good, path).await?, 200, "{path}");
+    }
+    assert_eq!(status_of(&server, "", "/api/stats").await?, 401);
+    let wrong = "Authorization: Bearer wrong-wrong-wrong-wrong-wrong-wrong-wrong\r\n";
+    for _ in 0..8 {
+        assert_eq!(status_of(&server, wrong, "/api/stats").await?, 401);
+    }
+    // Ten failures from this client (including the anonymous one) lock it out, even with the right token.
+    assert_eq!(status_of(&server, wrong, "/api/stats").await?, 401);
+    assert_eq!(status_of(&server, &good, "/api/stats").await?, 429);
+    server.stop().await
+}
+#[tokio::test]
+async fn remote_management_allow_list_drops_other_peers() -> TestResult {
+    let mut settings = config();
+    settings.management = Some(remote_management(&["192.0.2.0/24"]));
+    let server = TestServer::start(settings).await?;
+    let good = format!("Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    assert!(status_of(&server, &good, "/api/stats").await.is_err());
+    server.stop().await
+}
+#[tokio::test]
+async fn loopback_management_is_not_throttled_without_allow_remote() -> TestResult {
+    let mut settings = config();
+    settings.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let good = format!("Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    for _ in 0..12 {
+        assert_eq!(status_of(&server, "", "/api/stats").await?, 401);
+    }
+    assert_eq!(status_of(&server, &good, "/api/stats").await?, 200);
     server.stop().await
 }

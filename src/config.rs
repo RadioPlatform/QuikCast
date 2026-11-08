@@ -351,10 +351,14 @@ impl Config {
                 "mounts: configure up to 64 static mounts and at least one mount, HLS, a [replica], or global source credentials",
             ));
         }
-        if !self.admin_listen.ip().is_loopback() {
+        let remote = self.management.as_ref().is_some_and(|m| m.allow_remote);
+        if !self.admin_listen.ip().is_loopback() && !remote {
             return Err(Error::Configuration(
-                "admin_listen: admin listener must bind loopback; expose it through a trusted private proxy",
+                "admin_listen: admin listener must bind loopback unless [management] allow_remote = true is set (then a management token of at least 32 bytes is required; prefer a TLS-terminating proxy or private network)",
             ));
+        }
+        if let Some(management) = &self.management {
+            management.validate(self.tls.is_some())?;
         }
         if self.listen == self.admin_listen && self.listen.port() != 0 {
             return Err(Error::Configuration(
@@ -660,7 +664,8 @@ mod tests {
             assert!(
                 ManagementConfig {
                     token: Some(token.into()),
-                    token_file: None
+                    token_file: None,
+                    ..Default::default()
                 }
                 .credential()
                 .is_err()
@@ -669,7 +674,8 @@ mod tests {
         assert!(
             ManagementConfig {
                 token: None,
-                token_file: None
+                token_file: None,
+                ..Default::default()
             }
             .credential()
             .is_err()
@@ -677,7 +683,8 @@ mod tests {
         assert!(
             ManagementConfig {
                 token: Some("0123456789abcdef0123456789abcdef".into()),
-                token_file: Some("unused".into())
+                token_file: Some("unused".into()),
+                ..Default::default()
             }
             .credential()
             .is_err()
@@ -696,6 +703,66 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn remote_admin_requires_switch_strong_token_and_consistent_options() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let remote = |token: Option<&str>| ManagementConfig {
+            token: token.map(Into::into),
+            allow_remote: true,
+            ..Default::default()
+        };
+        let mut config = configured();
+        config.admin_listen = ([0, 0, 0, 0], 9090).into();
+        config.management = Some(ManagementConfig {
+            token: Some(token.into()),
+            ..Default::default()
+        });
+        let message = config.validate().err().map(|e| e.to_string());
+        assert!(message.is_some_and(|m| m.contains("allow_remote")));
+        config.management = Some(remote(Some("short")));
+        assert!(config.validate().is_err());
+        config.management = None;
+        assert!(config.validate().is_err());
+        config.management = Some(remote(Some(token)));
+        assert!(config.validate().is_ok());
+        config.admin_listen = ([0; 16], 9090).into();
+        assert!(config.validate().is_ok());
+        let mut allowed = remote(Some(token));
+        allowed.allowed_ips = vec!["192.0.2.0/24".into(), "2001:db8::/32".into()];
+        config.management = Some(allowed);
+        assert!(config.validate().is_ok());
+        let mut bad = remote(Some(token));
+        bad.allowed_ips = vec!["192.0.2.0/33".into()];
+        config.management = Some(bad);
+        assert!(config.validate().is_err());
+        let mut tls = remote(Some(token));
+        tls.tls = true;
+        config.management = Some(tls);
+        assert!(config.validate().is_err(), "tls needs a [tls] section");
+        // Remote-only options without the switch are mistakes, not silent no-ops.
+        config.admin_listen = ([127, 0, 0, 1], 9090).into();
+        for management in [
+            ManagementConfig {
+                token: Some(token.into()),
+                allowed_ips: vec!["192.0.2.1".into()],
+                ..Default::default()
+            },
+            ManagementConfig {
+                token: Some(token.into()),
+                tls: true,
+                ..Default::default()
+            },
+        ] {
+            config.management = Some(management);
+            assert!(config.validate().is_err());
+        }
+        assert!(
+            toml::from_str::<Config>(
+                "[management]\ntoken='0123456789abcdef0123456789abcdef'\nallow_remote=true\nallowed_ips=['10.0.0.0/8']\ntls=false"
+            )
+            .is_ok()
+        );
+    }
+    #[test]
     fn rejects_public_admin_binding_and_noncanonical_mounts() {
         let mut config = configured();
         config.admin_listen = ([0, 0, 0, 0], 9090).into();
@@ -709,13 +776,65 @@ mod tests {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ManagementConfig {
     pub token: Option<String>,
     pub token_file: Option<std::path::PathBuf>,
+    /// Permit `admin_listen` to bind a non-loopback address. Needs a restart to change.
+    pub allow_remote: bool,
+    /// Optional peer IP/CIDR allow-list for the admin listener (only with `allow_remote`).
+    pub allowed_ips: Vec<String>,
+    /// Serve the admin listener over TLS using the top-level `[tls]` certificate
+    /// (only with `allow_remote`).
+    pub tls: bool,
 }
 impl ManagementConfig {
+    pub(crate) fn validate(&self, tls_configured: bool) -> Result<(), Error> {
+        if !self.allow_remote {
+            for (set, field) in [
+                (!self.allowed_ips.is_empty(), "management.allowed_ips"),
+                (self.tls, "management.tls"),
+            ] {
+                if set {
+                    return Err(Error::validation(
+                        field,
+                        "requires management.allow_remote = true",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        self.credential().map_err(|e| {
+            e.context("management (allow_remote requires a token of 32..512 bytes)")
+        })?;
+        if self.tls && !tls_configured {
+            return Err(Error::validation(
+                "management.tls",
+                "requires a top-level [tls] certificate and key",
+            ));
+        }
+        self.networks().map(|_| ())
+    }
+    pub(crate) fn networks(&self) -> Result<Vec<crate::client::Network>, Error> {
+        if self.allowed_ips.len() > 64 {
+            return Err(Error::validation(
+                "management.allowed_ips",
+                "maximum 64 entries",
+            ));
+        }
+        self.allowed_ips
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                crate::client::Network::parse(value).map_err(|e| {
+                    e.context(format!(
+                        "management.allowed_ips[{index}]: invalid IP address or CIDR {value:?}"
+                    ))
+                })
+            })
+            .collect()
+    }
     pub(crate) fn credential(&self) -> Result<crate::auth::Bearer, Error> {
         let bytes = match (&self.token, &self.token_file) {
             (Some(token), None) => token.as_bytes().to_vec(),

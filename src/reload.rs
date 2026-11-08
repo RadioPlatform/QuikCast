@@ -44,6 +44,8 @@ pub(crate) struct Snapshot {
     pub trusted_proxies: TrustedProxies,
     pub tls: Option<tokio_rustls::TlsAcceptor>,
     pub management: Option<Bearer>,
+    /// Remote administration policy; `None` keeps the loopback-only behaviour.
+    pub management_remote: Option<RemoteAdmin>,
     pub ui: Option<Arc<crate::ui::Console>>,
     pub hls_credential: Option<Arc<Credential>>,
     pub hls_listener_auth: BTreeMap<String, crate::listener_auth::Policy>,
@@ -52,6 +54,12 @@ pub(crate) struct Snapshot {
     pub relay_transport: Option<Arc<crate::relay::transport::Transport>>,
     pub primary: Option<crate::replica::PrimaryService>,
     pub replica: Option<crate::replica::ReplicaService>,
+}
+
+/// Reloadable policy of an admin listener that `allow_remote` exposed.
+pub(crate) struct RemoteAdmin {
+    pub allowed: Vec<crate::client::Network>,
+    pub tls: bool,
 }
 
 /// No secrets are retained in the restart comparison. Every top-level/mount field
@@ -64,6 +72,7 @@ pub(crate) struct StaticConfig {
     limits: Limits,
     hls: Option<crate::hls::HlsConfig>,
     tls_enabled: bool,
+    management_remote: bool,
 }
 impl StaticConfig {
     pub(crate) fn new(config: &Config) -> Self {
@@ -78,7 +87,7 @@ impl StaticConfig {
             primary: _,
             replica: _,
             hls,
-            management: _,
+            management,
             ui: _,
             trusted_proxies: _,
             tls,
@@ -129,6 +138,7 @@ impl StaticConfig {
             limits: limits.clone(),
             hls,
             tls_enabled: tls.is_some(),
+            management_remote: management.as_ref().is_some_and(|m| m.allow_remote),
         }
     }
     pub(crate) fn log_filter(&self) -> &str {
@@ -141,6 +151,10 @@ impl StaticConfig {
         for (changed, field) in [
             (self.listen != candidate.listen, "listen"),
             (self.admin_listen != candidate.admin_listen, "admin_listen"),
+            (
+                self.management_remote != candidate.management_remote,
+                "management.allow_remote",
+            ),
             (self.log_filter != candidate.log_filter, "log_filter"),
             (self.limits != candidate.limits, "limits"),
             (
@@ -325,6 +339,17 @@ impl Snapshot {
                 .management
                 .as_ref()
                 .map(|m| m.credential().map_err(|e| e.context("management")))
+                .transpose()?,
+            management_remote: config
+                .management
+                .as_ref()
+                .filter(|m| m.allow_remote)
+                .map(|m| {
+                    Ok::<_, Error>(RemoteAdmin {
+                        allowed: m.networks()?,
+                        tls: m.tls,
+                    })
+                })
                 .transpose()?,
             hls_listener_auth,
             hls_credential,

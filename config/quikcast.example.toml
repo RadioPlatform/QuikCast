@@ -8,7 +8,7 @@
 # Every option is explained in docs/reference/configuration.md.
 
 listen = "127.0.0.1:8000"
-admin_listen = "127.0.0.1:9090" # Must stay loopback: health, metrics, management.
+admin_listen = "127.0.0.1:9090" # Loopback unless [management] allow_remote = true: health, metrics, management.
 log_filter = "quikcast=info"
 
 [[mounts]]
@@ -37,6 +37,8 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 # Native management API (fail-closed without this secret).
 # [management]
 # token_file = "secrets/management-token"
+# allow_remote = true            # restart; lets admin_listen bind non-loopback (token >= 32 bytes,
+# allowed_ips = ["203.0.113.10"] # optional peer allow-list; add tls = true with [tls], or use a TLS proxy/VPN)
 
 # Embedded operator console.
 # [ui]

@@ -117,6 +117,7 @@ fn config(url: String) -> Config {
         management: Some(ManagementConfig {
             token: Some(TOKEN.into()),
             token_file: None,
+            ..Default::default()
         }),
         ..Config::default()
     };

@@ -137,6 +137,7 @@ fn config(root: &Path) -> Config {
         management: Some(ManagementConfig {
             token: Some(TOKEN.into()),
             token_file: None,
+            ..Default::default()
         }),
         hls: Some(HlsConfig {
             directory: Some(root.to_owned()),

@@ -81,7 +81,7 @@ Use port `0` only in automated tests; the operating system then picks a free por
 
 The address of the **private listener**. It serves `/health/live`, `/health/ready`, `/metrics` and the native `/api` management routes.
 
-This address **must be a loopback address** (`127.0.0.1` or `::1`). Quikcast refuses to start with a public admin address, because these routes can disconnect listeners and drain the server. Reach it from outside through an SSH tunnel or an internal-only proxy, never by publishing the port.
+This address **must be a loopback address** (`127.0.0.1` or `::1`) unless you opt in with [`management.allow_remote`](#allow-remote). Without that switch Quikcast refuses to start with a non-loopback admin address, because these routes can disconnect listeners and drain the server. Reach it from outside through an SSH tunnel or an internal-only proxy, or read [remote management](#remote-management) before opting in.
 
 ### `log_filter`
 
@@ -101,7 +101,7 @@ cert_file = "secrets/tls/fullchain.pem"
 key_file = "secrets/tls/privkey.pem"
 ```
 
-TLS applies to the public listener only. The admin listener always stays plain and loopback. Quikcast offers TLS 1.2 and 1.3 with ALPN `http/1.1`. A plain HTTP request sent to a TLS port is closed without a response, and the TLS handshake counts against `header_timeout_ms` and `max_handshakes`.
+TLS applies to the public listener only, unless you set [`management.tls`](#management-tls) for a remotely exposed admin listener. Otherwise the admin listener stays plain. Quikcast offers TLS 1.2 and 1.3 with ALPN `http/1.1`. A plain HTTP request sent to a TLS port is closed without a response, and the TLS handshake counts against `header_timeout_ms` and `max_handshakes`.
 
 ::: info
 Enabling or disabling `[tls]` needs a restart. **Renewing a certificate does not**: replace the files and send SIGHUP. New connections use the new certificate, existing listeners are not interrupted, and a bad file leaves the old certificate in place.
@@ -197,6 +197,54 @@ Path to a file holding the token, 32–512 ASCII graphic characters. Set exactly
 > **Type** `string` · **Default** none · **Applies** reload
 
 The token written directly in the config. It works, but keeps a secret in a file you may commit or share. Prefer `token_file`.
+
+
+### `allow_remote` {#allow-remote}
+
+> **Type** `bool` · **Default** `false` · **Applies** restart
+
+Permits `admin_listen` to bind a non-loopback address such as `0.0.0.0:8001`, so a remote management client (for example a hosting control panel) can read `/api/stats`, `/api/mounts`, `/api/listeners` and call `DELETE /api/listeners/{id}`. With `false` (the default) a non-loopback `admin_listen` stops startup with an error that names this switch, exactly as before.
+
+When it is `true`, validation (`quikcast --check` included) also requires a `[management]` token of 32–512 bytes and applies the protections described under [remote management](#remote-management). Changing it needs a restart, like `admin_listen` itself.
+
+### `allowed_ips`
+
+> **Type** `array of strings` · **Default** `[]` · **Applies** reload
+
+Only with `allow_remote = true`. IP addresses or CIDR ranges (same syntax as `[trusted_proxies]`, at most 64 entries) allowed to connect to the admin listener. Other peers are dropped before any bytes are read. Empty means any peer that holds the token. The check uses the TCP peer address, never `X-Forwarded-For`. Setting it without `allow_remote` is a configuration error.
+
+### `tls` {#management-tls}
+
+> **Type** `bool` · **Default** `false` · **Applies** reload
+
+Only with `allow_remote = true`, and only when a top-level [`[tls]`](#tls) certificate and key are configured. Serves the admin listener over TLS with the same certificate as the public listener (TLS 1.2/1.3, ALPN `http/1.1`); health and metrics on that port then also require HTTPS. Enabling or disabling `[tls]` itself still needs a restart. Setting `tls = true` without `allow_remote` or without `[tls]` is a configuration error.
+
+### Remote management
+
+```toml
+admin_listen = "0.0.0.0:8001"
+
+[management]
+token_file = "secrets/management-token"  # openssl rand -hex 32
+allow_remote = true
+allowed_ips = ["203.0.113.10"]           # the management client
+tls = true                               # needs [tls]
+```
+
+What Quikcast enforces once `allow_remote = true`:
+
+- A token of at least 32 bytes, compared in constant time (padded fixed-size comparison). There are no accounts and no lockout of the token itself.
+- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. The table holds 4096 clients; if it is full of active entries, new clients are not tracked. A successful call clears the client's counter. Without `allow_remote`, nothing is throttled, as before.
+- Optional peer allow-list (`allowed_ips`) and optional TLS (`tls`).
+- A startup warning in the log that the API is reachable beyond loopback.
+
+What it does not do:
+
+- **Without `tls = true` the bearer token and all responses travel in clear text.** Put the port behind a TLS-terminating proxy, a VPN or a private network, and firewall it to the management client.
+- `/health/live`, `/health/ready` and `/metrics` share this listener and stay unauthenticated, so they are reachable too, and so are the HLS ingest routes (`/internal/...`, protected by the HLS producer credential). Use `allowed_ips` or a firewall to keep them private.
+- Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
+- The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
+- Rotating `token_file`, `allowed_ips` and `tls` apply on reload; toggling `allow_remote` or changing `admin_listen` needs a restart.
 
 ## `[ui]`
 
@@ -975,7 +1023,7 @@ kill -HUP "$(pidof quikcast)"
 |---|---|
 | `[tls]` certificate and key files | `listen`, `admin_listen`, `log_filter` |
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
-| `[management]`, `[ui]` | Every `[limits]` setting |
+| `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
 | `[access]` and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
