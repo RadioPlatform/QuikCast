@@ -2,7 +2,7 @@
 
 The unversioned `/api` surface runs on `admin_listen`, which binds loopback by default. For a remote management client either forward it through a private proxy, or opt in with `[management] allow_remote = true` (see [Remote access](#remote-access)). Continuous audio, source authentication, metadata updates, public HLS, HLS ingest, health, and metrics retain their existing independent routes and credentials.
 
-`GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token.
+`GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token. For Icecast-compatible encoders such as Liquidsoap, BUTT and Mixxx, the same operation is also served at `/admin/metadata` and the legacy `/admin/metadata.xsl` on the streaming listener, with identical authentication and behavior; every other `/admin/...` path stays unrouted.
 
 ## Configuration and authentication
 

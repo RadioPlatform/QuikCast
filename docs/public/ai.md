@@ -387,6 +387,8 @@ curl -u source:YOUR_PASSWORD \
   "http://127.0.0.1:8000/api/metadata?mount=/radio.mp3&mode=updinfo&song=Artist+-+Title"
 ```
 
+Icecast-compatible software that updates titles itself, such as Liquidsoap's `output.icecast`, BUTT or Mixxx, sends the same request to `/admin/metadata` (or the older `/admin/metadata.xsl`) with the source username and password. Quikcast accepts these paths on the streaming port, so no extra setting is needed. They behave exactly like `/api/metadata`, and `artist` and `title` are combined as "artist - title" when `song` is not sent.
+
 If your software sends titles in a legacy character set, add `&charset=ISO-8859-1` (or set `charset` on the mount, see [configuration](/reference/configuration#charset)) and Quikcast converts it to UTF-8.
 
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
@@ -1319,7 +1321,7 @@ location /radio.mp3 {
 }
 ```
 
-Expose only the paths you need: your mounts, `/hls/` if you use HLS, and `/api/metadata` only if your encoder sends titles that way. **Never** forward `/api` (except that one path), `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
+Expose only the paths you need: your mounts, `/hls/` if you use HLS, and `/api/metadata` (plus `/admin/metadata` and `/admin/metadata.xsl` for Icecast-style encoders) only if your encoder sends titles that way. **Never** forward `/api` (except that one path), any other `/admin` path, `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
 
 #### Encoders and proxies
 
@@ -2958,7 +2960,7 @@ Logs go to standard output. It must be a terminal, a pipe or a socket (such as t
 
 The unversioned `/api` surface runs on `admin_listen`, which must bind loopback. Forward it through a private proxy when remote administration is needed. Continuous audio, source authentication, metadata updates, public HLS, HLS ingest, health, and metrics retain their existing independent routes and credentials.
 
-`GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token.
+`GET /api/metadata?mount=...&mode=updinfo&song=...` is a separate source operation on the streaming listener (`listen`). It uses the requested mount's source credentials via HTTP Basic authentication and returns the ICY XML response. It does not use the management bearer token. For Icecast-compatible encoders such as Liquidsoap, BUTT and Mixxx, the same operation is also served at `/admin/metadata` and the legacy `/admin/metadata.xsl` on the streaming listener, with identical authentication and behavior; every other `/admin/...` path stays unrouted.
 
 ### Configuration and authentication
 

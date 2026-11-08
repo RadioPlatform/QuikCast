@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
+## 0.2.6 (2026-11-08)
+
+- **Icecast-style metadata updates.** `GET /admin/metadata` and the legacy `/admin/metadata.xsl` on the streaming listener now work as aliases of `/api/metadata`, so Liquidsoap (`output.icecast`), BUTT, Mixxx and other Icecast-compatible encoders can update the now-playing title instead of getting `404 Not Found`. Same source username and password, same `mode=updinfo`, `mount`, `song` and `charset` handling, and `artist` plus `title` are combined as "artist - title" when `song` is absent. Every other `/admin/...` path is unchanged.
+
 ## 0.2.5 (2026-11-08)
 
 **Console behind a path prefix.** When a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/ui` forwarded as `/ui`), the proxy can send `X-Forwarded-Prefix: /28000` and the console's pages, scripts, sign-in and session cookie all work under that prefix. The header is only honoured from addresses in `[trusted_proxies]`. See [Behind a path prefix](/guide/operator-console#behind-a-path-prefix).

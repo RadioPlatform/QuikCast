@@ -575,7 +575,7 @@ async fn handle(
     if !admin
         && !preface.head.path.starts_with("/internal/")
         && !preface.head.path.starts_with("/hls/")
-        && preface.head.path != "/api/metadata"
+        && !is_metadata_path(&preface.head.path)
         && (preface.head.method == Method::PUT || preface.head.method.as_str() == "SOURCE")
         && preface.head.framing == Framing::Raw
     {
@@ -696,7 +696,7 @@ async fn route(
     }
     // Source-authenticated metadata lives on the streaming listener, separately
     // from the management-token API on the administration listener.
-    if !admin && head.path == "/api/metadata" {
+    if !admin && is_metadata_path(&head.path) {
         if head.method != Method::GET {
             return method_not_allowed("GET");
         }
@@ -975,6 +975,15 @@ fn playlist_response(
     headers.insert("cache-control", http::HeaderValue::from_static("no-store"));
     headers.insert("server", http::HeaderValue::from_static("Quikcast"));
     response
+}
+
+/// `/api/metadata` plus the Icecast 2 admin names (`/admin/metadata`, and the legacy
+/// `/admin/metadata.xsl`) that Liquidsoap and most encoders send title updates to.
+fn is_metadata_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/metadata" | "/admin/metadata" | "/admin/metadata.xsl"
+    )
 }
 
 fn metadata_update(

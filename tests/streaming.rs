@@ -521,6 +521,116 @@ async fn update_title(server: &TestServer, query: &str, secret: &str) -> TestRes
     request(server.address, format!("GET /api/metadata?mount=%2Fstation.mp3&mode=updinfo&{query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n", auth(secret)).as_bytes()).await
 }
 
+async fn icecast_admin_request(
+    server: &TestServer,
+    path: &str,
+    query: &str,
+    secret: &str,
+) -> TestResult<Vec<u8>> {
+    request(
+        server.address,
+        format!(
+            "GET {path}?{query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",
+            auth(secret)
+        )
+        .as_bytes(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn icecast_admin_metadata_aliases_match_api_metadata() -> TestResult {
+    let server = TestServer::start(config()).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut reader = icy_listener(&server, "1").await?;
+    let mut plain = icy_listener(&server, "0").await?;
+    assert_eq!(
+        read_icy_interval(&mut encoder, &mut reader, &mut plain, 0).await?,
+        b"StreamTitle='';\0"
+    );
+    for (index, (path, query, title)) in [
+        (
+            "/admin/metadata",
+            "mount=%2Fstation.mp3&mode=updinfo&song=Alias+Title",
+            "Alias Title",
+        ),
+        (
+            "/admin/metadata.xsl",
+            "mode=updinfo&mount=%2Fstation.mp3&song=Legacy+Title",
+            "Legacy Title",
+        ),
+        (
+            "/admin/metadata",
+            "mount=%2Fstation.mp3&mode=updinfo&song=Beyonc%E9&charset=ISO-8859-1",
+            "Beyoncé",
+        ),
+        (
+            "/admin/metadata",
+            "mount=%2Fstation.mp3&mode=updinfo&artist=Artist&title=Title",
+            "Artist - Title",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = icecast_admin_request(&server, path, query, SECRET).await?;
+        assert!(response.starts_with(b"HTTP/1.1 200"), "{path} {query}");
+        assert!(response.windows(18).any(|w| w == b"<return>1</return>"));
+        let seed = u8::try_from(index + 1)?;
+        let metadata = read_icy_interval(&mut encoder, &mut reader, &mut plain, seed).await?;
+        let expected = format!("StreamTitle='{title}';");
+        assert!(metadata.starts_with(expected.as_bytes()));
+    }
+    for path in ["/admin/metadata", "/admin/metadata.xsl"] {
+        let ok = "mount=%2Fstation.mp3&mode=updinfo&song=Denied";
+        let denied = icecast_admin_request(&server, path, ok, "wrong-machine-secret").await?;
+        assert!(denied.starts_with(b"HTTP/1.1 401"));
+        let anonymous = request(
+            server.address,
+            format!("GET {path}?{ok} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(),
+        )
+        .await?;
+        assert!(anonymous.starts_with(b"HTTP/1.1 401"));
+        let unknown = icecast_admin_request(
+            &server,
+            path,
+            "mount=%2Fnope.mp3&mode=updinfo&song=x",
+            SECRET,
+        )
+        .await?;
+        assert!(unknown.starts_with(b"HTTP/1.1 404"));
+        let missing_mode =
+            icecast_admin_request(&server, path, "mount=%2Fstation.mp3&song=x", SECRET).await?;
+        assert!(missing_mode.starts_with(b"HTTP/1.1 400"));
+        let post = request(
+            server.address,
+            format!("POST {path}?{ok} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").as_bytes(),
+        )
+        .await?;
+        assert!(post.starts_with(b"HTTP/1.1 405"));
+    }
+    // Other admin paths stay unrouted, and the alias is not served on the admin listener.
+    for path in [
+        "/admin",
+        "/admin/stats",
+        "/admin/metadata.xml",
+        "/admin/listclients",
+    ] {
+        let reply = icecast_admin_request(
+            &server,
+            path,
+            "mount=%2Fstation.mp3&mode=updinfo&song=x",
+            SECRET,
+        )
+        .await?;
+        assert!(reply.starts_with(b"HTTP/1.1 404"), "{path}");
+    }
+    let on_admin = request(server.admin, format!("GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=x HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {}\r\n\r\n", auth(SECRET)).as_bytes()).await?;
+    assert!(on_admin.starts_with(b"HTTP/1.1 404"));
+    drop((encoder, reader, plain));
+    server.stop().await
+}
+
 async fn read_icy_interval(
     encoder: &mut TcpStream,
     reader: &mut TcpStream,
@@ -568,7 +678,7 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
     assert!(duplicate.starts_with(b"HTTP/1.0 400"));
     let unauthenticated = request(server.address, b"GET /api/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Denied HTTP/1.1\r\nHost: x\r\n\r\n").await?;
     assert!(unauthenticated.starts_with(b"HTTP/1.1 401"));
-    let old_route = request(server.address, b"GET /admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Old HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    let old_route = request(server.address, b"GET /admin/listclients?mount=%2Fstation.mp3&mode=updinfo&song=Old HTTP/1.1\r\nHost: x\r\n\r\n").await?;
     assert!(old_route.starts_with(b"HTTP/1.1 404"));
     let raw_put = request(
         server.address,

@@ -62,7 +62,7 @@ location /radio.mp3 {
 }
 ```
 
-Expose only the paths you need: your mounts, `/hls/` if you use HLS, and `/api/metadata` only if your encoder sends titles that way. **Never** forward `/api` (except that one path), `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
+Expose only the paths you need: your mounts, `/hls/` if you use HLS, and `/api/metadata` (plus `/admin/metadata` and `/admin/metadata.xsl` for Icecast-style encoders) only if your encoder sends titles that way. **Never** forward `/api` (except that one path), any other `/admin` path, `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
 
 ### Encoders and proxies
 

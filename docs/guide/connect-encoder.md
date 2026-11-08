@@ -72,6 +72,8 @@ curl -u source:YOUR_PASSWORD \
   "http://127.0.0.1:8000/api/metadata?mount=/radio.mp3&mode=updinfo&song=Artist+-+Title"
 ```
 
+Icecast-compatible software that updates titles itself, such as Liquidsoap's `output.icecast`, BUTT or Mixxx, sends the same request to `/admin/metadata` (or the older `/admin/metadata.xsl`) with the source username and password. Quikcast accepts these paths on the streaming port, so no extra setting is needed. They behave exactly like `/api/metadata`, and `artist` and `title` are combined as "artist - title" when `song` is not sent.
+
 If your software sends titles in a legacy character set, add `&charset=ISO-8859-1` (or set `charset` on the mount, see [configuration](/reference/configuration#charset)) and Quikcast converts it to UTF-8.
 
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
