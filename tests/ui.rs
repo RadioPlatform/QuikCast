@@ -857,3 +857,136 @@ async fn public_url_is_normalized_for_console_links_and_validated() -> Result {
     timeout(Duration::from_secs(3), task).await???;
     Ok(())
 }
+
+async fn serve(
+    trusted: bool,
+) -> Result<(
+    SocketAddr,
+    tokio_util::sync::CancellationToken,
+    tokio::task::JoinHandle<std::result::Result<(), quikcast::error::Error>>,
+    File,
+)> {
+    let password = File::new()?;
+    let mut c = config(UiConfig {
+        enabled: true,
+        username: "admin".into(),
+        password_file: Some(password.0.clone()),
+        ..UiConfig::default()
+    });
+    if trusted {
+        c.trusted_proxies.ips = vec!["127.0.0.1".into()];
+    }
+    let server = Server::new(c)?.bind().await?;
+    let addr = server.address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    Ok((addr, stop, task, password))
+}
+
+#[tokio::test]
+async fn trusted_proxy_prefix_is_applied_to_pages_cookie_and_session() -> Result {
+    let (addr, stop, task, _password) = serve(true).await?;
+    let prefix = "X-Forwarded-Prefix: /28000\r\n";
+    let page = request(addr, "GET", "/ui", prefix, "").await?;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("href=\"/28000/ui/style.css\""));
+    assert!(page.body.contains("src=\"/28000/ui/app.js\""));
+    assert!(page.body.contains("href=\"/28000/ui\""));
+    assert!(page.body.contains("data-prefix=\"/28000\""));
+    assert!(!page.body.contains("=\"/ui"));
+    let headers = format!("X-Quikcast-UI: 1\r\nContent-Type: application/json\r\n{prefix}");
+    let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
+    let signed_in = request(addr, "POST", "/ui/login", &headers, &body).await?;
+    assert_eq!(signed_in.status, 204);
+    assert!(signed_in.headers.contains("Path=/28000/ui;"));
+    let session = cookie(&signed_in)?;
+    let operator = request(
+        addr,
+        "GET",
+        "/ui",
+        &format!("Cookie: {session}\r\n{prefix}"),
+        "",
+    )
+    .await?;
+    assert!(operator.body.contains("data-mode=\"private\""));
+    assert!(operator.body.contains("src=\"/28000/ui/app.js\""));
+    let info = request(
+        addr,
+        "GET",
+        "/ui/session",
+        &format!("Cookie: {session}\r\nX-Quikcast-UI: 1\r\n{prefix}"),
+        "",
+    )
+    .await?;
+    assert_eq!(info.status, 200);
+    let csrf = serde_json::from_str::<serde_json::Value>(&info.body)?["csrf"]
+        .as_str()
+        .ok_or("csrf")?
+        .to_owned();
+    let out = request(
+        addr,
+        "POST",
+        "/ui/logout",
+        &format!("Cookie: {session}\r\nX-Quikcast-UI: 1\r\nX-CSRF-Token: {csrf}\r\n{prefix}"),
+        "",
+    )
+    .await?;
+    assert_eq!(out.status, 204);
+    assert!(out.headers.contains("Path=/28000/ui;"));
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn forwarded_prefix_is_ignored_from_untrusted_peers_and_when_invalid() -> Result {
+    let (addr, stop, task, _password) = serve(false).await?;
+    let plain = request(addr, "GET", "/ui", "", "").await?;
+    let spoofed = request(addr, "GET", "/ui", "X-Forwarded-Prefix: /28000\r\n", "").await?;
+    assert_eq!(spoofed.body, plain.body);
+    assert!(plain.body.contains("href=\"/ui/style.css\""));
+    let headers =
+        "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-Prefix: /28000\r\n";
+    let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
+    let r = request(addr, "POST", "/ui/login", headers, &body).await?;
+    assert!(r.headers.contains("Path=/ui;"));
+    assert!(!r.headers.contains("28000"));
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+
+    let (addr, stop, task, _password) = serve(true).await?;
+    let plain = request(addr, "GET", "/ui", "", "").await?;
+    for bad in [
+        "/",
+        "28000",
+        "/28000/",
+        "//x",
+        "/a/../b",
+        "/a\"onload=x",
+        "/a b",
+        "/a<b>",
+    ] {
+        let r = request(
+            addr,
+            "GET",
+            "/ui",
+            &format!("X-Forwarded-Prefix: {bad}\r\n"),
+            "",
+        )
+        .await?;
+        assert_eq!(r.body, plain.body, "{bad}");
+    }
+    let twice = "X-Forwarded-Prefix: /a\r\nX-Forwarded-Prefix: /b\r\n";
+    assert_eq!(
+        request(addr, "GET", "/ui", twice, "").await?.body,
+        plain.body
+    );
+    let long = format!("X-Forwarded-Prefix: /{}\r\n", "a".repeat(128));
+    assert_eq!(
+        request(addr, "GET", "/ui", &long, "").await?.body,
+        plain.body
+    );
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}

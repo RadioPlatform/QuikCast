@@ -73,6 +73,10 @@ The console works out the public address from the page you are viewing and the p
 public_url = "https://radio.example.com"
 ```
 
+### Behind a path prefix
+
+If a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/ui` forwarded as `/ui`), it should send `X-Forwarded-Prefix: /28000`. See [HTTPS and proxies](/guide/https-and-proxies). The header is only honoured from addresses in `[trusted_proxies]`.
+
 ### Dark mode
 
 The **theme** button above Log out cycles **Auto**, **Light** and **Dark**. Auto follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.

@@ -241,7 +241,7 @@ impl Console {
         sessions.entries.retain(|_, s| s.expires > Instant::now());
         sessions.entries.get(id).map(|s| s.csrf.clone())
     }
-    fn establish(&self, head: &Head) -> Result<Response<HttpBody>, Error> {
+    fn establish(&self, head: &Head, prefix: &str) -> Result<Response<HttpBody>, Error> {
         let id = Self::token()?;
         let csrf = Self::token()?;
         let mut sessions = self.sessions.lock().map_err(|_| Error::StateUnavailable)?;
@@ -264,16 +264,61 @@ impl Console {
         );
         let mut r = response(StatusCode::NO_CONTENT, "", "text/plain");
         r.headers_mut()
-            .insert("set-cookie", self.cookie(&id, self.ttl.as_secs())?);
+            .insert("set-cookie", self.cookie(&id, self.ttl.as_secs(), prefix)?);
         Ok(r)
     }
-    fn cookie(&self, id: &str, age: u64) -> Result<HeaderValue, Error> {
+    fn cookie(&self, id: &str, age: u64, prefix: &str) -> Result<HeaderValue, Error> {
         HeaderValue::from_str(&format!(
-            "{COOKIE}={id}; Path=/ui; HttpOnly; SameSite=Strict; Max-Age={age}{}",
+            "{COOKIE}={id}; Path={prefix}/ui; HttpOnly; SameSite=Strict; Max-Age={age}{}",
             if self.secure { "; Secure" } else { "" }
         ))
         .map_err(|_| Error::StateUnavailable)
     }
+}
+const MAX_PREFIX: usize = 128;
+/// Validates an `X-Forwarded-Prefix` value: an absolute path without trailing
+/// slash, empty segments or `..`, limited to URL-safe path characters.
+fn valid_prefix(value: &str) -> bool {
+    value.len() <= MAX_PREFIX
+        && value.starts_with('/')
+        && !value.ends_with('/')
+        && !value.contains("//")
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-' | b'/'))
+}
+/// The path prefix a trusted reverse proxy stripped before forwarding, or an
+/// empty string. Untrusted peers, repeated headers and invalid values yield none.
+fn forwarded_prefix(head: &Head, config: &crate::reload::Snapshot) -> String {
+    let trusted = head.connection.remote_address.is_some_and(|peer| {
+        config
+            .trusted_proxies
+            .contains(crate::client::canonical_ip(peer.ip()))
+    });
+    if !trusted {
+        return String::new();
+    }
+    let mut values = head.headers.get_all("x-forwarded-prefix").iter();
+    match (values.next(), values.next()) {
+        (Some(v), None) => v
+            .to_str()
+            .ok()
+            .filter(|v| valid_prefix(v))
+            .map(str::to_owned)
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+/// Prefixes the console's absolute URLs and exposes the prefix to `app.js`.
+fn prefixed_page(html: &[u8], prefix: &str) -> bytes::Bytes {
+    if prefix.is_empty() {
+        return bytes::Bytes::copy_from_slice(html);
+    }
+    let text = String::from_utf8_lossy(html)
+        .replace("=\"/ui", &format!("=\"{prefix}/ui"))
+        .replacen("<body ", &format!("<body data-prefix=\"{prefix}\" "), 1);
+    bytes::Bytes::from(text)
 }
 const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src http: https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 fn response(
@@ -414,6 +459,7 @@ async fn inner(
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected body"));
     }
     let get = head.method == Method::GET;
+    let prefix = forwarded_prefix(head, config);
     if !head.query.is_empty() && !head.path.starts_with("/ui/api/") {
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected query"));
     }
@@ -441,7 +487,11 @@ async fn inner(
             } else {
                 (include_bytes!("../ui/login.html").as_slice(), false)
             };
-            let mut page = response(StatusCode::OK, html, "text/html; charset=utf-8");
+            let mut page = response(
+                StatusCode::OK,
+                prefixed_page(html, &prefix),
+                "text/html; charset=utf-8",
+            );
             if console {
                 // Only the signed-in console may play audio, and only after the
                 // operator presses play. Audio elements cannot run code or read data.
@@ -511,7 +561,7 @@ async fn inner(
             if !bool::from(digest.ct_eq(&ui.password) & user.ct_eq(&expected_user)) {
                 return Ok(error(StatusCode::UNAUTHORIZED, "Invalid credentials"));
             }
-            return ui.establish(head);
+            return ui.establish(head, &prefix);
         }
         _ => {}
     }
@@ -547,7 +597,8 @@ async fn inner(
                 .remove(id);
         }
         let mut r = response(StatusCode::NO_CONTENT, "", "text/plain");
-        r.headers_mut().insert("set-cookie", ui.cookie("", 0)?);
+        r.headers_mut()
+            .insert("set-cookie", ui.cookie("", 0, &prefix)?);
         return Ok(r);
     }
     if let Some(path) = head.path.strip_prefix("/ui/api") {
@@ -596,6 +647,31 @@ async fn inner(
 mod tests {
     use super::*;
     use crate::config::Config;
+    #[test]
+    fn forwarded_prefix_validation() {
+        for ok in ["/28000", "/a/b", "/a.b_c~d-e", "/x"] {
+            assert!(valid_prefix(ok), "{ok}");
+        }
+        let long = format!("/{}", "a".repeat(128));
+        for bad in [
+            "", "/", "28000", "/28000/", "//a", "/a//b", "/..", "/a/../b", "/a b", "/a\"b", "/a<b",
+            "/a?x", "/a#x", "/a%2e", "/\u{e9}", &long,
+        ] {
+            assert!(!valid_prefix(bad), "{bad}");
+        }
+        assert!(valid_prefix(&format!("/{}", "a".repeat(127))));
+    }
+    #[test]
+    fn prefixed_pages_rewrite_urls_and_expose_prefix() {
+        let html = include_bytes!("../ui/login.html");
+        assert_eq!(prefixed_page(html, "").as_ref(), html.as_slice());
+        let page = String::from_utf8_lossy(&prefixed_page(html, "/28000")).into_owned();
+        assert!(page.contains("href=\"/28000/ui/style.css\""));
+        assert!(page.contains("src=\"/28000/ui/app.js\""));
+        assert!(page.contains("href=\"/28000/ui\""));
+        assert!(page.contains("<body data-prefix=\"/28000\" data-mode"));
+        assert!(!page.contains("=\"/ui"));
+    }
     #[test]
     fn login_limits_isolate_clients_expire_and_bound_memory()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -680,10 +756,10 @@ mod tests {
         assert!(ui.cookie_id(&head).is_none());
         let head = crate::protocol::parse(b"GET /ui HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
         for _ in 0..MAX_SESSIONS {
-            assert_eq!(ui.establish(&head)?.status(), StatusCode::NO_CONTENT);
+            assert_eq!(ui.establish(&head, "")?.status(), StatusCode::NO_CONTENT);
         }
         assert_eq!(
-            ui.establish(&head)?.status(),
+            ui.establish(&head, "")?.status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
         assert_eq!(
@@ -693,7 +769,7 @@ mod tests {
         for session in ui.sessions.lock().map_err(|_| "lock")?.entries.values_mut() {
             session.expires = Instant::now();
         }
-        assert_eq!(ui.establish(&head)?.status(), StatusCode::NO_CONTENT);
+        assert_eq!(ui.establish(&head, "")?.status(), StatusCode::NO_CONTENT);
         assert_eq!(ui.sessions.lock().map_err(|_| "lock")?.entries.len(), 1);
         Ok(())
     }
@@ -733,7 +809,7 @@ mod tests {
         }
         let ui = Console::prepare(&config(MAX_TTL_S), &HashMap::new(), None)?.ok_or("ui")?;
         let head = crate::protocol::parse(b"GET /ui HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
-        let cookie = ui.establish(&head)?.headers()["set-cookie"]
+        let cookie = ui.establish(&head, "")?.headers()["set-cookie"]
             .to_str()?
             .to_owned();
         assert!(cookie.contains(&format!("Max-Age={MAX_TTL_S}")));

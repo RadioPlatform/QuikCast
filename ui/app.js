@@ -1,6 +1,8 @@
 "use strict";
 
 const mode = document.body.dataset.mode;
+// Set by the server when a trusted proxy mounts the console under a path prefix.
+const uiPrefix = document.body.dataset.prefix || "";
 const content = document.querySelector("#content");
 const errorBox = document.querySelector("#error");
 let csrf = "";
@@ -293,7 +295,7 @@ async function api(path, method = "GET", data) {
   const headers = { "X-Quikcast-UI": "1" };
   if (method !== "GET") headers["X-CSRF-Token"] = csrf;
   if (data) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {
+  const res = await fetch(uiPrefix + path, {
     method,
     headers,
     credentials: "same-origin",
@@ -304,7 +306,7 @@ async function api(path, method = "GET", data) {
   if (res.status === 401 && mode === "private") {
     content.replaceChildren();
     csrf = "";
-    location.replace("/ui");
+    location.replace(uiPrefix + "/ui");
     throw new Error("Session expired");
   }
   if (!res.ok)
@@ -535,7 +537,7 @@ function publicBase(info = facts, here = location) {
   if (info.public_url) return info.public_url;
   const port = String(info.listen_port || "");
   const current = here.port || (here.protocol === "https:" ? "443" : "80");
-  if (!port || port === current) return here.origin || "";
+  if (!port || port === current) return (here.origin || "") + uiPrefix;
   const scheme = info.tls ? "https:" : "http:";
   const standard =
     (scheme === "https:" && port === "443") ||
@@ -1518,7 +1520,7 @@ if (mode === "login") {
         username: document.querySelector("#username").value,
         password: document.querySelector("#password").value,
       });
-      location.replace("/ui");
+      location.replace(uiPrefix + "/ui");
     } catch (err) {
       errorBox.textContent = err.message;
     } finally {
@@ -1546,7 +1548,7 @@ if (mode === "login") {
       await api("/ui/logout", "POST");
       content.replaceChildren();
       csrf = "";
-      location.replace("/ui");
+      location.replace(uiPrefix + "/ui");
     } catch (err) {
       errorBox.textContent = err.message;
       setBusy(false);

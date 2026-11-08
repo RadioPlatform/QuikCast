@@ -140,6 +140,8 @@ Only list infrastructure you control. Anyone you trust here can claim any client
 
 IP addresses or CIDR networks (IPv4 or IPv6) of your proxies. When a connection comes from one of these, Quikcast reads the `X-Forwarded-For` header and walks it right to left, stopping at the first address that is not itself trusted. Bare addresses mean a single host (`/32` or `/128`). Hostnames and ports are rejected. Errors name the entry, for example `trusted_proxies.ips[1]`.
 
+The same trust decision applies to `X-Forwarded-Prefix`, which lets the [operator console](#ui) work behind a proxy that mounts it under a path prefix.
+
 ### `providers`
 
 > **Type** `array of strings` · **Default** `[]` · **Values** `"cloudflare"` · **Applies** reload
@@ -257,6 +259,8 @@ mode = "private"
 username = "admin"
 password_file = "secrets/ui-password"
 ```
+
+Behind a reverse proxy that serves the console under a path prefix and strips it before forwarding (for example `/28000/ui` forwarded as `/ui`), the proxy can send `X-Forwarded-Prefix: /28000`. Quikcast then prefixes the console's asset, script and link URLs, its API calls, its redirects and the session cookie `Path` (`/28000/ui`). The header is honoured **only** when the connecting TCP peer is listed in [`[trusted_proxies]`](#trusted-proxies); from anyone else it is ignored. A value is accepted only if it starts with `/`, has no trailing `/`, no `//` and no `..`, uses only letters, digits and `. _ ~ - /`, and is at most 128 characters; anything else (or a repeated header) is ignored as if it was not sent. Without the header the console is served exactly as before. Stream URLs shown in the console use `[ui] public_url` when set; otherwise same-origin links also carry the prefix.
 
 The console has one operator identity, separate from source, HLS and management credentials. Any change to the effective UI settings, including a password change, signs out existing sessions after the next reload.
 

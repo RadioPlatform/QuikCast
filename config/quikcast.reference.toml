@@ -37,6 +37,8 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ips = ["127.0.0.1", "10.0.0.0/8", "2001:db8::/32"] # up to 64 IPs/CIDRs; XFF is honoured only from these
 # providers = ["cloudflare"]  # bundled Cloudflare ranges; trusts CF-Connecting-IP from direct CF peers
 # proxy_protocol = false      # true: public peers (must match ips/providers) send PROXY v1/v2 first
+# Also from these peers only: "X-Forwarded-Prefix: /28000" makes the /ui console emit URLs, redirects and the
+# cookie Path under that prefix (for a proxy that strips it). Must start with "/", no trailing "/", "//" or "..".
 
 # ---------------------------------------------------------------------------
 # Management API (private, on admin_listen)                   (reload)
