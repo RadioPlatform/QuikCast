@@ -1,12 +1,10 @@
 # Quickstart
 
-In about five minutes you will have a working radio station on your own machine. You will create a password, write a three-line config, start the server, send it a test tone, and listen.
-
-You need Quikcast [installed](/guide/installation). The test tone uses [FFmpeg](https://ffmpeg.org/); if you would rather use BUTT, skip to [Connect an encoder](/guide/connect-encoder).
+A working radio station on your own machine in about five minutes. You need Quikcast [installed](/guide/installation). The test tone uses [FFmpeg](https://ffmpeg.org/); to use BUTT instead, skip to [Connect an encoder](/guide/connect-encoder).
 
 ## 1. Make a folder and a password
 
-Your encoder needs a password to prove it is allowed to broadcast. Quikcast reads it from a file, so it never sits in your config.
+Your encoder needs a password to broadcast. Quikcast reads it from a file, so it never sits in your config.
 
 ```sh
 mkdir quikcast && cd quikcast
@@ -14,7 +12,7 @@ mkdir secrets
 openssl rand -hex 16 > secrets/radio-source
 ```
 
-That creates a random 32-character password. Anything between 16 and 512 bytes works.
+That makes a random 32-character password. Anything from 16 to 512 bytes works.
 
 ## 2. Write the config
 
@@ -26,14 +24,10 @@ path = "/radio.mp3"
 secret_file = "secrets/radio-source"
 ```
 
-That's the whole file. It defines one **mount**, a stream at `/radio.mp3`, and says where its password lives. Everything else has a sensible default, including listening on `127.0.0.1:8000`.
+That's the whole file: one **mount**, a stream at `/radio.mp3`, and where its password lives. Everything else has a default, including listening on `127.0.0.1:8000`.
 
 ::: info Paths are relative to the config file
 `secrets/radio-source` is looked up next to `quikcast.toml`, wherever you start the program from.
-:::
-
-::: tip `[[mounts]]` or `[[mount]]`
-Both spellings work. `[[mounts]]` is the name of the list, with one block per mount; `[[mount]]` (and `[[relay]]`) are accepted if you prefer the singular. Pick one per file.
 :::
 
 ## 3. Check it, then start it
@@ -45,9 +39,9 @@ quikcast --config quikcast.toml --check
 quikcast --config quikcast.toml
 ```
 
-`--check` is worth knowing: it reads every file your config mentions and reports any problem without starting the server. Use it before every change.
+`--check` reads every file your config mentions and reports any problem without starting the server. Use it before every change.
 
-You should see a log line like `quikcast accepting connections`. Leave this window open.
+Look for the log line `quikcast accepting connections`, and leave this window open.
 
 ## 4. Send some audio
 
@@ -69,7 +63,7 @@ Open this in a browser, VLC, or any media player:
 http://127.0.0.1:8000/radio.mp3
 ```
 
-You should hear the tone. You have a radio station.
+You should hear the tone.
 
 ## 6. Look around
 
@@ -95,7 +89,7 @@ sequenceDiagram
   Q-->>P: live audio
 ```
 
-FFmpeg authenticated as the owner of `/radio.mp3` and started sending audio. When your player asked for the same address, Quikcast handed it the live audio. Stop FFmpeg and the listener's stream ends, which is how live streaming works. Players reconnect when the encoder returns.
+FFmpeg authenticated as the owner of `/radio.mp3` and sent audio, and Quikcast passed it to your player. If you stop FFmpeg the stream ends; players reconnect when the encoder returns.
 
 ## Next steps
 

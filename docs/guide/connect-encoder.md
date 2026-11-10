@@ -1,6 +1,6 @@
 # Connect an encoder
 
-An **encoder** captures your microphone, mixer or playlist, compresses it, and sends it to Quikcast. Anything that can broadcast to Icecast works, and the settings are the same few values each time.
+An **encoder** captures your microphone, mixer or playlist, compresses it and sends it to Quikcast. Anything that can broadcast to Icecast works, with the same few settings.
 
 ## The values you need
 
@@ -72,7 +72,7 @@ curl -u source:YOUR_PASSWORD \
   "http://127.0.0.1:8000/api/metadata?mount=/radio.mp3&mode=updinfo&song=Artist+-+Title"
 ```
 
-Icecast-compatible software that updates titles itself, such as Liquidsoap's `output.icecast`, BUTT or Mixxx, sends the same request to `/admin/metadata` (or the older `/admin/metadata.xsl`) with the source username and password. Quikcast accepts these paths on the streaming port, so no extra setting is needed. They behave exactly like `/api/metadata`, and `artist` and `title` are combined as "artist - title" when `song` is not sent.
+Icecast-compatible software that sets titles itself (Liquidsoap's `output.icecast`, BUTT, Mixxx) sends the same request to `/admin/metadata` or the older `/admin/metadata.xsl`, with the source username and password. Quikcast accepts both on the streaming port. `artist` and `title` are combined as "artist - title" when `song` is missing.
 
 If your software sends titles in a legacy character set, add `&charset=ISO-8859-1` (or set `charset` on the mount, see [configuration](/reference/configuration#charset)) and Quikcast converts it to UTF-8.
 

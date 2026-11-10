@@ -11,7 +11,7 @@ A short list of things to do before you put real listeners on your station, foll
 - [ ] **Set listener limits** that match your server's bandwidth. 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound.
 - [ ] **Set up monitoring:** scrape `/metrics` and alert when `active_sources` is 0. See [Monitoring](/guide/monitoring).
 - [ ] **Tell Quikcast about your proxy** with `trusted_proxies` if you use one, so rules see real addresses.
-- [ ] **Raise the file descriptor limit** (`ulimit -n`, `LimitNOFILE`, or `ulimits.nofile` in Docker) above `max_connections` plus about 160. Each listener is one descriptor. Quikcast raises its soft limit to the hard limit at startup and logs `open-file limit`; if the hard limit is too low it reduces public admission to fit and warns. Watch `open_files` against `open_files_limit` in `/metrics`.
+- [ ] **Raise the file descriptor limit** (`ulimit -n`, `LimitNOFILE`, or `ulimits.nofile` in Docker) above `max_connections` plus about 160, since each listener is one descriptor. Quikcast raises its soft limit to the hard limit at startup; if that is too low it reduces admission to fit and warns. Watch `open_files` against `open_files_limit` in `/metrics`.
 - [ ] **Test a reload** (`kill -HUP`) and a restart on a quiet day.
 - [ ] **Back up** `quikcast.toml` and your `secrets/` folder. There is no other state to save.
 
@@ -81,16 +81,14 @@ Change the file, then reload. Connected encoders stay connected; the **next** co
 
 ## Restarting without dropping listeners
 
-A restart disconnects everyone, and listeners must reconnect. To make it gentler, **drain** first. Draining refuses new work while letting current listeners and encoders finish:
+A restart disconnects everyone. To make it gentler, **drain** first: the server refuses new listeners and sources while current ones finish. Use **Stop accepting connections** on the console's System page, or the API:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $(cat secrets/management-token)" \
   http://127.0.0.1:9090/api/server/drain
 ```
 
-After draining, `/health/ready` returns `503`, so a load balancer stops sending new listeners. When you are ready, stop the process with `SIGTERM` (or Ctrl+C). Quikcast closes listeners and waits up to `shutdown_timeout_ms` for connections to finish.
-
-Draining is one-way: to accept traffic again, restart.
+After draining, `/health/ready` returns `503`, so a load balancer stops sending new listeners. When you are ready, stop the process with `SIGTERM` (or Ctrl+C); Quikcast waits up to `shutdown_timeout_ms` for connections to finish. Draining is one-way: to accept traffic again, restart. Relays stop reconnecting while draining, and new encoders are refused.
 
 ::: info What a restart resets
 All runtime state is in memory: connected sources and listeners, statistics, listener history, relay start/stop choices and everything in HLS. Encoders and players reconnect on their own, and your HLS producer must publish again.

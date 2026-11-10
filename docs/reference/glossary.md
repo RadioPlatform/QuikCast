@@ -10,7 +10,7 @@ See [fallback](#fallback).
 
 ### Drain
 
-Refusing new work while letting current listeners and encoders finish. Used before a restart. One-way until the process restarts.
+Refusing new work while letting current listeners and encoders finish. Used before a restart, and one-way until the process restarts. The console button is called **Stop accepting connections**.
 
 ### Encoder
 

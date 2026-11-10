@@ -1,6 +1,6 @@
 # HTTPS and proxies
 
-Most listeners and encoders should reach your station over HTTPS. You have two good options: let Quikcast serve HTTPS itself, or put a reverse proxy in front. This page covers both, and how to keep listener addresses accurate when a proxy is involved.
+Listeners and encoders should reach your station over HTTPS. Either let Quikcast serve it, or put a reverse proxy in front. This page covers both, and how to keep listener addresses accurate behind a proxy.
 
 ## Option A: HTTPS directly from Quikcast
 
@@ -62,7 +62,7 @@ location /radio.mp3 {
 }
 ```
 
-Expose only the paths you need: your mounts, `/hls/` if you use HLS, and `/api/metadata` (plus `/admin/metadata` and `/admin/metadata.xsl` for Icecast-style encoders) only if your encoder sends titles that way. **Never** forward `/api` (except that one path), any other `/admin` path, `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
+Expose only the paths you need: your mounts, `/hls/` if you use HLS, `/` and `/console/` if you serve the [status page or console](/guide/operator-console), and `/api/metadata` (plus `/admin/metadata` and `/admin/metadata.xsl` for Icecast-style encoders) only if your encoder sends titles that way. **Never** forward `/api` (except that one path), any other `/admin` path, `/internal`, `/health` or `/metrics` to the internet; they are served by the private admin address anyway.
 
 ### Encoders and proxies
 
@@ -70,7 +70,7 @@ Some encoders use the older Icecast `SOURCE` request instead of standard HTTP `P
 
 ## Real listener addresses
 
-Rules like [country and IP restrictions](/guide/access-control), statistics and logs all depend on the listener's address. Behind a proxy, Quikcast would see the proxy's address for everyone unless you tell it which proxies to believe.
+[Country and IP rules](/guide/access-control), statistics and logs depend on the listener's address. Behind a proxy, Quikcast sees the proxy's address for everyone unless you tell it which proxies to believe.
 
 ### With an HTTP proxy: X-Forwarded-For
 

@@ -1,8 +1,6 @@
 # Limit who can listen
 
-By default anyone can play your streams. You can narrow that down with rules on **IP address**, **country** and **player (User-Agent)**. Rules are optional, are checked before a listener connects, and never affect encoders (there is a [separate rule set](#limit-who-can-broadcast) for them).
-
-A person who is refused sees a plain `403 Forbidden`. The response never says which rule matched, so nobody can probe your policy.
+By default anyone can play your streams. Narrow that with rules on **IP address**, **country** and **player (User-Agent)**. Rules are optional, are checked before a listener connects, and never affect encoders (they have a [separate rule set](#limit-who-can-broadcast)). A refused listener gets a plain `403 Forbidden` that never says which rule matched.
 
 ## How rules combine
 
@@ -110,7 +108,7 @@ ip_allow = ["203.0.113.10"]
 
 ## Behind a proxy? Tell Quikcast
 
-Rules look at the listener's address. If a proxy sits in front, the address Quikcast sees is the proxy's, so every rule would apply to the wrong machine. Read [HTTPS and proxies](/guide/https-and-proxies#real-listener-addresses) to configure `trusted_proxies`.
+Rules look at the listener's address. Behind a proxy that is the proxy's address, so rules would hit the wrong machine. Configure `trusted_proxies` as described in [HTTPS and proxies](/guide/https-and-proxies#real-listener-addresses).
 
 ## Check what is applied
 

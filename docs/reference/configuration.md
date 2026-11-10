@@ -250,7 +250,7 @@ What it does not do:
 
 ## `[ui]`
 
-The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. It is compiled into the binary, so there is nothing else to install. It is off by default.
+The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. It is compiled into the binary, so there is nothing else to install. It is off by default.
 
 ```toml
 [ui]
@@ -260,7 +260,7 @@ username = "admin"
 password_file = "secrets/ui-password"
 ```
 
-Behind a reverse proxy that serves the console under a path prefix and strips it before forwarding (for example `/28000/console` forwarded as `/console`), the proxy can send `X-Forwarded-Prefix: /28000`. Quikcast then prefixes the console's asset, script and link URLs, its API calls, its redirects and the session cookie `Path` (`/28000/ui`). The header is honoured **only** when the connecting TCP peer is listed in [`[trusted_proxies]`](#trusted-proxies); from anyone else it is ignored. A value is accepted only if it starts with `/`, has no trailing `/`, no `//` and no `..`, uses only letters, digits and `. _ ~ - /`, and is at most 128 characters; anything else (or a repeated header) is ignored as if it was not sent. Without the header the console is served exactly as before. Stream URLs shown in the console use `[ui] public_url` when set; otherwise same-origin links also carry the prefix.
+Behind a reverse proxy that serves the console under a path prefix and strips it (for example `/28000/console` forwarded as `/console`), the proxy can send `X-Forwarded-Prefix: /28000`. Quikcast then prefixes the console's asset, script and link URLs, its API calls, its redirects and the session cookie `Path` (`/28000/console`). The header is honoured **only** from peers listed in [`[trusted_proxies]`](#trusted-proxies). A value must start with `/`, have no trailing `/`, `//` or `..`, use only letters, digits and `. _ ~ - /`, and be at most 128 characters; anything else, or a repeated header, is ignored. Stream URLs in the console use `[ui] public_url` when set; otherwise same-origin links carry the prefix too.
 
 The console has one operator identity, separate from source, HLS and management credentials. Any change to the effective UI settings, including a password change, signs out existing sessions after the next reload.
 
@@ -495,7 +495,7 @@ The most listeners this mount allows. `0` removes the per-mount cap (the global 
 
 > **Type** `string` · **Default** UTF-8 · **Applies** reload
 
-The character set of title text sent to the [metadata endpoint](/guide/connect-encoder#updating-the-song-title) for this mount, for encoders that cannot send UTF-8. Quikcast converts it to UTF-8 before listeners see it. Use a standard name such as `ISO-8859-1` or `windows-1252`. Note that `ISO-8859-1` is treated as `windows-1252`, which only differs in a few punctuation characters. A `charset=` field on an individual metadata request overrides this value. Text that is not valid in the chosen set is rejected rather than garbled. UTF-16 and other non-ASCII-compatible sets are not supported.
+The character set of title text sent to the [metadata endpoint](/guide/connect-encoder#updating-the-song-title) for this mount, for encoders that cannot send UTF-8. Quikcast converts it to UTF-8 before listeners see it. Use a standard name such as `ISO-8859-1` or `windows-1252` (`ISO-8859-1` is treated as `windows-1252`). A `charset=` field on a metadata request overrides this value. Text that is not valid in the chosen set is rejected rather than garbled. UTF-16 and other non-ASCII-compatible sets are not supported.
 
 ### `max_listener_duration`
 
@@ -507,7 +507,7 @@ The longest a single listener may stay connected to this mount. When the time is
 
 > **Type** `string` (file path) · **Default** none · **Applies** reload
 
-An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)** and at most 8 MiB. Quikcast sends the bytes as-is and never converts audio, so the clip must match the live stream's **format, sample rate and channel count**; bitrate may differ. Before sending the clip, Quikcast compares it with the stream's first frame. If anything differs (an AAC intro on an MP3 mount, 48 kHz against 44.1 kHz, mono against stereo), the listener gets no intro and a warning naming both formats is logged once. ID3 tags are stripped. Ogg and FLAC mounts do not support intros. Because the check needs the stream's first frame, the intro starts once the encoder is sending audio.
+An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)** and at most 8 MiB. Quikcast never converts audio, so the clip must match the live stream's **format, sample rate and channel count**; bitrate may differ. Quikcast compares it with the stream's first frame, and if anything differs (an AAC intro on an MP3 mount, 48 kHz against 44.1 kHz, mono against stereo) the listener gets no intro and a warning naming both formats is logged once. ID3 tags are stripped. Ogg and FLAC mounts do not support intros, and the intro starts once the encoder is sending audio.
 
 ```toml
 [[mounts]]

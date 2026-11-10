@@ -1,8 +1,6 @@
 # Deploy on Dokploy
 
-[Dokploy](https://dokploy.com) is a self-hosted platform that runs Docker apps behind Traefik with automatic HTTPS. This guide deploys Quikcast on it with a domain, your own config and secrets, and a health check. It takes about 15 minutes, most of it the first build.
-
-You need a server with Dokploy installed, a domain (or subdomain) pointing at it, and the Quikcast repository or image.
+[Dokploy](https://dokploy.com) is a self-hosted platform that runs Docker apps behind Traefik with automatic HTTPS. This guide deploys Quikcast on it with a domain, your own config and secrets, and a health check, in about 15 minutes (mostly the first build). You need a server with Dokploy, a domain pointing at it, and the Quikcast repository or image.
 
 ## How the pieces fit
 
@@ -14,7 +12,7 @@ flowchart LR
   C["Config + secrets<br/>Dokploy file mounts"] --> Q
 ```
 
-Traefik terminates HTTPS and forwards plain HTTP to port `8000` in the container. The private admin port (`9090`) stays inside the container on purpose: the image's health check uses it, and nothing outside should.
+Traefik terminates HTTPS and forwards plain HTTP to port `8000`. The private admin port (`9090`) stays inside the container: the image's health check uses it, and nothing outside should.
 
 ## 1. Create the application
 
@@ -96,7 +94,7 @@ Press **Deploy** and watch the **Logs** tab. You are looking for:
 quikcast accepting connections listen=0.0.0.0:8000 admin_listen=127.0.0.1:9090
 ```
 
-The **Deployments** tab should show a healthy container. Quikcast's Docker image has its own health check, so Dokploy marks it unhealthy if the server stops answering.
+The **Deployments** tab should show a healthy container. The image has its own health check, so Dokploy flags it if the server stops answering.
 
 ## 5. Connect an encoder and listen
 
@@ -130,7 +128,7 @@ Edit the file mount's content (the config or a secret) and press **Save**, then 
 - **Redeploy.** Simple, but it disconnects everyone briefly. Encoders and players reconnect on their own.
 - **Reload without disconnecting.** Open the application's **Terminal** tab and run `kill -HUP 1`. Quikcast is the container's main process, so this applies passwords, access rules, relays and the console settings instantly. Listeners and encoders stay connected. See [what can be reloaded](/reference/configuration#what-can-be-reloaded).
 
-A file mount only changes inside the container after a redeploy or restart. If you save a change and then reload, check the Dokploy docs for your version on when mounts refresh, or simply redeploy.
+A file mount only changes inside the container after a redeploy or restart, so if a reload does not pick up your change, redeploy.
 
 ### Check health and metrics
 
@@ -143,7 +141,7 @@ curl -s http://127.0.0.1:9090/metrics | head
 
 ### Size the container
 
-Quikcast's audio uses little CPU, but bandwidth adds up: 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound. Check your server's network. In **Advanced → Resources** you can cap CPU and memory. Real memory use follows your audio (stream buffers plus connected listeners) and sits well below the `retained_audio_budget` figure, which is only a startup ceiling. Watch it in Dokploy's monitoring and leave headroom before setting a limit. See [Capacity and limits](/reference/limits).
+Audio uses little CPU, but bandwidth adds up: 1,000 listeners at 128 kbit/s is about 128 Mbit/s outbound. In **Advanced → Resources** you can cap CPU and memory. Real memory use sits well below `retained_audio_budget`, which is only a startup ceiling, so watch it in Dokploy's monitoring and leave headroom before setting a limit. See [Capacity and limits](/reference/limits).
 
 ### Nothing to back up
 
@@ -159,10 +157,10 @@ All runtime state is in memory. Keep a copy of your config and secrets, which li
 | `404 page not found` from Traefik | The domain is not attached to this application, or DNS points somewhere else. |
 | HTTPS certificate error | DNS does not point at the server yet, or ports 80/443 are blocked. Let's Encrypt needs both. |
 | Listeners all show the same IP | Add Traefik's network to `[trusted_proxies] ips`. Docker networks are usually `10.0.0.0/8` or `172.16.0.0/12`. |
-| Startup says `retained audio budget cannot cover admission reservations` | Your limits need more memory than `retained_audio_budget` allows (older versions failed here with just three mounts; the default budget is now 2 GiB). Lower `max_listeners` under `[limits]`, or raise the budget. See [Capacity and limits](/reference/limits). |
+| Startup says `retained audio budget cannot cover admission reservations` | Your limits need more memory than `retained_audio_budget` allows. Lower `max_listeners` under `[limits]` or raise the budget. See [Capacity and limits](/reference/limits). |
 | Stream cuts off after a few minutes | A proxy timeout in front of Traefik (a CDN or load balancer). Long-lived audio needs long timeouts and no buffering. |
 | Console login loops | Use the HTTPS domain. The session cookie is `Secure`, so browsers drop it over plain HTTP. |
 
 ## Compose instead of an application
 
-Prefer **Compose**? Create a Compose service and paste the repository's `docker-compose.yml`, then add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler and is what this guide recommends.
+Prefer **Compose**? Create a Compose service, paste the repository's `docker-compose.yml`, add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.

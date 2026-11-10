@@ -58,7 +58,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ---------------------------------------------------------------------------
 # Operator console                                            (reload)
 # ---------------------------------------------------------------------------
-# [ui]
+# [ui]                         # [console] is accepted as an alias
 # enabled = false
 # mode = "private"              # "private": login + controls at /console. "public": status page at /. "both": the two together
 # username = "admin"

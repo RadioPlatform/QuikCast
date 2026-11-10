@@ -1,6 +1,6 @@
 # Streams and mounts
 
-A **mount** is one stream. It has a URL path, a password for the encoder that feeds it, and (optionally) its own listener limit and access rules. You can run many mounts on one server.
+A **mount** is one stream: a URL path, a password for the encoder that feeds it, and optionally its own listener limit and access rules. One server can run many.
 
 ## Add more streams
 
@@ -19,7 +19,7 @@ listener_limit = 100
 
 Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts.
 
-You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see [reload](/guide/production#change-settings-without-stopping)). New streams are available at once and other streams are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names each removed mount. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
+You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see [reload](/guide/production#change-settings-without-stopping)). New streams are available at once and others are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names it. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
 
 ::: tip Use a different password per mount
 Give each stream its own secret file. Then a leaked password only lets someone take over that one stream.
@@ -29,7 +29,7 @@ Give each stream its own secret file. Then a leaked password only lets someone t
 
 - Start with `/`, with no trailing `/`. Nested paths such as `/stations/jazz` are fine.
 - Letters, digits and `/ . _ - ~` only. Paths are case-sensitive.
-- `/api`, `/admin`, `/internal`, `/health`, `/metrics` and `/hls` are reserved.
+- `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui` and `/console` are reserved.
 
 ## Playlist files
 
@@ -41,7 +41,7 @@ Add `.m3u`, `.pls` or `.xspf` to any mount path to get a playlist that points at
 
 ## One source per mount
 
-Only one encoder can broadcast to a mount at a time. A second encoder is refused with `409`, so a forgotten test encoder can never silently replace your real show. When the encoder disconnects, its listeners are disconnected too, and players reconnect when the next session starts.
+One encoder per mount. A second one is refused with `409`, so a forgotten test encoder can never replace your real show. When the encoder disconnects, its listeners are disconnected too, and players reconnect when the next session starts.
 
 If you want a *live DJ takes over from the playlist* workflow, do the switching in Liquidsoap and send Quikcast a single stream. See [How it fits with Icecast and Liquidsoap](/guide/introduction#how-it-fits-with-icecast-and-liquidsoap).
 
@@ -90,4 +90,4 @@ For listed mounts, your encoder (BUTT, Liquidsoap) sends the name, genre and son
 | Ogg Vorbis, Opus, Ogg FLAC | `audio/ogg`, `application/ogg` | Titles travel inside the stream. |
 | FLAC | `audio/flac` | Native FLAC, for lossless streams. |
 
-Quikcast does not convert between formats. Each listener receives exactly what the encoder sent, so choose a format your audience's players support.
+Quikcast does not convert between formats: each listener gets exactly what the encoder sent.

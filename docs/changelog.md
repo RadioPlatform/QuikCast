@@ -4,10 +4,13 @@ What changed in each release of Quikcast. Downloads and checksums are on the [re
 
 ## Unreleased
 
-- **The console moved to `/console`.** The operator console is now at `/console` instead of `/ui`. Anything under `/ui` (pages, assets, `/ui/status`) redirects to the same address under `/console`, so bookmarks and status widgets keep working. `/console` is now a reserved mount path as well. A reverse proxy that strips a path prefix should now forward `/28000/console` as `/console`.
-- **Status page at `/`, and both at once.** `[ui] mode` accepts `"both"`: the public status page is served at `/` and the sign-in console stays at `/console`. `mode = "public"` now also serves the status page at `/` (it was at `/ui`) and has no console.
-- **Play on the status page.** Live streams get a Play button that turns into Stop, and show the bitrate the encoder announces. `/console/status` also returns `public_url`, `listen_port` and `tls`, and each stream a `bitrate_kbps`. The page shows the server version.
-- **Not found.** The generic 404 body now reads "Not found" instead of "Mount unavailable".
+- **A redesigned console.** A dark sidebar, a theme menu (System, Light or Dark), filled icons and flatter cards. Mounts get copy and play icons; Play becomes Stop while that mount streams. The player bar is rebuilt for live audio: Stop and Play instead of Pause, a volume meter, and a title that follows track changes. Listeners get an **Info** button with that listener's exact values, Relays show the last error, and times read as "Since 02:25 AM". The HLS page lists directory streams with their listener sessions, and the Overview counts them.
+- **The console moved to `/console`.** It was at `/ui`. Anything under `/ui`, including `/ui/status`, redirects to the same address under `/console`, so bookmarks and widgets keep working. `/console` is now a reserved mount path too. A proxy that strips a prefix should forward `/28000/console` as `/console`.
+- **`[console]` is an alias of `[ui]`.** Either table name works in the config; use one per file.
+- **Status page at `/`, and both at once.** `[ui] mode` accepts `"both"`: the public status page at `/` and the sign-in console at `/console`. `mode = "public"` now serves the status page at `/` instead of `/ui`.
+- **Play and bitrate on the status page.** Live streams get a Play button that becomes Stop, show the bitrate the encoder announces, and the header shows the server version. `/console/status` also returns `public_url`, `listen_port` and `tls`, and each stream a `bitrate_kbps`.
+- **"Stop accepting connections".** The console calls draining by what it does. The API and `/drain` endpoint are unchanged, and it is still one-way until a restart.
+- **Smaller changes.** The generic 404 body now reads "Not found" instead of "Mount unavailable".
 
 ## 0.2.6 (2026-11-08)
 

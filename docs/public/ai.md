@@ -2155,7 +2155,7 @@ The token written directly in the config. It works, but keeps a secret in a file
 
 ### `[ui]`
 
-The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. It is compiled into the binary, so there is nothing else to install. It is off by default.
+The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. It is compiled into the binary, so there is nothing else to install. It is off by default.
 
 ```toml
 [ui]
@@ -2398,7 +2398,7 @@ The most listeners this mount allows. `0` removes the per-mount cap (the global 
 
 > **Type** `string` · **Default** UTF-8 · **Applies** reload
 
-The character set of title text sent to the [metadata endpoint](/guide/connect-encoder#updating-the-song-title) for this mount, for encoders that cannot send UTF-8. Quikcast converts it to UTF-8 before listeners see it. Use a standard name such as `ISO-8859-1` or `windows-1252`. Note that `ISO-8859-1` is treated as `windows-1252`, which only differs in a few punctuation characters. A `charset=` field on an individual metadata request overrides this value. Text that is not valid in the chosen set is rejected rather than garbled. UTF-16 and other non-ASCII-compatible sets are not supported.
+The character set of title text sent to the [metadata endpoint](/guide/connect-encoder#updating-the-song-title) for this mount, for encoders that cannot send UTF-8. Quikcast converts it to UTF-8 before listeners see it. Use a standard name such as `ISO-8859-1` or `windows-1252` (`ISO-8859-1` is treated as `windows-1252`). A `charset=` field on a metadata request overrides this value. Text that is not valid in the chosen set is rejected rather than garbled. UTF-16 and other non-ASCII-compatible sets are not supported.
 
 ### `max_listener_duration`
 
@@ -2410,7 +2410,7 @@ The longest a single listener may stay connected to this mount. When the time is
 
 > **Type** `string` (file path) · **Default** none · **Applies** reload
 
-An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)** and at most 8 MiB. Quikcast sends the bytes as-is and never converts audio, so the clip must match the live stream's **format, sample rate and channel count**; bitrate may differ. Before sending the clip, Quikcast compares it with the stream's first frame. If anything differs (an AAC intro on an MP3 mount, 48 kHz against 44.1 kHz, mono against stereo), the listener gets no intro and a warning naming both formats is logged once. ID3 tags are stripped. Ogg and FLAC mounts do not support intros. Because the check needs the stream's first frame, the intro starts once the encoder is sending audio.
+An audio file played to every new listener before the live stream starts, such as a station ID or a short jingle. Paths are relative to the config file. The file must be **MP3 or AAC (ADTS)** and at most 8 MiB. Quikcast never converts audio, so the clip must match the live stream's **format, sample rate and channel count**; bitrate may differ. Quikcast compares it with the stream's first frame, and if anything differs (an AAC intro on an MP3 mount, 48 kHz against 44.1 kHz, mono against stereo) the listener gets no intro and a warning naming both formats is logged once. ID3 tags are stripped. Ogg and FLAC mounts do not support intros, and the intro starts once the encoder is sending audio.
 
 ```toml
 [[mounts]]

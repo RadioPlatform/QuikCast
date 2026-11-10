@@ -1,6 +1,6 @@
 # Monitoring
 
-Quikcast gives you three ways to see what is happening: **health checks** (is it alive?), **metrics** (numbers over time), and **logs** (what happened and why). All three work without any extra software.
+Three ways to see what is happening: **health checks** (is it alive?), **metrics** (numbers over time) and **logs** (what happened and why). None needs extra software.
 
 ## Health checks
 
@@ -16,7 +16,7 @@ curl -fsS http://127.0.0.1:9090/health/ready
 ```
 
 ::: info Ready does not mean "on air"
-Readiness only says the server is accepting connections. It does not check that an encoder is connected or that audio is playing. To alert on a silent station, watch the `active_sources` metric below.
+Readiness only says the server is accepting connections, not that an encoder is connected. To alert on a silent station, watch `active_sources` below.
 :::
 
 ## Prometheus metrics
@@ -92,7 +92,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   "http://127.0.0.1:9090/api/history?mount=/radio.mp3&minutes=1440"
 ```
 
-Unique-listener counts are estimates (about 3% error) and listener addresses are never stored. History is lost when Quikcast restarts. For anything you want to keep for months, scrape the metrics into Prometheus. See the [API reference](/reference/management-api#listener-history) for the response format.
+Unique-listener counts are estimates (about 3% error), and listener addresses are never stored. History is lost on restart; for long-term graphs, scrape the metrics into Prometheus. See the [API reference](/reference/management-api#listener-history) for the format.
 
 ## Logs
 

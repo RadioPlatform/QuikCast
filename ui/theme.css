@@ -194,9 +194,14 @@ html[data-theme="dark"] {
     height: 18px;
     flex-shrink: 0;
   }
+  /* A neutral highlight: selecting text never recolours it. */
   ::selection {
-    background: var(--signal-soft);
-    color: var(--signal-ink);
+    background: color-mix(in srgb, var(--ink) 18%, transparent);
+    color: inherit;
+  }
+  .rail ::selection,
+  .player ::selection {
+    background: rgb(255 255 255 / 24%);
   }
 }
 @layer components {
@@ -213,6 +218,19 @@ html[data-theme="dark"] {
     margin-left: 1px;
     font-size: 1.25em;
     line-height: 1;
+  }
+  /* A plain blue, not the violet accent. */
+  .brand-dot {
+    color: #1d4ed8;
+  }
+  html[data-theme="dark"] .brand-dot,
+  .rail .brand-dot {
+    color: #3b82f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .brand-dot {
+      color: #3b82f6;
+    }
   }
   .skip-link {
     position: absolute;

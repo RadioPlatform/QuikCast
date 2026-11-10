@@ -1,8 +1,8 @@
 # Signed, expiring links
 
-Signed links let **your own application** decide who may listen. Your app creates a link that works for a limited time; Quikcast only checks that the link is genuine and not expired. There are no accounts, sessions or callbacks in Quikcast, so it stays simple and fast.
+Signed links let **your own application** decide who may listen. Your app creates a link that works for a limited time; Quikcast only checks that it is genuine and not expired. There are no accounts, sessions or callbacks.
 
-Typical uses: members-only streams, paid access, or a "listen now" button that only works for an hour.
+Typical uses: members-only streams, paid access, or a "listen now" button that works for an hour.
 
 ```mermaid
 sequenceDiagram

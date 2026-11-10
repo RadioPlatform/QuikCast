@@ -1,6 +1,6 @@
 # Primary and replica servers
 
-Run more than one Quikcast server and let the others copy the first one's streams on their own. The **primary** is the server your encoders connect to. A **replica** asks the primary which streams it has and relays each one, so listeners can connect to whichever server is closest, and you can add capacity by starting another replica.
+Run more than one Quikcast server and let the others copy the first one's streams. The **primary** is the server your encoders connect to. A **replica** asks the primary which streams it has and relays each one, so listeners can use whichever server is closest, and you add capacity by starting another replica.
 
 ```mermaid
 flowchart LR
@@ -11,9 +11,7 @@ flowchart LR
   R2 --> L2["Listeners"]
 ```
 
-This is the same idea as Icecast's master and slave servers. Quikcast calls the roles **primary** and **replica**.
-
-You do not need this to relay one or two known streams. For that, use a [relay](/guide/relays). Use a replica when you want a server to follow *every* stream of another one, including streams added later, without editing its config each time.
+This is Icecast's master and slave idea. To relay one or two known streams, use a [relay](/guide/relays) instead. Use a replica when a server should follow *every* stream of another, including streams added later, without editing its config.
 
 ## 1. Set up the primary
 
@@ -31,9 +29,7 @@ Make the password at least 16 characters, like a mount password:
 openssl rand -base64 24 > secrets/replica-password
 ```
 
-That is the whole change. The primary now answers `GET /api/streams` on its public address, but only to someone who signs in with that password.
-
-By default the primary shares every mount that anyone can listen to. It leaves out:
+That is the whole change. The primary now answers `GET /api/streams` on its public address, but only with that password. It shares every publicly playable mount except:
 
 - mounts protected by [signed links](/guide/signed-urls), because a replica could not play them
 - mounts that are themselves copies made by a replica, so two servers can never copy each other in a loop
@@ -57,22 +53,22 @@ username = "replica"
 secret_file = "secrets/primary-password"
 ```
 
-The replica needs no `[[mounts]]` of its own. Start it and, within a few seconds, every stream on the primary appears on the replica at the **same path**: listeners who used `https://radio.example.com/radio.mp3` can use `https://eu.example.com/radio.mp3`.
+The replica needs no `[[mounts]]` of its own. Within a few seconds of starting, every stream on the primary appears at the **same path**: `https://radio.example.com/radio.mp3` is also `https://eu.example.com/radio.mp3`.
 
-`primary` is the address of the server only: no path. The replica reads the primary's list of streams over the primary's normal public address, and uses the same address to relay each stream's audio.
+`primary` is the server's address only, with no path. The replica reads the stream list and relays the audio over that same public address.
 
 ## How it behaves
 
 - **Streams follow the primary.** The replica checks the list every `refresh_secs` (30 by default). A new stream gets a mount and a relay. A stream that leaves the list is removed, and its listeners are disconnected.
-- **Relays connect on demand.** By default a replica connects to the primary for a stream only while someone is listening to it there, then disconnects after a while. A replica that carries 40 streams does not hold 40 connections open all day. The first listener of a quiet stream waits a moment for it to connect. See [on-demand relays](/guide/relays#connect-only-when-someone-listens). Set `on_demand = false` to keep every relay connected.
+- **Relays connect on demand.** A replica connects to the primary for a stream only while someone is listening, then disconnects after a while, so 40 streams do not mean 40 open connections. The first listener of a quiet stream waits a moment. See [on-demand relays](/guide/relays#connect-only-when-someone-listens); set `on_demand = false` to keep every relay connected.
 - **A primary that goes down does not take the replica down.** If the list cannot be read, the replica keeps the streams it has and logs a warning once. It carries on when the primary returns.
 - **Your own mounts win.** If the replica already has a `[[mounts]]` entry with the same path, that mount is left alone and the primary's stream with that path is not copied.
-- **Everything is visible as normal relays.** Replicated streams show up under Relays and Mounts in the [console](/guide/operator-console) and in the management API like any other relay. Stopping one with **Reconnect relay** or the API works as usual.
-- **Listeners count on the replica.** A replica's listeners connect to the replica. The primary sees one connection per stream, not one per listener, so the primary's load stays flat as you add replicas.
+- **They are normal relays.** Replicated streams show under Relays and Mounts in the [console](/guide/operator-console) and in the management API like any other relay.
+- **Listeners count on the replica.** The primary sees one connection per stream, not one per listener, so its load stays flat as you add replicas.
 
 ## Send listeners to replicas
 
-A primary can send listeners to its replicas, as Icecast does with "redirect". The listener's player is told to connect to a replica instead, so the audio stops flowing through the primary. Turn it on in two places.
+A primary can redirect listeners to its replicas, as Icecast does, so audio no longer flows through the primary. Turn it on in two places.
 
 On each replica, say what its own public address is. The replica then announces itself, and the streams it carries, to the primary every time it checks the list:
 

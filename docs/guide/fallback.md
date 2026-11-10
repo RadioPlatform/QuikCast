@@ -26,7 +26,7 @@ path = "/automation.mp3"
 secret_file = "secrets/automation-source"
 ```
 
-Listeners keep the address `/live.mp3`. There is no redirect: Quikcast simply attaches them to the backup behind the scenes. Run your always-on playlist into `/automation.mp3`, and your live show into `/live.mp3`.
+Listeners keep the address `/live.mp3`; there is no redirect. Run your always-on playlist into `/automation.mp3` and your live show into `/live.mp3`.
 
 ## How it behaves
 
@@ -34,12 +34,12 @@ Listeners keep the address `/live.mp3`. There is no redirect: Quikcast simply at
 - **Coming back.** When the main stream returns, MP3 and AAC listeners on the backup move back to it at a safe point in the audio, without reconnecting. Other formats stay on the backup until they reconnect.
 - **When the backup itself drops.** Its listeners are disconnected and reconnect, at which point the chain is evaluated again.
 - **Limits.** A listener served by the backup counts against the backup's limit, not the main stream's.
-- **When a mount is full.** By default a listener who arrives at a mount that has reached its `listener_limit` is refused, even if its fallback is healthy. Add `fallback_when_full = true` to send those listeners to the fallback instead (see below).
+- **When a mount is full.** A listener arriving at a mount at its `listener_limit` is refused, even if its fallback is healthy, unless you set `fallback_when_full` (below).
 - **Chains.** A chain can be up to eight mounts long. Unknown targets, loops and chains that are too long are rejected at startup.
 
 ## Overflow when a mount is full
 
-A fallback is not only for outages. Set `fallback_when_full = true` on a mount and listeners who arrive once it has reached its `listener_limit` are served by its fallback instead of being refused:
+A fallback also works for overflow. With `fallback_when_full = true`, listeners who arrive once the mount is at its `listener_limit` are served by the fallback instead of being refused:
 
 ```toml
 [[mounts]]
@@ -64,7 +64,7 @@ The 501st listener of `/live.mp3` hears `/overflow.mp3`. A typical overflow moun
 - To send overflow listeners to another server instead, see [redirecting listeners to replicas](/guide/replicas#send-listeners-to-replicas). If both are set, the redirect to replicas applies first, once a mount has `redirect_after` listeners.
 
 ::: warning Players must support the backup's format
-Quikcast never converts audio. If your main stream is MP3 and your backup is Ogg, a listener whose player cannot play Ogg will not hear the backup. Use the same format and similar bitrate for both.
+Quikcast never converts audio. If your main stream is MP3 and your backup is Ogg, a player that cannot play Ogg will not hear the backup. Use the same format and a similar bitrate.
 :::
 
 ## Fallback and relays together

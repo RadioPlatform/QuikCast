@@ -1,12 +1,12 @@
 # Troubleshooting
 
-Find your symptom, read the likely cause, apply the fix. Start with the first tip: it solves most problems.
+Find your symptom, then apply the fix.
 
 ::: tip Always run the checker first
 ```sh
 quikcast --config quikcast.toml --check
 ```
-It reports the exact setting and file at fault, for example `mounts[1].fallback: unknown fallback mount "/backup"`, and never starts the server. Secret contents are never printed.
+It reports the exact setting and file at fault, for example `mounts[1].fallback: unknown fallback mount "/backup"`, without starting the server. Secrets are never printed.
 :::
 
 ## The server will not start
@@ -18,7 +18,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | `... exactly one of secret or secret_file` | Set one, not both and not neither. |
 | `Address already in use` | Another program (maybe a second Quikcast) uses that port. Stop it or change `listen`. |
 | `admin_listen` rejected | It must be a loopback address such as `127.0.0.1:9090`. |
-| `retained audio budget cannot cover admission reservations` | Your listener limits need more memory than the budget. The message says how much. Lower `max_listeners`, or raise `retained_audio_budget`. Older versions (default budget 1 GiB) hit this with only three mounts; upgrade, or set `retained_audio_budget = 2147483648` under `[limits]`. See [Capacity and limits](/reference/limits). |
+| `retained audio budget cannot cover admission reservations` | Your listener limits need more memory than the budget; the message says how much. Lower `max_listeners` or raise `retained_audio_budget`. See [Capacity and limits](/reference/limits). |
 | `logging stdout must be a pipe, socket, terminal...` | You redirected output straight to a file. Use `\| tee file.log`, systemd or Docker. |
 | `relay ... requires a unique configured local mount` | A `[[relays]]` `mount` must match a `[[mounts]]` `path` exactly. |
 | `ip_allow_file ... contains no rules` | An allow list file with no rules would admit everyone. Add an entry, or remove the setting. |
@@ -42,7 +42,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | `404` for the stream | No source is connected to the mount (or the path is misspelled). Quikcast does not serve silence. Start your encoder. |
 | `403 Forbidden` | An [access rule](/guide/access-control) or a [signed-link check](/guide/signed-urls) refused the request. The response never says which, deliberately. Turn on `quikcast=debug` logging to see the reason. |
 | `403` only from your own computer | Testing from `127.0.0.1` against a country allow list: private addresses have no country and fail an allow list. |
-| `503` | The server is draining or full. Check `max_listeners` and `listeners_per_mount`, and `/api/server`. |
+| `503` | The server has stopped accepting connections (draining) or is full. Check `max_listeners` and `listeners_per_mount`, and `/api/server`. |
 | Stream stops after a while | Listeners who cannot keep up are disconnected. Check `slow_consumers_total`. A slow connection or an underpowered proxy is the usual cause. |
 | Works in VLC, not in the browser | The browser may not support the codec (Ogg and FLAC support varies). Try MP3 or AAC, or [HLS](/guide/hls). |
 | Everyone shows the same country or IP | You are behind a proxy. Configure [`trusted_proxies`](/guide/https-and-proxies#real-listener-addresses). |
@@ -68,6 +68,16 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | Upload `401` | The HLS username or password is wrong, or you used a mount password (they must differ). |
 | Upload `409` | A stale generation or revision, a duplicate segment, or a window that skips ahead. Re-read the stream state, then continue. |
 | Upload `503` | HLS memory or upload slots are full. Raise `allocation_budget`, or publish a shorter window. |
+
+## Console and status page
+
+| Symptom | What to check |
+|---|---|
+| `404` at `/console` | `[ui] enabled` is `false`, or `mode = "public"`, which has no console. |
+| `404` at `/` | The status page needs `mode = "public"` or `"both"`. |
+| `/ui` sends me to `/console` | The console moved. Update bookmarks and proxy rules. |
+| Signed in, then immediately signed out | The cookie is `Secure` and you are on plain HTTP. Use HTTPS, or set `secure_cookie = false` for testing. |
+| Play does nothing | The format may be unsupported by your browser, the mount has no source, or it uses signed links. The play icon's tooltip says why. |
 
 ## Reload problems
 

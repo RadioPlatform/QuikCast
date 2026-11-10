@@ -7,7 +7,7 @@ This page is about **serving** HLS from Quikcast. To pull an existing HLS statio
 :::
 
 ::: warning HLS needs a producer
-Quikcast **serves** HLS, but it does not **create** it. Something else must encode the segments. It can write them to a [directory](#serve-hls-from-a-directory) that Quikcast serves, or upload them through Quikcast's private ingest API (FFmpeg plus a small script, or your own application). With the ingest API, Quikcast validates what you upload, stores it in memory, writes the playlists, and serves everything to players. It never re-encodes anything.
+Quikcast **serves** HLS but does not **create** it. Something else must encode the segments and either write them to a [directory](#serve-hls-from-a-directory) Quikcast serves, or upload them through the private ingest API (FFmpeg plus a small script, or your own application). Quikcast validates uploads, keeps them in memory, writes the playlists and serves them. It never re-encodes.
 :::
 
 ```mermaid
@@ -32,7 +32,7 @@ Everything else has defaults. See [`[hls]` in the reference](/reference/configur
 
 ## 2. Publish a stream
 
-A producer does the following. Every call uses HTTP Basic authentication with the HLS username and password, and goes to the **private admin address** (`admin_listen`, default `127.0.0.1:9090`) under `/internal/v1/hls/`. Players, on the other hand, use the public address. That means your producer should run on the same machine as Quikcast, or reach the admin port through an SSH tunnel; the admin port is never exposed to the internet.
+A producer makes these calls with HTTP Basic authentication (the HLS username and password) to the **private admin address** (`admin_listen`, default `127.0.0.1:9090`) under `/internal/v1/hls/`. Players use the public address. Run the producer on the same machine, or reach the admin port through an SSH tunnel; never expose it to the internet.
 
 | Step | Request |
 |---|---|
@@ -44,7 +44,7 @@ A producer does the following. Every call uses HTTP Basic authentication with th
 
 ### A complete example you can run
 
-This script creates three 2-second AAC segments with FFmpeg, uploads them and publishes the playlists. It uses `bash` and `curl`.
+This `bash` and `curl` script makes three 2-second AAC segments with FFmpeg, uploads them and publishes the playlists.
 
 ```sh
 HLS=http://127.0.0.1:9090/internal/v1/hls/streams
@@ -84,7 +84,7 @@ c -X PUT $HLS/radio/master \
 ```
 
 ::: info Generations are numbers Quikcast gives you
-Creating a stream or rendition returns a long number such as `7832260401770470567`. Send it back unchanged on later calls. It proves you are talking to the stream you created, not an older one with the same name.
+Creating a stream or rendition returns a long number such as `7832260401770470567`. Send it back unchanged on later calls; it proves you mean the stream you created, not an older one with the same name.
 :::
 
 A real producer keeps uploading new segments and publishing a sliding window (for example the latest six). Every call, header and error is documented in the [HLS ingest API reference](/reference/hls-ingest-api).
@@ -99,7 +99,7 @@ Open it in Safari, VLC, or a web player such as hls.js.
 
 ## Serve HLS from a directory
 
-If another program already writes HLS to disk, such as Liquidsoap's `output.file.hls`, FFmpeg's `hls` muxer or any tool that produces `.m3u8` playlists and segments, Quikcast can serve that directory directly. No ingest API or producer password is involved.
+If another program already writes HLS to disk (Liquidsoap's `output.file.hls`, FFmpeg's `hls` muxer, any tool that makes `.m3u8` playlists and segments), Quikcast can serve that directory directly, with no ingest API or producer password.
 
 ```toml
 [hls]
@@ -120,9 +120,9 @@ Every subdirectory is one stream, served at the same public address as ingested 
 What is served:
 
 - Only regular files with an HLS extension: `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3`. Everything else is a `404`, including `.state_*.json` files and any other file or directory whose name starts with a dot.
-- Paths that try to leave the stream (`..`, encoded slashes) are refused, and a symlink is followed only if it ends up inside the same stream directory. A stream directory that is a symlink pointing outside the root is not served.
-- Playlists are read fresh on every request and sent with `Cache-Control: no-cache`. Replacing a playlist by writing a temporary file and renaming it is safe: a request sees the old file or the new one, never a mix. A file that is rewritten in place while it is read is retried, and an empty playlist is treated as missing.
-- Segments get `Cache-Control: public, max-age=3600` (not `immutable`, because a muxer may reuse a name after a restart). `HEAD`, `Range` (single byte ranges on segments) and `If-None-Match` work as they do for ingested HLS.
+- Paths that try to leave the stream (`..`, encoded slashes) are refused. A symlink is followed only if it stays inside the same stream directory, and a stream directory that links outside the root is not served.
+- Playlists are read fresh on every request with `Cache-Control: no-cache`. Writing a temporary file and renaming it is safe: a request sees the old file or the new one, never a mix. A file rewritten in place while read is retried, and an empty playlist counts as missing.
+- Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
 
 The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` needs a restart; files and subdirectories can appear and disappear at any time.
@@ -140,7 +140,7 @@ HLS has no connection to count, so Quikcast reports **unique client IPs** that f
  "playlist_requests": 5231, "segment_requests": 5198}
 ```
 
-`GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the individual listener sessions (a client address plus user agent that was active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). Counts and sessions reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address rather than the proxy's.
+`GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the listener sessions (a client address plus user agent active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). The console's HLS page shows the same sessions. Counts reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
 
 ## Supported formats
 
@@ -159,5 +159,4 @@ Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and
 - **Ingested HLS lives in memory.** (Directory HLS stays on disk.) Restarting Quikcast clears all HLS content. Your producer must register and upload again.
 - **Public URLs are generated for you.** Players only need the master playlist address. Everything else comes from it.
 - **Protect a stream** with [signed links](/guide/signed-urls#hls-streams) if it should not be public.
-- **Caching is already tuned.** Playlists are served `no-cache`; segments are immutable and cached for a year, which is what CDNs want.
-- **Range requests work.** Single byte ranges return `206`, which players use when seeking.
+- **Caching is already tuned.** Playlists are `no-cache`; ingested segments are immutable and cached for a year, which is what CDNs want.

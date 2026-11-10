@@ -100,7 +100,7 @@ How it behaves:
 3. Everyone who joins while it is connected shares the one upstream connection.
 4. When the last listener leaves, the relay waits `idle_timeout_ms` and then disconnects. A listener who returns in that window finds the stream still running.
 
-The first listener waits for the origin to connect, so expect a short delay (usually one to a few seconds) before audio starts. Keep `idle_timeout_ms` at or above `wake_wait_ms`. If the mount has a [fallback](/guide/fallback), a waking listener is served the fallback straight away instead of waiting, and, as with any fallback, MP3 and AAC listeners move back to the relay once it is live.
+The first listener waits a few seconds for the origin to connect. Keep `idle_timeout_ms` at or above `wake_wait_ms`. If the mount has a [fallback](/guide/fallback), a waking listener is served the fallback straight away, and MP3 and AAC listeners move back to the relay once it is live.
 
 An on-demand relay shows `state: stopped` and `stopped_reason: idle` while waiting. A relay stopped through the management API stays stopped until you reconnect it; listeners do not wake it.
 
@@ -120,10 +120,10 @@ Set `enabled = false` on a relay to have it start stopped.
 ## Relay an HLS stream
 
 ::: warning HLS relays are not reliable yet
-Treat this feature as **experimental**. It has been tested, but HLS packaging varies a lot between stations, so it can be unreliable: some streams will not work, and a stream that works today can stop working when the station changes its packaging. You may hear gaps, repeated or skipped audio, or the relay may reconnect. Use an Icecast or SHOUTcast URL for the same station whenever one exists, and do not depend on an HLS relay for anything that must stay on air.
+Treat this as **experimental**. HLS packaging varies a lot between stations: some streams will not work, a working one can stop when the station changes its packaging, and you may hear gaps, repeated or skipped audio, or reconnects. Use an Icecast or SHOUTcast URL when one exists, and do not depend on an HLS relay for anything that must stay on air.
 :::
 
-Many stations publish only HLS (a `.m3u8` playlist with small audio segments). Point a relay at the playlist and Quikcast republishes it on your mount as an ordinary continuous stream, so your listeners and players do not need to know it started as HLS.
+Many stations publish only HLS (a `.m3u8` playlist of small audio segments). Point a relay at the playlist and Quikcast republishes it on your mount as an ordinary continuous stream.
 
 ```toml
 [[mounts]]
@@ -169,13 +169,13 @@ Good to know:
 
 ## Old SHOUTcast servers
 
-Streams from older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` status line instead of `HTTP/1.1 200 OK`. Quikcast accepts that automatically, so you can relay them like any other URL. No setting is needed.
+Older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` status line. Quikcast accepts it, so relay them like any other URL.
 
 ## Things worth knowing
 
 - **HTTPS upstreams are always verified** against the public certificate authorities. There is no switch to disable verification, add a private CA or use client certificates.
 - **Only HTTP and HTTPS upstreams** that return a normal `200` response (or the old SHOUTcast `ICY 200 OK`) are supported.
 - **Formats:** MP3, AAC, Ogg Vorbis, Opus and Ogg FLAC streams, native FLAC (`audio/flac`), and audio-only HLS (above).
-- **A public upstream cannot point Quikcast at your private network.** If a server on the public internet redirects a relay, or an HLS playlist references a segment, on to a private or local address (`127.0.0.1`, `10.x`, `192.168.x`, `169.254.x`, cloud metadata addresses and similar), Quikcast refuses with `destination_not_allowed` and tries the next upstream. An upstream you configured yourself on a private address is trusted, so a relay to `http://192.168.1.20:8000/live` and anything it redirects to inside that network still work.
+- **A public upstream cannot point Quikcast at your private network.** If a public server redirects a relay, or an HLS playlist references a segment, to a private or local address (`127.0.0.1`, `10.x`, `192.168.x`, `169.254.x`, cloud metadata and similar), Quikcast refuses with `destination_not_allowed` and tries the next upstream. An upstream you configured yourself on a private address is trusted, along with anything it redirects to inside that network.
 - **Never relay a stream to itself.** Quikcast rejects obvious loops with its own address, but it cannot see loops that pass through a proxy. Keep your topology a tree.
 - **Timeouts and backoff** are tunable per relay. See the [configuration reference](/reference/configuration#relays).

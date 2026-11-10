@@ -32,6 +32,7 @@ pub struct Config {
     pub replica: Option<ReplicaConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
+    #[serde(alias = "console")]
     pub ui: UiConfig,
     pub trusted_proxies: TrustedProxiesConfig,
     pub tls: Option<TlsConfig>,
@@ -628,6 +629,16 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
+    }
+    #[test]
+    fn console_is_an_alias_of_ui() -> Result<(), Error> {
+        let ui: Config = toml::from_str("[ui]\nenabled=true\nmode='public'")?;
+        let console: Config = toml::from_str("[console]\nenabled=true\nmode='public'")?;
+        assert!(console.ui.enabled);
+        assert!(console.ui.mode == ui.ui.mode);
+        // Spelling the same table both ways is ambiguous and refused.
+        assert!(toml::from_str::<Config>("[ui]\nenabled=true\n[console]\nenabled=true").is_err());
         Ok(())
     }
     #[test]

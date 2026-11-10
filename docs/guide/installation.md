@@ -1,6 +1,6 @@
 # Install
 
-Pick whichever way suits you. Both give you the same single program, `quikcast`. The operator console and the country database are built in, so there is nothing else to install.
+Two ways to get the same single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
 
 ## Download a release (recommended)
 
@@ -42,10 +42,10 @@ Inside Docker the config must set `listen = "0.0.0.0:8000"`, which `config/quikc
 
 ## Check your install
 
-Whichever route you took, the next step is the same: write a small config and let Quikcast validate it without starting.
+Write a small config and let Quikcast validate it without starting:
 
 ```sh
 quikcast --config quikcast.toml --check
 ```
 
-It prints `configuration ok` when everything is fine. The [quickstart](/guide/quickstart) walks you through the file.
+It prints `configuration ok` when all is well. The [quickstart](/guide/quickstart) walks through the file.
