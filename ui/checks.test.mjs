@@ -706,12 +706,12 @@ test("mount detail shows now playing, a copyable listen URL and a test player", 
   assert.equal(input.readOnly, true);
   const copy = content
     .querySelectorAll("button")
-    .find((n) => n.textContent === "Copy URL");
+    .find((n) => n["aria-label"] === "Copy URL");
   await copy.events.click();
   assert.deepEqual(h.copied, ["https://radio.example.com/radio"]);
   const play = content
     .querySelectorAll("button")
-    .find((n) => n.textContent === "Play");
+    .find((n) => n["aria-label"] === "Play");
   assert.equal(play.disabled, false);
   assert.equal(content.querySelectorAll(".bar").length, 60);
 });
@@ -733,7 +733,7 @@ test("protected and offline mounts cannot be test-played and say why", async () 
   await vm.runInContext("refresh()", h.context);
   const plays = h.nodes["#content"]
     .querySelectorAll("button")
-    .filter((n) => n.textContent === "Play");
+    .filter((n) => n["aria-label"] === "Play");
   assert.deepEqual(
     plays.map((n) => n.disabled),
     [true, true, false, false],

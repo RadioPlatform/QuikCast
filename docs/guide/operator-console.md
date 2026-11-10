@@ -79,7 +79,7 @@ If a trusted reverse proxy serves the console under a sub-path and strips it (fo
 
 ### Light and dark theme
 
-The **theme** icon above Log out (and in the corner of the public status page) cycles between automatic, light and dark: a half-filled circle, a sun and a moon. Automatic follows your system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
+The **theme** menu above Sign out (and in the corner of the public status page) switches between System, Light and Dark. System follows your operating system. The choice is remembered in your browser, and the sign-in and public status pages follow it too.
 
 ## Public status page
 

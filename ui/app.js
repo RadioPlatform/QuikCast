@@ -49,16 +49,14 @@ function applyTheme(next) {
     if (theme === "auto") delete root.dataset.theme;
     else root.dataset.theme = theme;
   }
-  const label = document.querySelector("#theme-label");
-  if (label) label.textContent = THEMES[theme];
-  const toggle = document.querySelector("#theme");
-  toggle?.setAttribute("aria-label", THEMES[theme] + ". Activate to change.");
-  toggle?.setAttribute("title", THEMES[theme]);
-  toggle?.setAttribute("data-mode", theme);
 }
+// Kept for the test harness and keyboard shortcuts; the switch calls setTheme.
+// eslint-disable-next-line no-unused-vars
 function cycleTheme() {
   const order = ["auto", "light", "dark"];
-  const next = order[(order.indexOf(theme) + 1) % order.length];
+  setTheme(order[(order.indexOf(theme) + 1) % order.length]);
+}
+function setTheme(next) {
   try {
     if (typeof localStorage !== "undefined")
       localStorage.setItem(THEME_KEY, next);
@@ -88,6 +86,38 @@ function button(label, action, danger = false) {
   node.type = "button";
   node.dataset.focus = label;
   node.addEventListener("click", action);
+  return node;
+}
+// Icons are cloned from the inline set in the page, so no extra requests.
+function icon(name) {
+  const node = document.querySelector("#i-" + name)?.cloneNode(true);
+  node?.removeAttribute("id");
+  return node ?? null;
+}
+function iconButton(name, label, action) {
+  const node = element("button", undefined, "icon-button");
+  node.type = "button";
+  node.title = label;
+  node.setAttribute("aria-label", label);
+  node.dataset.focus = label;
+  node.iconName = name;
+  node.setIcon = (next) =>
+    node.replaceChildren(...[icon(next)].filter(Boolean));
+  node.setIcon(name);
+  node.addEventListener("click", action);
+  return node;
+}
+// "Since 2:23 AM" instead of a raw ISO timestamp; the full value stays in the tooltip.
+function since(iso) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "";
+  const node = element(
+    "span",
+    "Since " +
+      date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    "cell-secondary",
+  );
+  node.title = iso;
   return node;
 }
 function table(columns, rows, empty = "No current entries") {
@@ -165,12 +195,13 @@ function kv(data) {
   function visit(object) {
     // Plain facts first, then nested groups, so a fact never reads as part of
     // the group heading above it.
+    const isRecord = (v) =>
+      v && typeof v === "object" && !(v instanceof Node) && !Array.isArray(v);
+    // A list of records (relays, streams, sessions) reads as one group per item.
+    const isRecordList = (v) =>
+      Array.isArray(v) && v.length > 0 && v.every(isRecord);
     const isGroup = ([, v]) =>
-      v &&
-      typeof v === "object" &&
-      !(v instanceof Node) &&
-      !Array.isArray(v) &&
-      Object.keys(v).length > 0;
+      (isRecord(v) && Object.keys(v).length > 0) || isRecordList(v);
     const entries = Object.entries(object);
     for (const [key, v] of [
       ...entries.filter((entry) => !isGroup(entry)),
@@ -192,6 +223,18 @@ function kv(data) {
         Object.keys(v).length === 0
       ) {
         addFact(label, "None");
+      } else if (isRecordList(v)) {
+        v.forEach((item, index) => {
+          const name = item.mount ?? item.name ?? item.path ?? item.id;
+          node.append(
+            element(
+              "div",
+              name === undefined ? label + " " + (index + 1) : value(name),
+              "fact-group",
+            ),
+          );
+          visit(item);
+        });
       } else if (isGroup([key, v])) {
         node.append(element("div", label, "fact-group"));
         visit(v);
@@ -301,7 +344,7 @@ function diagnostics(key, title, data) {
 function filteredTable(name, columns, rows, read, empty) {
   const wrap = element("div");
   const toolbar = element("div", undefined, "toolbar");
-  const label = element("label", "Filter " + name.toLowerCase());
+  const label = element("label", "Filter " + name.toLowerCase(), "sr-only");
   const input = element("input", undefined, "input");
   input.type = "search";
   input.id = "filter-" + name.toLowerCase();
@@ -389,6 +432,39 @@ function navigate(next, detail = "") {
   revision++;
   actionError = "";
   schedule(0);
+}
+// Read-only details for one row. It lives on the page, not in the refreshed
+// content, so the polling redraw never closes it.
+function showInfo(title, data, trigger) {
+  const dialog = element("dialog", undefined, "confirmation info-dialog");
+  const heading = element("h2", title);
+  heading.id = "info-title";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  const head = element("div", undefined, "info-head");
+  head.append(
+    heading,
+    button("Close", () => dialog.close()),
+  );
+  dialog.append(head, kv(data));
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener(
+    "close",
+    () => {
+      dialog.remove();
+      const focus = trigger?.dataset?.focus;
+      const next = focus
+        ? Array.from(content.querySelectorAll("button")).find(
+            (node) => node.dataset.focus === focus,
+          )
+        : null;
+      (next || trigger)?.focus?.({ preventScroll: true });
+    },
+    { once: true },
+  );
+  document.body.append(dialog);
+  dialog.showModal();
 }
 function confirmAction(label) {
   const dialog = element("dialog", undefined, "confirmation");
@@ -606,6 +682,18 @@ function publicBase(info = facts, here = location) {
 }
 const listenUrl = (path) => publicBase() + mountPath(path);
 function flash(node, text) {
+  if (node.setIcon) {
+    const label = node.title;
+    node.title = text;
+    node.setAttribute("aria-label", text);
+    node.setIcon("check");
+    setTimeout(() => {
+      node.title = label;
+      node.setAttribute("aria-label", label);
+      node.setIcon(node.iconName);
+    }, 1500);
+    return;
+  }
   const original = node.textContent;
   node.textContent = text;
   setTimeout(() => {
@@ -635,31 +723,138 @@ async function copyText(text, trigger, input) {
     flash(trigger, "Copy failed");
   }
 }
-function playMount(mount) {
-  const audio = document.querySelector("#player-audio");
+let playerPath = ""; // the mount streaming right now; "" when stopped
+let playerMount = ""; // the mount the player would resume
+// Play buttons in the lists follow what is streaming, so redraw when it changes.
+function setPlayerPath(path) {
+  if (playerPath === path) return;
+  playerPath = path;
+  revision++;
+  schedule(0);
+}
+function setPlayerState(state) {
   const bar = document.querySelector("#player");
-  if (!audio || !bar) return;
+  if (bar) bar.dataset.state = state;
+  const label = {
+    connecting: "Connecting…",
+    live: "Live",
+    buffering: "Buffering…",
+    stopped: "Stopped",
+    error: "Stream error",
+  }[state];
+  const status = document.querySelector("#player-status");
+  if (status) status.textContent = label;
+  document
+    .querySelector("#player-toggle")
+    ?.setAttribute(
+      "aria-label",
+      state === "stopped" || state === "error" ? "Play" : "Stop",
+    );
+}
+function playerClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + s : m + ":" + s;
+}
+// Keep the player's title on the track the mount is playing now.
+function syncPlayerTrack(mounts) {
+  if (!playerPath) return;
+  const mount = mounts.find((m) => m.path === playerPath);
+  if (mount) showPlayerTrack(mount);
+}
+// The path is only worth showing when the title is a track name.
+function showPlayerTrack(mount) {
+  const track = nowPlaying(mount);
+  const title = document.querySelector("#player-title");
+  const path = document.querySelector("#player-path");
+  if (title) title.textContent = track || mount.path;
+  if (path) path.textContent = track ? mount.path : "";
+}
+function startPlayback(audio) {
   const error = document.querySelector("#player-error");
   if (error) error.textContent = "";
-  document.querySelector("#player-title").textContent =
-    "Listening to " + mount.path;
-  audio.src = listenUrl(mount.path);
-  bar.hidden = false;
+  setPlayerState("connecting");
   audio.play().catch(() => {
+    setPlayerState("error");
+    setPlayerPath("");
     if (error)
       error.textContent =
         "Playback did not start. The stream may be offline, protected, or in a format this browser cannot play.";
   });
 }
-function stopPlayer() {
+function playMount(mount) {
   const audio = document.querySelector("#player-audio");
   const bar = document.querySelector("#player");
+  if (!audio || !bar) return;
+  playerMount = mount.path;
+  showPlayerTrack(mount);
+  document.querySelector("#player-time").textContent = "0:00";
+  audio.src = listenUrl(mount.path);
+  bar.hidden = false;
+  setPlayerPath(mount.path);
+  startPlayback(audio);
+}
+// A live stream has no pause: stopping drops the connection, playing again
+// joins the live edge.
+function stopStream() {
+  const audio = document.querySelector("#player-audio");
   if (audio) {
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
   }
+  setPlayerState("stopped");
+  setPlayerPath("");
+}
+function togglePlayer() {
+  const audio = document.querySelector("#player-audio");
+  const state = document.querySelector("#player")?.dataset.state;
+  if (!audio) return;
+  if (state === "stopped" || state === "error") {
+    if (!playerMount) return;
+    audio.src = listenUrl(playerMount);
+    setPlayerPath(playerMount);
+    startPlayback(audio);
+  } else stopStream();
+}
+function stopPlayer() {
+  const bar = document.querySelector("#player");
+  playerMount = "";
+  stopStream();
   if (bar) bar.hidden = true;
+}
+function setPlayerVolume(percent) {
+  const audio = document.querySelector("#player-audio");
+  if (audio) {
+    audio.volume = Math.min(Math.max(Number(percent) / 100, 0), 1);
+    audio.muted = audio.volume === 0;
+  }
+  syncMuteButton();
+}
+// The volume meter is eight bars; the transparent range input on top of it
+// handles pointer, touch and keyboard.
+function paintVolume() {
+  const audio = document.querySelector("#player-audio");
+  const level = audio && !audio.muted ? Math.round(audio.volume * 8) : 0;
+  document
+    .querySelectorAll(".volume-bars i")
+    .forEach((bar, index) => bar.classList.toggle("on", index < level));
+}
+function toggleMute() {
+  const audio = document.querySelector("#player-audio");
+  if (!audio) return;
+  audio.muted = !audio.muted;
+  syncMuteButton();
+}
+function syncMuteButton() {
+  const audio = document.querySelector("#player-audio");
+  const mute = document.querySelector("#player-mute");
+  if (!audio || !mute) return;
+  mute.dataset.muted = String(audio.muted);
+  mute.setAttribute("aria-label", audio.muted ? "Unmute" : "Mute");
+  paintVolume();
 }
 function listenState(mount) {
   const protectedMount =
@@ -671,17 +866,24 @@ function listenState(mount) {
 }
 function listenControls(mount) {
   const row = element("div", undefined, "row-actions");
-  const blocked = listenState(mount);
-  const copy = button("Copy URL", () => copyText(listenUrl(mount.path), copy));
-  copy.className = "button button-small";
+  const copy = iconButton("copy", "Copy URL", () =>
+    copyText(listenUrl(mount.path), copy),
+  );
   copy.dataset.focus = "copy:" + mount.path;
-  const play = button("Play", () => playMount(mount));
-  play.className = "button button-small";
+  row.append(copy, playButton(mount));
+  return row;
+}
+// Play starts the test stream; while that mount is streaming it becomes Stop.
+function playButton(mount) {
+  const playing = playerPath === mount.path;
+  const play = playing
+    ? iconButton("stop", "Stop", () => stopStream())
+    : iconButton("play", "Play", () => playMount(mount));
   play.dataset.focus = "play:" + mount.path;
+  const blocked = playing ? "" : listenState(mount);
   play.disabled = Boolean(blocked);
   if (blocked) play.title = blocked;
-  row.append(copy, play);
-  return row;
+  return play;
 }
 
 // ---- listener history -----------------------------------------------------
@@ -857,8 +1059,10 @@ function onAirPanel(mounts) {
     link.className = "text-button";
     link.dataset.focus = "onair:" + m.path;
     const title = nowPlaying(m);
+    const name = element("div", undefined, "on-air-name");
+    name.append(link);
     text.append(
-      link,
+      name,
       element(
         "div",
         title || "No track title",
@@ -919,12 +1123,6 @@ async function render() {
         undefined,
         "stream-row" + (m.available ? "" : " is-offline"),
       );
-      const rowDot = element(
-        "span",
-        undefined,
-        "dot " + (m.available ? "dot-good" : "dot-off"),
-      );
-      rowDot.setAttribute("aria-hidden", "true");
       const name = element("div", undefined, "stream-id");
       name.append(
         tech(m.mount),
@@ -935,7 +1133,6 @@ async function render() {
         ),
       );
       row.append(
-        rowDot,
         name,
         element(
           "span",
@@ -963,6 +1160,7 @@ async function render() {
       api("/ui/api/mounts"),
       history(""),
     ]);
+    syncPlayerTrack(mounts);
     if (s.state !== "accepting") {
       // Only an unusual state earns a notice; accepting connections is the default.
       const notice = element("div", undefined, "service-status");
@@ -1053,11 +1251,10 @@ async function render() {
   } else if (page === "Mounts") {
     if (mountDetail) {
       const m = await api("/ui/api/mounts" + mountPath(mountDetail));
+      syncPlayerTrack([m]);
       const heading = element("div", undefined, "detail-heading");
-      heading.append(
-        button("← All mounts", () => navigate("Mounts")),
-        stateText(m.state),
-      );
+      heading.append(button("← All mounts", () => navigate("Mounts")));
+      if (m.state !== "accepting") heading.append(stateText(m.state));
       if (m.source)
         heading.append(
           control(
@@ -1094,16 +1291,12 @@ async function render() {
       url.dataset.focus = "listen-url";
       url.setAttribute("aria-label", "Listen URL");
       url.addEventListener("focus", () => url.select());
-      const copy = button("Copy URL", () => copyText(url.value, copy, url));
-      copy.className = "button button-small";
+      const copy = iconButton("copy", "Copy URL", () =>
+        copyText(url.value, copy, url),
+      );
       copy.dataset.focus = "copy:" + m.path;
-      const play = button("Play", () => playMount(m));
-      play.className = "button button-small";
-      play.dataset.focus = "play:" + m.path;
       const why = listenState(m);
-      play.disabled = Boolean(why);
-      if (why) play.title = why;
-      row.append(url, copy, play);
+      row.append(url, copy, playButton(m));
       listen.append(row);
       listen.append(
         element(
@@ -1168,6 +1361,7 @@ async function render() {
       );
     } else {
       const mounts = await api("/ui/api/mounts");
+      syncPlayerTrack(mounts);
       view.append(
         filteredTable(
           "Mounts",
@@ -1180,17 +1374,28 @@ async function render() {
                 return stack(link, listenControls(m));
               },
             ],
-            [
-              "State",
-              (m) =>
-                stack(
-                  stateText(m.state),
-                  m.last_source_disconnect_reason
-                    ? "Last ended: " +
-                        m.last_source_disconnect_reason.replaceAll("_", " ")
-                    : "",
-                ),
-            ],
+            // "Accepting" is the normal state of every mount; only show a
+            // State column when something differs or a source recently ended.
+            ...(mounts.some(
+              (m) => m.state !== "accepting" || m.last_source_disconnect_reason,
+            )
+              ? [
+                  [
+                    "State",
+                    (m) =>
+                      stack(
+                        m.state === "accepting" ? "—" : stateText(m.state),
+                        m.last_source_disconnect_reason
+                          ? "Last ended: " +
+                              m.last_source_disconnect_reason.replaceAll(
+                                "_",
+                                " ",
+                              )
+                          : "",
+                      ),
+                  ],
+                ]
+              : []),
             [
               "Source",
               (m) =>
@@ -1246,7 +1451,7 @@ async function render() {
                   (r.upstream_count === 1 ? " origin" : " origins"),
               ),
           ],
-          ["Connected since", (r) => r.connected_since],
+          ["Connected since", (r) => since(r.connected_since) || "—"],
           [
             "Failures",
             (r) =>
@@ -1254,6 +1459,18 @@ async function render() {
                 r.upstream_failures_total,
                 r.failovers_total + " failovers",
               ),
+          ],
+          [
+            "Last error",
+            (r) =>
+              r.last_error
+                ? stack(
+                    r.last_error.replaceAll("_", " "),
+                    r.last_upstream_status
+                      ? "HTTP " + r.last_upstream_status
+                      : "",
+                  )
+                : "—",
           ],
           ["Retry in", (r) => age(r.retry_in_ms)],
           [
@@ -1275,7 +1492,7 @@ async function render() {
       ),
     );
     if (relays.length)
-      view.append(diagnostics("relays", "Exact relay values", { relays }));
+      view.append(diagnostics("relays", "Relay diagnostics", { relays }));
   } else if (page === "HLS") {
     let disabled = false;
     const streams = await api("/ui/api/hls").catch((err) => {
@@ -1312,10 +1529,26 @@ async function render() {
               return node;
             },
           ],
-          ["State", (s) => stateText(s.state)],
-          ["Generation", (s) => tech(s.generation)],
-          ["Playlist revision", (s) => s.playlist_revision],
-          ["Renditions", (s) => s.rendition_count],
+          ...(streams.some((s) => s.state !== "active")
+            ? [["State", (s) => stateText(s.state)]]
+            : []),
+          [
+            "Source",
+            (s) => (s.source === "directory" ? "Directory" : "Ingest"),
+          ],
+          [
+            "Listeners",
+            (s) => (s.source === "directory" ? s.active_listeners : "—"),
+          ],
+          [
+            "Content",
+            (s) =>
+              s.source === "directory"
+                ? s.playlist_count +
+                  (s.playlist_count === 1 ? " playlist" : " playlists")
+                : s.rendition_count +
+                  (s.rendition_count === 1 ? " rendition" : " renditions"),
+          ],
           ["Stored", (s) => bytes(s.retained_bytes)],
         ],
         streams,
@@ -1343,9 +1576,6 @@ async function render() {
           sessions,
           "Nobody is listening.",
         ),
-      );
-      view.append(
-        diagnostics("hls:" + hlsStream, "Exact session values", { sessions }),
       );
     } else if (selected) {
       const renditions = await api(
@@ -1403,7 +1633,7 @@ async function render() {
       return view;
     }
     const toolbar = element("div", undefined, "toolbar");
-    const label = element("label", "Mount");
+    const label = element("label", "Mount", "sr-only");
     label.htmlFor = "listener-mount";
     const select = selectBox({
       id: "listener-mount",
@@ -1427,29 +1657,64 @@ async function render() {
     view.append(
       table(
         [
-          ["ID", (l) => tech(l.id)],
-          ["Requested", (l) => tech(l.requested_mount)],
-          ["Serving", (l) => tech(l.serving_mount)],
-          ["Connected since", (l) => l.connected_since],
-          ["Duration", (l) => age(l.duration_ms)],
-          ["Sent", (l) => bytes(l.bytes_sent)],
-          ["ICY", (l) => (l.icy_metadata ? "Yes" : "No")],
           [
             "Connection",
+            (l) => {
+              const ua = l.connection?.user_agent;
+              const agent = ua
+                ? element("span", ua, "cell-secondary cell-clip")
+                : "";
+              if (agent) agent.title = ua;
+              return stack(
+                tech(l.connection?.client_ip || l.connection?.remote_address),
+                agent,
+              );
+            },
+          ],
+          [
+            "Mount",
             (l) =>
               stack(
-                tech(l.connection?.client_ip || l.connection?.remote_address),
-                l.connection?.user_agent,
+                tech(l.requested_mount),
+                l.serving_mount && l.serving_mount !== l.requested_mount
+                  ? "Serving " + l.serving_mount
+                  : "",
               ),
           ],
           [
+            "Connected",
+            (l) => stack(age(l.duration_ms), since(l.connected_since)),
+          ],
+          ["Sent", (l) => bytes(l.bytes_sent)],
+          [
+            "ID",
+            (l) => {
+              const id = tech(String(l.id).slice(0, 8));
+              id.title = l.id;
+              return id;
+            },
+          ],
+          [
             "Actions",
-            (l) =>
-              control(
-                "Disconnect listener",
-                "/ui/api/listeners/" + l.id,
-                "DELETE",
-              ),
+            (l) => {
+              const row = element("div", undefined, "row-actions");
+              const info = button("Info", () =>
+                showInfo(
+                  "Listener " +
+                    (l.connection?.client_ip ||
+                      l.connection?.remote_address ||
+                      String(l.id).slice(0, 8)),
+                  l,
+                  info,
+                ),
+              );
+              info.dataset.focus = "info:" + l.id;
+              row.append(
+                info,
+                control("Disconnect", "/ui/api/listeners/" + l.id, "DELETE"),
+              );
+              return row;
+            },
           ],
         ],
         result.items,
@@ -1476,12 +1741,6 @@ async function render() {
         }),
       );
     view.append(pagination);
-    if (result.items.length)
-      view.append(
-        diagnostics("listeners:" + listenerMount, "Exact listener values", {
-          listeners: result.items,
-        }),
-      );
   } else if (page === "System") {
     const s = await api("/ui/api/server");
     const danger = element("section", undefined, "danger-zone");
@@ -1595,7 +1854,19 @@ async function refresh() {
   }
 }
 applyTheme(readTheme());
-document.querySelector("#theme")?.addEventListener("click", cycleTheme);
+document.querySelector("#theme")?.append(
+  selectBox({
+    id: "theme-select",
+    options: [
+      { value: "auto", label: "System" },
+      { value: "light", label: "Light" },
+      { value: "dark", label: "Dark" },
+    ],
+    selected: theme,
+    onChange: setTheme,
+  }),
+);
+document.querySelector("#theme-select")?.setAttribute("aria-label", "Theme");
 if (mode === "login") {
   document.querySelector("#login").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1620,11 +1891,40 @@ if (mode === "login") {
   document
     .querySelector("#player-close")
     ?.addEventListener("click", stopPlayer);
-  document.querySelector("#player-audio")?.addEventListener("error", () => {
+  document
+    .querySelector("#player-toggle")
+    ?.addEventListener("click", togglePlayer);
+  document.querySelector("#player-mute")?.addEventListener("click", toggleMute);
+  document
+    .querySelector("#player-volume")
+    ?.addEventListener("input", (event) => setPlayerVolume(event.target.value));
+  const playerAudio = document.querySelector("#player-audio");
+  paintVolume();
+  for (const [name, state] of [
+    ["playing", "live"],
+    ["waiting", "buffering"],
+    ["stalled", "buffering"],
+  ])
+    playerAudio?.addEventListener(name, () => {
+      if (playerAudio.getAttribute("src")) setPlayerState(state);
+    });
+  // Something outside the page paused it (a media key, say): treat it as stopped.
+  playerAudio?.addEventListener("pause", () => {
+    if (playerAudio.getAttribute("src")) stopStream();
+  });
+  playerAudio?.addEventListener("timeupdate", () => {
+    const time = document.querySelector("#player-time");
+    if (time) time.textContent = playerClock(playerAudio.currentTime);
+  });
+  playerAudio?.addEventListener("error", () => {
     const error = document.querySelector("#player-error");
-    if (error && document.querySelector("#player-audio").getAttribute("src"))
-      error.textContent =
-        "Playback failed. The stream may be offline, protected, or in a format this browser cannot play.";
+    if (playerAudio.getAttribute("src")) {
+      setPlayerState("error");
+      setPlayerPath("");
+      if (error)
+        error.textContent =
+          "Playback failed. The stream may be offline, protected, or in a format this browser cannot play.";
+    }
   });
   document.querySelector("#logout")?.addEventListener("click", async () => {
     if (busy) return;
