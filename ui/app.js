@@ -1321,7 +1321,33 @@ async function render() {
         streams,
       ),
     );
-    if (hlsStream && streams.some((s) => s.name === hlsStream)) {
+    const selected = streams.find((s) => s.name === hlsStream);
+    if (selected && selected.source === "directory") {
+      const sessions = await api(
+        "/ui/api/hls/" + encodeURIComponent(hlsStream) + "/listeners",
+      );
+      const heading = element("div", undefined, "section-heading");
+      heading.append(element("h2", hlsStream + " / Listener sessions"));
+      view.append(heading);
+      view.append(
+        table(
+          [
+            ["IP", (x) => tech(x.ip)],
+            ["Country", (x) => x.country || "—"],
+            ["Player", (x) => x.user_agent || "—"],
+            ["Duration", (x) => duration(x.duration_seconds * 1000)],
+            ["Playlists", (x) => x.playlist_requests],
+            ["Segments", (x) => x.segment_requests],
+            ["Sent", (x) => bytes(x.bytes_served)],
+          ],
+          sessions,
+          "Nobody is listening.",
+        ),
+      );
+      view.append(
+        diagnostics("hls:" + hlsStream, "Exact session values", { sessions }),
+      );
+    } else if (selected) {
       const renditions = await api(
         "/ui/api/hls/" + encodeURIComponent(hlsStream) + "/renditions",
       );
