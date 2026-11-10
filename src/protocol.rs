@@ -441,7 +441,7 @@ pub(crate) struct StationMetadata {
     genre: Option<String>,
     url: Option<String>,
     public: Option<bool>,
-    declared_bitrate_kbps: Option<u32>,
+    pub(crate) declared_bitrate_kbps: Option<u32>,
     declared_sample_rate_hz: Option<u32>,
     declared_channels: Option<u32>,
 }

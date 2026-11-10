@@ -348,9 +348,12 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                 vec![
                     "active_sources",
                     "hls_available",
+                    "listen_port",
                     "listeners",
                     "mounts",
+                    "public_url",
                     "state",
+                    "tls",
                     "uptime_ms",
                     "version"
                 ]
@@ -365,7 +368,14 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
             keys.sort();
             assert_eq!(
                 keys,
-                vec!["available", "codec", "content_type", "listeners", "mount"]
+                vec![
+                    "available",
+                    "bitrate_kbps",
+                    "codec",
+                    "content_type",
+                    "listeners",
+                    "mount"
+                ]
             );
             for forbidden in [
                 "connection",

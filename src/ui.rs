@@ -366,6 +366,8 @@ struct PublicMount {
     available: bool,
     codec: Option<&'static str>,
     content_type: Option<&'static str>,
+    /// As announced by the encoder; absent when it does not say.
+    bitrate_kbps: Option<u32>,
     listeners: usize,
 }
 #[derive(serde::Serialize)]
@@ -376,9 +378,17 @@ struct PublicStatus {
     active_sources: u64,
     listeners: u64,
     hls_available: bool,
+    /// Where listeners reach the streams, so the status page can offer play buttons.
+    public_url: Option<String>,
+    listen_port: u16,
+    tls: bool,
     mounts: Vec<PublicMount>,
 }
-fn status(ui: &Console, runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+fn status(
+    ui: &Console,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
     use std::sync::atomic::Ordering::Relaxed;
     let mut mounts = Vec::new();
     for path in &ui.public_mounts {
@@ -392,6 +402,10 @@ fn status(ui: &Console, runtime: &Runtime) -> Result<Response<HttpBody>, Error> 
             available: info.source.as_ref().is_some_and(|s| s.state == "streaming"),
             codec: info.source.as_ref().and_then(|s| s.codec),
             content_type: info.source.as_ref().map(|s| s.content_type),
+            bitrate_kbps: info
+                .source
+                .as_ref()
+                .and_then(|s| s.source_metadata.declared_bitrate_kbps),
             listeners: info.active_listeners,
         });
     }
@@ -425,6 +439,9 @@ fn status(ui: &Console, runtime: &Runtime) -> Result<Response<HttpBody>, Error> 
             })
             .transpose()?
             .unwrap_or(false),
+        public_url: ui.public_url.clone(),
+        listen_port: runtime.static_config.listen_port(),
+        tls: config.tls.is_some(),
         mounts,
     })
 }
@@ -478,10 +495,11 @@ async fn inner(
             };
             return Ok(response(StatusCode::OK, body, mime));
         }
-        "/ui/status" if get => return status(ui, runtime),
+        "/ui/status" if get => return status(ui, runtime, config),
         "/ui" if get => {
-            let (html, console) = if ui.mode == UiMode::Public {
-                (include_bytes!("../ui/public.html").as_slice(), false)
+            // The public status page plays audio too, so it gets the same media policy.
+            let (html, audio) = if ui.mode == UiMode::Public {
+                (include_bytes!("../ui/public.html").as_slice(), true)
             } else if ui.session(head).is_some() {
                 (include_bytes!("../ui/operator.html").as_slice(), true)
             } else {
@@ -492,9 +510,10 @@ async fn inner(
                 prefixed_page(html, &prefix),
                 "text/html; charset=utf-8",
             );
-            if console {
-                // Only the signed-in console may play audio, and only after the
-                // operator presses play. Audio elements cannot run code or read data.
+            if audio {
+                // Only the signed-in console and the public status page may play
+                // audio, and only after a visitor presses play. Audio elements
+                // cannot run code or read data.
                 page.headers_mut().insert(
                     "content-security-policy",
                     HeaderValue::from_static(CONSOLE_CSP),
@@ -784,15 +803,18 @@ mod tests {
         let ui = config.ui.as_ref().ok_or("ui")?;
         let mount = runtime.mount("/radio")?.ok_or("mount")?;
         let mut source = mount.claim(crate::protocol::SourceMetadata::default())?;
-        let response = status(ui, &runtime)?;
+        let response = status(ui, &runtime, &config)?;
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         assert_eq!(data["mounts"][0]["available"], false);
+        assert!(data["mounts"][0]["bitrate_kbps"].is_null());
         source.start()?;
-        let response = status(ui, &runtime)?;
+        let response = status(ui, &runtime, &config)?;
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         assert_eq!(data["mounts"][0]["available"], true);
+        assert!(data["listen_port"].is_u64());
+        assert_eq!(data["tls"], false);
         Ok(())
     }
     #[test]

@@ -34,7 +34,7 @@ pub enum Error {
     Unauthorized,
     #[error("source access forbidden")]
     SourceAccessDenied,
-    #[error("mount is unavailable")]
+    #[error("not found")]
     NotFound,
     #[error("a source already owns this mount")]
     DuplicateSource,
@@ -178,7 +178,7 @@ impl Error {
             400 => "Malformed request\n",
             403 => "Forbidden\n",
             401 => "Authentication required\n",
-            404 => "Mount unavailable\n",
+            404 => "Not found\n",
             408 => "Request timeout\n",
             409 => "Source already connected\n",
             413 => "Request body too large\n",
