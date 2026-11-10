@@ -1627,7 +1627,7 @@ impl Hls {
     pub(crate) fn operational_summary(&self) -> Result<OperationalSummary, Error> {
         let streams = self.operational_streams()?;
         Ok(OperationalSummary {
-            stream_count: streams.len(),
+            stream_count: streams.len() + self.directory_streams().len(),
             rendition_count: streams.iter().map(|s| s.rendition_count).sum(),
             retained_bytes: self.metrics.hls_stored_bytes.load(Ordering::Relaxed),
             object_count: self.metrics.hls_objects.load(Ordering::Relaxed),
