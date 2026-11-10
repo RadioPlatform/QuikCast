@@ -242,7 +242,11 @@ impl Hls {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(0);
-            directory.record(stream, head.connection.client_ip, user_agent, kind, bytes);
+            if directory.record(stream, head.connection.client_ip, user_agent, kind, bytes) {
+                self.metrics
+                    .history
+                    .start_estimated(head.connection.client_ip);
+            }
         }
         Ok(response)
     }

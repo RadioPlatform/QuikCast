@@ -257,6 +257,9 @@ impl BoundServer {
                             if let Some(count)=crate::descriptors::open_count(){metrics.open_files.store(count,Ordering::Relaxed);}
                         }));
                     }
+                    if ticks % 5 == 1 && let Some(hls)=&self.runtime.hls {
+                        self.runtime.metrics.history.set_estimated(hls.directory_active_sessions());
+                    }
                     if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}
                 },
                 _=&mut accept_pause,if paused=>{paused=false;},

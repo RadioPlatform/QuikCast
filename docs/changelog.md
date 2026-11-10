@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
+## 0.2.8 (2026-11-10)
+
+- **Directory HLS listeners are counted everywhere.** They were only visible under the HLS page and `/api/hls/<name>/listeners`. They now add to the overview's Listeners total, appear in the Listeners page's dropdown as "HLS <name>", and feed the listener history graph. HLS has no connection to count, so these are estimated from recent requests. `/api/stats` gains `active_hls_listeners`, which is already included in `active_listeners`.
+
 ## 0.2.7 (2026-11-10)
 
 - **A redesigned console.** A dark sidebar, a System, Light or Dark theme menu, filled icons and flatter cards. Mounts get copy and play icons, and Play becomes Stop while that mount streams. The player bar is rebuilt for live audio, with Stop and Play instead of Pause, a volume meter and a title that follows track changes. Listeners get an **Info** button with their exact values, Relays show the last error, and the HLS page lists directory streams with their listener sessions.

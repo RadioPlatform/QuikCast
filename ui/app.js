@@ -1685,8 +1685,19 @@ async function render() {
     view.append(diagnostics("hls-streams", "Exact stream values", { streams }));
   } else if (page === "Listeners") {
     const mounts = await api("/console/api/mounts");
-    if (!mounts.some((m) => m.path === listenerMount)) {
-      listenerMount = mounts[0]?.path || "";
+    // Directory HLS has no mount: its streams are listed by name under an "hls:" key.
+    const hlsStreams = (await api("/console/api/hls").catch(() => [])).filter(
+      (s) => s.source === "directory",
+    );
+    const choices = [
+      ...mounts.map((m) => ({ value: m.path, label: m.path })),
+      ...hlsStreams.map((s) => ({
+        value: "hls:" + s.name,
+        label: "HLS " + s.name,
+      })),
+    ];
+    if (!choices.some((c) => c.value === listenerMount)) {
+      listenerMount = choices[0]?.value || "";
       listenerAfter = "";
     }
     if (!listenerMount) {
@@ -1703,7 +1714,7 @@ async function render() {
     label.htmlFor = "listener-mount";
     const select = selectBox({
       id: "listener-mount",
-      options: mounts.map((m) => ({ value: m.path, label: m.path })),
+      options: choices,
       selected: listenerMount,
       onChange: (path) => {
         listenerMount = path;
@@ -1714,6 +1725,33 @@ async function render() {
     });
     toolbar.append(label, select);
     view.append(toolbar);
+    if (listenerMount.startsWith("hls:")) {
+      const name = listenerMount.slice(4);
+      const sessions = await api(
+        "/console/api/hls/" + encodeURIComponent(name) + "/listeners",
+      );
+      view.append(
+        element(
+          "p",
+          "HLS has no connection to count, so these are estimated from recent requests.",
+          "muted",
+        ),
+        table(
+          [
+            ["IP", (x) => tech(x.ip)],
+            ["Country", (x) => x.country || "—"],
+            ["Player", (x) => x.user_agent || "—"],
+            ["Duration", (x) => duration(x.duration_seconds * 1000)],
+            ["Playlists", (x) => x.playlist_requests],
+            ["Segments", (x) => x.segment_requests],
+            ["Sent", (x) => bytes(x.bytes_served)],
+          ],
+          sessions,
+          "Nobody is listening.",
+        ),
+      );
+      return view;
+    }
     const result = await api(
       "/console/api/listeners?mount=" +
         encodeURIComponent(listenerMount) +

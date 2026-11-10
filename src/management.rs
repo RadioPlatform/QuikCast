@@ -144,7 +144,10 @@ struct Stats {
     configured_mounts: usize,
     active_mounts: u64,
     active_sources: u64,
+    /// Mount listeners plus estimated directory HLS listeners.
     active_listeners: u64,
+    /// Estimated directory HLS listeners alone (already part of `active_listeners`).
+    active_hls_listeners: u64,
     active_connections: u64,
     active_handshakes: u64,
     source_connections_total: u64,
@@ -566,6 +569,10 @@ fn stats_endpoint(
     let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
 
     let m = &runtime.metrics;
+    let hls_listeners = runtime
+        .hls
+        .as_ref()
+        .map_or(0, |h| h.directory_active_sessions() as u64);
     let hls = runtime
         .hls
         .as_ref()
@@ -635,7 +642,8 @@ fn stats_endpoint(
             configured_mounts: runtime.mounts().len(),
             active_mounts: get(&m.active_sources),
             active_sources: get(&m.active_sources),
-            active_listeners: get(&m.active_listeners),
+            active_listeners: get(&m.active_listeners).saturating_add(hls_listeners),
+            active_hls_listeners: hls_listeners,
             active_connections: get(&m.active_connections),
             active_handshakes: get(&m.active_handshakes),
             source_connections_total: get(&m.source_connections),

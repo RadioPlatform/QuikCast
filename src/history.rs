@@ -57,6 +57,8 @@ struct Hour {
 }
 struct Inner {
     current: u32,
+    /// Estimated audience with no connection to count (directory HLS); added to `current`.
+    estimated: u32,
     minutes: VecDeque<Minute>,
     hours: VecDeque<Hour>,
 }
@@ -70,6 +72,7 @@ impl Default for History {
         Self {
             inner: Mutex::new(Inner {
                 current: 0,
+                estimated: 0,
                 minutes: VecDeque::new(),
                 hours: VecDeque::new(),
             }),
@@ -99,6 +102,26 @@ pub(crate) struct Snapshot {
 }
 
 impl Inner {
+    /// Count a start in the current minute, raising its peak and the hour's unique sketch.
+    fn record_start(&mut self, now_ms: u64, hash: Option<u64>) {
+        let total = self.current.saturating_add(self.estimated);
+        if let Some(minute) = self.minutes.back_mut() {
+            minute.peak = minute.peak.max(total);
+            minute.starts = minute.starts.saturating_add(1);
+        }
+        if let Some(hash) = hash {
+            let hour = now_ms / HOUR_MS * HOUR_MS;
+            if self.hours.back().is_none_or(|h| h.start_ms != hour) {
+                self.hours.push_back(Hour {
+                    start_ms: hour,
+                    sketch: Sketch::new(),
+                });
+            }
+            if let Some(hour) = self.hours.back_mut() {
+                hour.sketch.insert(hash);
+            }
+        }
+    }
     /// Advance to `now`, carrying the current audience through idle minutes.
     fn roll(&mut self, now_ms: u64) {
         let minute = now_ms / MINUTE_MS * MINUTE_MS;
@@ -135,7 +158,7 @@ impl Inner {
         }
         self.minutes.push_back(Minute {
             start_ms,
-            peak: self.current,
+            peak: self.current.saturating_add(self.estimated),
             starts: 0,
         });
     }
@@ -159,22 +182,32 @@ impl History {
         };
         inner.roll(now_ms);
         inner.current = inner.current.saturating_add(1);
-        let current = inner.current;
+        inner.record_start(now_ms, hash);
+    }
+    /// A new estimated (directory HLS) listener: counted as a start and in the unique
+    /// estimate, while `set_estimated` supplies the audience level.
+    pub(crate) fn start_estimated(&self, ip: Option<IpAddr>) {
+        let now_ms = crate::management::unix_ms();
+        let hash = ip.map(|ip| self.hasher.hash_one(crate::client::canonical_ip(ip)));
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        inner.roll(now_ms);
+        inner.record_start(now_ms, hash);
+    }
+    /// Set the current estimated audience (directory HLS sessions seen recently).
+    pub(crate) fn set_estimated(&self, level: usize) {
+        self.set_estimated_at(crate::management::unix_ms(), level);
+    }
+    pub(crate) fn set_estimated_at(&self, now_ms: u64, level: usize) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        inner.roll(now_ms);
+        inner.estimated = u32::try_from(level).unwrap_or(u32::MAX);
+        let total = inner.current.saturating_add(inner.estimated);
         if let Some(minute) = inner.minutes.back_mut() {
-            minute.peak = minute.peak.max(current);
-            minute.starts = minute.starts.saturating_add(1);
-        }
-        if let Some(hash) = hash {
-            let hour = now_ms / HOUR_MS * HOUR_MS;
-            if inner.hours.back().is_none_or(|h| h.start_ms != hour) {
-                inner.hours.push_back(Hour {
-                    start_ms: hour,
-                    sketch: Sketch::new(),
-                });
-            }
-            if let Some(hour) = inner.hours.back_mut() {
-                hour.sketch.insert(hash);
-            }
+            minute.peak = minute.peak.max(total);
         }
     }
     pub(crate) fn end_at(&self, now_ms: u64) {
@@ -234,6 +267,21 @@ mod tests {
 
     fn ip(n: u32) -> Option<IpAddr> {
         Some(IpAddr::from(std::net::Ipv4Addr::from(0x0a00_0000 + n)))
+    }
+
+    #[test]
+    fn estimated_audience_adds_to_peak_and_carries() {
+        let history = History::default();
+        let t0 = 10 * HOUR_MS;
+        history.start_at(t0, ip(1));
+        history.set_estimated_at(t0 + 1_000, 3);
+        // Four listeners (one connection, three estimated) carry through idle minutes.
+        let snapshot = history.snapshot_at(t0 + 2 * MINUTE_MS, 10);
+        let samples: Vec<_> = snapshot.minutes.iter().map(|m| m.peak).collect();
+        assert_eq!(samples, vec![4, 4, 4]);
+        history.set_estimated_at(t0 + 2 * MINUTE_MS + 1_000, 0);
+        let snapshot = history.snapshot_at(t0 + 3 * MINUTE_MS, 10);
+        assert_eq!(snapshot.minutes.last().map(|m| m.peak), Some(1));
     }
 
     #[test]

@@ -1593,6 +1593,12 @@ impl Hls {
             .filter(|info| !index.items.contains_key(&info.name))
             .collect()
     }
+    /// Directory sessions active right now, across all streams.
+    pub(crate) fn directory_active_sessions(&self) -> usize {
+        self.directory
+            .as_ref()
+            .map_or(0, |d| d.active_session_total())
+    }
     pub(crate) fn directory_stream(&self, name: &str) -> Option<super::DirectoryStreamInfo> {
         self.directory.as_ref()?.stream_by_name(name)
     }

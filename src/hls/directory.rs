@@ -203,7 +203,8 @@ impl Directory {
     }
 
     /// Remember a served request so the stream shows its recent unique clients and
-    /// per-client sessions. `bytes` is the response body length.
+    /// per-client sessions. `bytes` is the response body length. Returns whether the
+    /// request opened a new session.
     pub(super) fn record(
         &self,
         stream: &str,
@@ -211,13 +212,13 @@ impl Directory {
         user_agent: Option<&str>,
         kind: Kind,
         bytes: u64,
-    ) {
+    ) -> bool {
         let existing = self.stream_stats(stream);
         let entry = match existing {
             Some(entry) => entry,
             None => {
                 let Ok(mut all) = self.stats.write() else {
-                    return;
+                    return false;
                 };
                 all.entry(stream.to_owned())
                     .or_insert_with(|| Arc::new(Mutex::new(StreamStats::new(Instant::now()))))
@@ -227,7 +228,7 @@ impl Directory {
         // Hash before taking the lock.
         let key = client.map(|ip| (ip, session_key(ip, user_agent)));
         let Ok(mut entry) = entry.lock() else {
-            return;
+            return false;
         };
         let now = Instant::now();
         let playlist = kind == Kind::Playlist;
@@ -237,7 +238,7 @@ impl Directory {
             entry.segment_requests += 1;
         }
         let Some((ip, key)) = key else {
-            return;
+            return false;
         };
         if entry.clients.len() >= MAX_CLIENTS_PER_STREAM {
             entry
@@ -254,7 +255,9 @@ impl Directory {
                 .retain(|_, s| now.duration_since(s.last) < timeout);
             entry.swept = now;
         }
+        let mut started = false;
         if !entry.sessions.contains_key(&key) {
+            started = true;
             if entry.sessions.len() >= MAX_SESSIONS_PER_STREAM {
                 let timeout = self.session_timeout;
                 entry
@@ -294,6 +297,24 @@ impl Directory {
             }
             session.bytes = session.bytes.saturating_add(bytes);
         }
+        started
+    }
+
+    /// Sessions active across every stream, for the server-wide listener count.
+    pub(crate) fn active_session_total(&self) -> usize {
+        let Ok(all) = self.stats.read() else {
+            return 0;
+        };
+        let now = Instant::now();
+        all.values()
+            .filter_map(|entry| entry.lock().ok())
+            .map(|e| {
+                e.sessions
+                    .values()
+                    .filter(|s| now.duration_since(s.last) < self.session_timeout)
+                    .count()
+            })
+            .sum()
     }
 
     /// Sessions of `stream` active within the session timeout, most recent first.
