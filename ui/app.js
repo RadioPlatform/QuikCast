@@ -466,21 +466,27 @@ function showInfo(title, data, trigger) {
   document.body.append(dialog);
   dialog.showModal();
 }
+// Draining is one-way until the server restarts, so the console says what it does.
+const STOP_ACCEPTING = "Stop accepting connections";
 function confirmAction(label) {
   const dialog = element("dialog", undefined, "confirmation");
   const title = element("h2", label + "?");
   title.id = "confirm-title";
   dialog.setAttribute("aria-labelledby", title.id);
   const cancel = button("Cancel", () => dialog.close("cancel"));
-  const accept = button(label, () => dialog.close("accept"), true);
+  const accept = button(
+    label === STOP_ACCEPTING ? "Stop accepting" : label,
+    () => dialog.close("accept"),
+    true,
+  );
   const actions = element("div", undefined, "toolbar");
   actions.append(cancel, accept);
   dialog.append(
     title,
     element(
       "p",
-      label === "Drain server"
-        ? "Stop accepting new connections. Existing connections can finish. This cannot be undone from the console."
+      label === STOP_ACCEPTING
+        ? "New listeners and sources will be refused. Current ones keep going until they disconnect. Restart the server to accept connections again."
         : "This changes the current connection and may interrupt audio.",
     ),
     actions,
@@ -856,6 +862,36 @@ function syncMuteButton() {
   mute.setAttribute("aria-label", audio.muted ? "Unmute" : "Mute");
   paintVolume();
 }
+// The public status page streams with one shared audio element and no player bar.
+let publicAudio = null;
+function stopPublic() {
+  if (publicAudio) {
+    publicAudio.pause();
+    publicAudio.removeAttribute("src");
+    publicAudio.load();
+  }
+  setPlayerPath("");
+}
+function playPublic(path) {
+  if (!publicAudio) {
+    publicAudio = document.createElement("audio");
+    publicAudio.addEventListener("ended", stopPublic);
+    publicAudio.addEventListener("error", () => {
+      if (!publicAudio.getAttribute("src")) return;
+      errorBox.textContent =
+        "Playback failed. The stream may be offline or in a format this browser cannot play.";
+      setPlayerPath("");
+    });
+  }
+  errorBox.textContent = "";
+  publicAudio.src = listenUrl(path);
+  setPlayerPath(path);
+  publicAudio.play().catch(() => {
+    errorBox.textContent =
+      "Playback did not start. The stream may be offline or in a format this browser cannot play.";
+    setPlayerPath("");
+  });
+}
 function listenState(mount) {
   const protectedMount =
     mount.listener_auth?.type && mount.listener_auth.type !== "none";
@@ -1116,6 +1152,15 @@ async function render() {
       );
       return view;
     }
+    facts = {
+      public_url: s.public_url || null,
+      listen_port: Number(s.listen_port) || 0,
+      tls: Boolean(s.tls),
+    };
+    const live = new Set(
+      s.mounts.filter((m) => m.available).map((m) => m.mount),
+    );
+    if (playerPath && !live.has(playerPath)) stopPublic();
     const list = element("ul", undefined, "stream-list");
     for (const m of s.mounts) {
       const row = element(
@@ -1132,14 +1177,29 @@ async function render() {
           "cell-secondary",
         ),
       );
-      row.append(
-        name,
+      if (m.available && m.bitrate_kbps)
+        name.append(
+          element("span", m.bitrate_kbps + " kbps", "cell-secondary"),
+        );
+      const side = element("div", undefined, "stream-actions");
+      side.append(
         element(
           "span",
           m.available ? m.listeners + " listening" : "",
           "stream-count",
         ),
       );
+      if (m.available) {
+        const playing = playerPath === m.mount;
+        const toggle = iconButton(
+          playing ? "stop" : "play",
+          playing ? "Stop" : "Play",
+          playing ? stopPublic : () => playPublic(m.mount),
+        );
+        toggle.dataset.focus = "play:" + m.mount;
+        side.append(toggle);
+      }
+      row.append(name, side);
       list.append(row);
     }
     view.append(list);
@@ -1164,12 +1224,16 @@ async function render() {
     if (s.state !== "accepting") {
       // Only an unusual state earns a notice; accepting connections is the default.
       const notice = element("div", undefined, "service-status");
-      notice.append(stateText(s.state === "draining" ? "Draining" : s.state));
+      notice.append(
+        stateText(
+          s.state === "draining" ? "Not accepting connections" : s.state,
+        ),
+      );
       notice.append(
         element(
           "span",
           s.state === "draining"
-            ? "Not accepting new connections; existing ones finish."
+            ? "New listeners and sources are refused; current ones finish."
             : "The server is shutting down.",
           "muted",
         ),
@@ -1746,16 +1810,16 @@ async function render() {
     const danger = element("section", undefined, "danger-zone");
     const heading = element("div");
     heading.append(
-      element("h2", "Drain server"),
+      element("h2", "Connections"),
       element(
         "p",
-        "Stop accepting new connections while existing connections finish.",
+        "New listeners and sources are refused. Current ones keep going until they disconnect. Restart the server to accept connections again.",
         "muted",
       ),
     );
     danger.append(
       heading,
-      control("Drain server", "/ui/api/server/drain", "POST"),
+      control(STOP_ACCEPTING, "/ui/api/server/drain", "POST"),
     );
     view.append(
       danger,

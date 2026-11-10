@@ -437,7 +437,6 @@ html[data-theme="dark"] {
     text-align: left;
   }
   .text-button:hover {
-    color: var(--signal);
     text-decoration: underline;
     text-underline-offset: 4px;
     background: transparent;
@@ -944,6 +943,21 @@ html[data-theme="dark"] {
   .stream-id code {
     font-size: 15px;
     font-weight: 550;
+  }
+  .stream-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .stream-actions .icon-button {
+    color: var(--ink);
+  }
+  .stream-actions .icon-button:hover {
+    color: var(--muted);
+  }
+  .stream-actions .icon-button svg {
+    width: 24px;
+    height: 24px;
   }
   .stream-count {
     color: var(--muted);
@@ -1524,7 +1538,7 @@ html[data-theme="dark"] {
     transition: color 0.12s ease;
   }
   .icon-button:hover:not(:disabled) {
-    color: var(--signal);
+    color: var(--ink);
   }
   .icon-button:disabled {
     cursor: not-allowed;

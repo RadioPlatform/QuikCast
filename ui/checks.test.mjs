@@ -245,7 +245,7 @@ test("action errors remain visible after successful background refresh", async (
   const h = harness();
   vm.runInContext("confirmAction = async () => true", h.context);
   const action = vm.runInContext(
-    'mutate("/ui/api/server/drain", "POST", "Drain server")',
+    'mutate("/ui/api/server/drain", "POST", STOP_ACCEPTING)',
     h.context,
   );
   await Promise.resolve();
@@ -264,7 +264,7 @@ test("cancelled confirmation performs no management request", async () => {
   const h = harness();
   vm.runInContext("confirmAction = async () => false", h.context);
   await vm.runInContext(
-    'mutate("/ui/api/server/drain", "POST", "Drain server")',
+    'mutate("/ui/api/server/drain", "POST", STOP_ACCEPTING)',
     h.context,
   );
   assert.equal(h.counts().requests, 0);

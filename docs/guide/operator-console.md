@@ -33,7 +33,7 @@ Sign-in cookies are marked `Secure` by default, so browsers only send them over 
 
 **Overview** shows the server at a glance:
 
-- Live sources, listeners, relays and HLS streams. A notice appears at the top only when the server is draining or shutting down; the normal state shows nothing.
+- Live sources, listeners, relays and HLS streams. A notice appears at the top only when the server is not accepting connections (draining) or shutting down; the normal state shows nothing.
 - **On air**: every live mount with its current track title and listener count.
 - **Listeners**: a chart of the last hour, 6 hours or 24 hours, with the 24-hour peak, new listeners and an estimate of unique listeners. The numbers come from the same in-memory [listener history](/guide/monitoring#listener-history) as the API, so they reset when Quikcast restarts.
 
@@ -50,9 +50,9 @@ Sign-in cookies are marked `Secure` by default, so browsers only send them over 
 
 ![The Relays page, showing each relay's state, origin and failures, with a Reconnect relay action](/images/console-relays.png)
 
-**Relays**, **HLS** and **Listeners** show the state of those parts and who is connected, 100 listeners at a time. **System** shows server details and the **Drain server** action.
+**Relays**, **HLS** and **Listeners** show the state of those parts and who is connected, 100 listeners at a time. **System** shows server details and the **Stop accepting connections** action. That action is also called [draining](/guide/production#restarting-without-dropping-listeners): it is one-way, and the server accepts connections again only after a restart.
 
-Actions (each asks for confirmation): disconnect a source, disconnect one listener, reconnect a relay, and drain the server. Configuration changes, passwords and HLS publishing are not in the console on purpose.
+Actions (each asks for confirmation): disconnect a source, disconnect one listener, reconnect a relay, and stop the server accepting connections. Configuration changes, passwords and HLS publishing are not in the console on purpose.
 
 The page refreshes every three seconds while it is visible. Your choices (time range, theme, filters) stay put when it does.
 
@@ -92,11 +92,13 @@ mode = "public"
 public_mounts = ["/radio.mp3"]
 ```
 
-![The public status page: one row per public stream, with a dot for live or offline, the codec and how many people are listening](/images/public-status.png)
+![The public status page: one row per public stream, with its codec and how many people are listening, and offline streams muted](/images/public-status.png)
 
-It lists only the mounts you name in `public_mounts`: a green dot for a live stream with its codec and listener count, and a hollow dot for one that is offline. A notice appears at the top only if the server is draining or shutting down. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as offline), so only list mounts you are happy to disclose.
+It lists only the mounts you name in `public_mounts`: a live stream with its codec and listener count, and an offline one shown muted and marked Offline. A notice appears at the top only if the server is draining or shutting down. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as offline), so only list mounts you are happy to disclose.
 
-`/ui/status` returns the server state, uptime, listener count and the same stream list as JSON in either mode, without signing in. This is useful for a status widget on your website.
+Live streams show their codec and, when the encoder announces it, the bitrate. Each has a **Play** button that turns into **Stop** while it plays. It uses a single audio element and there is no player bar, so a visitor can listen to one stream at a time. The links it plays come from [`public_url`](/reference/configuration#public_url) when set, otherwise from the address the page was opened on and the listening port.
+
+`/ui/status` returns the server state, uptime, listener count and the same stream list as JSON in either mode, without signing in, plus `public_url`, `listen_port` and `tls` (where listeners reach the streams). This is useful for a status widget on your website.
 
 ## Sign-in protection
 
