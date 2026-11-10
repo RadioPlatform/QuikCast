@@ -273,6 +273,7 @@ pub(crate) fn valid_mount_path(path: &str) -> Result<bool, Error> {
             "/metrics",
             "/hls",
             "/ui",
+            "/console",
         ]
         .iter()
         .any(|prefix| {

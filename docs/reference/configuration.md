@@ -250,7 +250,7 @@ What it does not do:
 
 ## `[ui]`
 
-The embedded operator console, served at `/ui` on **both** listeners. It is compiled into the binary, so there is nothing else to install. It is off by default.
+The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. It is compiled into the binary, so there is nothing else to install. It is off by default.
 
 ```toml
 [ui]
@@ -260,7 +260,7 @@ username = "admin"
 password_file = "secrets/ui-password"
 ```
 
-Behind a reverse proxy that serves the console under a path prefix and strips it before forwarding (for example `/28000/ui` forwarded as `/ui`), the proxy can send `X-Forwarded-Prefix: /28000`. Quikcast then prefixes the console's asset, script and link URLs, its API calls, its redirects and the session cookie `Path` (`/28000/ui`). The header is honoured **only** when the connecting TCP peer is listed in [`[trusted_proxies]`](#trusted-proxies); from anyone else it is ignored. A value is accepted only if it starts with `/`, has no trailing `/`, no `//` and no `..`, uses only letters, digits and `. _ ~ - /`, and is at most 128 characters; anything else (or a repeated header) is ignored as if it was not sent. Without the header the console is served exactly as before. Stream URLs shown in the console use `[ui] public_url` when set; otherwise same-origin links also carry the prefix.
+Behind a reverse proxy that serves the console under a path prefix and strips it before forwarding (for example `/28000/console` forwarded as `/console`), the proxy can send `X-Forwarded-Prefix: /28000`. Quikcast then prefixes the console's asset, script and link URLs, its API calls, its redirects and the session cookie `Path` (`/28000/ui`). The header is honoured **only** when the connecting TCP peer is listed in [`[trusted_proxies]`](#trusted-proxies); from anyone else it is ignored. A value is accepted only if it starts with `/`, has no trailing `/`, no `//` and no `..`, uses only letters, digits and `. _ ~ - /`, and is at most 128 characters; anything else (or a repeated header) is ignored as if it was not sent. Without the header the console is served exactly as before. Stream URLs shown in the console use `[ui] public_url` when set; otherwise same-origin links also carry the prefix.
 
 The console has one operator identity, separate from source, HLS and management credentials. Any change to the effective UI settings, including a password change, signs out existing sessions after the next reload.
 
@@ -268,13 +268,13 @@ The console has one operator identity, separate from source, HLS and management 
 
 > **Type** `boolean` · **Default** `false` · **Applies** reload
 
-When `false`, every `/ui` URL, including its assets, returns 404.
+When `false`, every `/console` and `/ui` URL, the status page at `/` and the assets all return 404.
 
 ### `mode`
 
-> **Type** `string` · **Default** `"private"` · **Values** `"private"`, `"public"` · **Applies** reload
+> **Type** `string` · **Default** `"private"` · **Values** `"private"`, `"public"`, `"both"` · **Applies** reload
 
-`"private"` shows a login form and, after sign-in, the full console. `"public"` shows only a small sanitized status page and offers no login or controls. `/ui/status` is readable without signing in in **both** modes.
+`"private"` shows a login form and, after sign-in, the full console at `/console`. `"public"` shows only a small sanitized status page at `/` and offers no login or controls. `"both"` runs the two at once: the status page at `/` and the console at `/console`, which still needs its sign-in. `/console/status` is readable without signing in in **every** mode where the UI is enabled. The console used to live at `/ui`; requests to `/ui` and below redirect to `/console`.
 
 ### `username`
 

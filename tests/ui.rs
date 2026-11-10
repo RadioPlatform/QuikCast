@@ -77,7 +77,7 @@ async fn login(addr: SocketAddr, password: &str) -> Result<Response> {
     request(
         addr,
         "POST",
-        "/ui/login",
+        "/console/login",
         "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\n",
         &serde_json::json!({"username":"admin","password":password}).to_string(),
     )
@@ -140,9 +140,9 @@ async fn administrative_admission_survives_public_handshake_and_connection_satur
         for _ in 0..4 {
             let mut socket = TcpStream::connect(addr).await?;
             let headers = if handshake {
-                "GET /ui HTTP/1.1\r\nHost: localhost\r\n"
+                "GET /console HTTP/1.1\r\nHost: localhost\r\n"
             } else {
-                "POST /ui/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nContent-Length: 2048\r\n\r\n"
+                "POST /console/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nContent-Length: 2048\r\n\r\n"
             };
             socket.write_all(headers.as_bytes()).await?;
             held.push(socket);
@@ -210,14 +210,14 @@ async fn login_rate_limits_use_trusted_client_identity_without_global_lockout() 
             "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.1\r\n";
         for _ in 0..5 {
             assert_eq!(
-                request(addr, "POST", "/ui/login", attacker, &body)
+                request(addr, "POST", "/console/login", attacker, &body)
                     .await?
                     .status,
                 401
             );
         }
         assert_eq!(
-            request(addr, "POST", "/ui/login", attacker, &body)
+            request(addr, "POST", "/console/login", attacker, &body)
                 .await?
                 .status,
             429
@@ -226,7 +226,7 @@ async fn login_rate_limits_use_trusted_client_identity_without_global_lockout() 
         let operator =
             "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.2\r\n";
         assert_eq!(
-            request(addr, "POST", "/ui/login", operator, &body)
+            request(addr, "POST", "/console/login", operator, &body)
                 .await?
                 .status,
             if trusted { 204 } else { 429 }
@@ -261,7 +261,7 @@ async fn slow_login_bodies_are_bounded_and_release_capacity_on_disconnect() -> R
     let mut held = Vec::new();
     for client in 1..=32 {
         let mut socket = TcpStream::connect(addr).await?;
-        socket.write_all(format!("POST /ui/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.{client}\r\nContent-Length: 2048\r\n\r\n").as_bytes()).await?;
+        socket.write_all(format!("POST /console/login HTTP/1.1\r\nHost: localhost\r\nX-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.{client}\r\nContent-Length: 2048\r\n\r\n").as_bytes()).await?;
         // Yield to the server and verify that this incomplete body has no early response.
         let mut probe = [0u8; 1];
         assert!(
@@ -275,7 +275,7 @@ async fn slow_login_bodies_are_bounded_and_release_capacity_on_disconnect() -> R
         "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-For: 192.0.2.100\r\n";
     let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
     assert_eq!(
-        request(addr, "POST", "/ui/login", headers, &body)
+        request(addr, "POST", "/console/login", headers, &body)
             .await?
             .status,
         503
@@ -289,7 +289,7 @@ async fn slow_login_bodies_are_bounded_and_release_capacity_on_disconnect() -> R
     })
     .await??;
     assert_eq!(
-        request(addr, "POST", "/ui/login", headers, &body)
+        request(addr, "POST", "/console/login", headers, &body)
             .await?
             .status,
         204
@@ -314,7 +314,13 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
         let admin = server.admin_address()?;
         let stop = server.shutdown_token();
         let task = tokio::spawn(server.run());
-        for path in ["/ui", "/ui/status", "/ui/style.css", "/ui/app.js"] {
+        // The status page answers at the root; the console does not exist here.
+        for path in [
+            "/",
+            "/console/status",
+            "/console/style.css",
+            "/console/app.js",
+        ] {
             let r = request(addr, "GET", path, "", "").await?;
             assert_eq!(r.status, if enabled { 200 } else { 404 }, "{path}");
             if enabled {
@@ -322,7 +328,18 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                 assert!(r.headers.contains("content-security-policy:"));
             }
         }
-        for path in ["/ui/login", "/ui/logout"] {
+        let console = request(addr, "GET", "/console", "", "").await?;
+        assert_eq!(console.status, if enabled { 308 } else { 404 });
+        if enabled {
+            assert!(console.headers.contains("location: /"));
+        }
+        // The old address sends bookmarks and widgets to the new one.
+        let old = request(addr, "GET", "/ui/status", "", "").await?;
+        assert_eq!(old.status, if enabled { 308 } else { 404 });
+        if enabled {
+            assert!(old.headers.contains("location: /console/status"));
+        }
+        for path in ["/console/login", "/console/logout"] {
             assert_eq!(request(addr, "POST", path, "", "").await?.status, 404);
         }
         assert_ne!(
@@ -334,7 +351,7 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
             401
         );
         if enabled {
-            let r = request(addr, "GET", "/ui/status", "", "").await?;
+            let r = request(addr, "GET", "/console/status", "", "").await?;
             let json: serde_json::Value = serde_json::from_str(&r.body)?;
             let mut keys = json
                 .as_object()
@@ -393,9 +410,9 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                 assert!(!r.body.contains(forbidden), "{forbidden}");
             }
             for (path, mime) in [
-                ("/ui", "text/html"),
-                ("/ui/app.js", "text/javascript"),
-                ("/ui/style.css", "text/css"),
+                ("/", "text/html"),
+                ("/console/app.js", "text/javascript"),
+                ("/console/style.css", "text/css"),
             ] {
                 assert!(
                     request(addr, "GET", path, "", "")
@@ -408,6 +425,62 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
         stop.cancel();
         timeout(Duration::from_secs(3), task).await???;
     }
+    Ok(())
+}
+#[tokio::test]
+async fn both_mode_serves_the_status_page_and_the_console_together() -> Result {
+    let file = File::new()?;
+    let server = Server::new(config(UiConfig {
+        enabled: true,
+        mode: UiMode::Both,
+        username: "admin".into(),
+        password_file: Some(file.0.clone()),
+        public_mounts: vec!["/radio".into()],
+        ..UiConfig::default()
+    }))?
+    .bind()
+    .await?;
+    let addr = server.address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    // Anyone sees the status page at the root, with no sign-in.
+    let root = request(addr, "GET", "/", "", "").await?;
+    assert_eq!(root.status, 200);
+    assert!(root.body.contains("data-mode=\"public\""));
+    assert_eq!(
+        request(addr, "GET", "/console/status", "", "")
+            .await?
+            .status,
+        200
+    );
+    // The console is still behind its sign-in.
+    assert!(
+        request(addr, "GET", "/console", "", "")
+            .await?
+            .body
+            .contains("<h1>Sign in</h1>")
+    );
+    assert_eq!(
+        request(addr, "GET", "/console/api/server", "", "")
+            .await?
+            .status,
+        401
+    );
+    let auth = format!("Cookie: {}\r\n", cookie(&login(addr, PASSWORD).await?)?);
+    assert_eq!(
+        request(addr, "GET", "/console/api/server", &auth, "")
+            .await?
+            .status,
+        200
+    );
+    assert!(
+        request(addr, "GET", "/console", &auth, "")
+            .await?
+            .body
+            .contains("data-mode=\"private\"")
+    );
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
     Ok(())
 }
 #[tokio::test]
@@ -425,7 +498,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
     let stop = server.shutdown_token();
     let task = tokio::spawn(server.run());
     assert!(
-        request(addr, "GET", "/ui", "", "")
+        request(addr, "GET", "/console", "", "")
             .await?
             .body
             .contains("<h1>Sign in</h1>")
@@ -435,7 +508,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         request(
             addr,
             "POST",
-            "/ui/login",
+            "/console/login",
             "Content-Type: application/json\r\n",
             "{}"
         )
@@ -447,7 +520,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         request(
             addr,
             "POST",
-            "/ui/login",
+            "/console/login",
             "X-Quikcast-UI: 1\r\nSec-Fetch-Site: cross-site\r\nContent-Type: application/json\r\n",
             "{}"
         )
@@ -462,23 +535,25 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         "SameSite=Strict",
         "Secure",
         "Max-Age=3600",
-        "Path=/ui",
+        "Path=/console",
     ] {
         assert!(r.headers.contains(flag));
     }
     assert_eq!(
-        request(addr, "GET", "/ui/status", "", "").await?.status,
+        request(addr, "GET", "/console/status", "", "")
+            .await?
+            .status,
         200
     );
     let cookie = cookie(&r)?;
     let auth = format!("Cookie: {cookie}\r\n");
     assert!(
-        request(addr, "GET", "/ui", &auth, "")
+        request(addr, "GET", "/console", &auth, "")
             .await?
             .body
             .contains("data-mode=\"private\"")
     );
-    let r = request(addr, "GET", "/ui/session", &auth, "").await?;
+    let r = request(addr, "GET", "/console/session", &auth, "").await?;
     let session = serde_json::from_str::<serde_json::Value>(&r.body)?;
     let token = session["csrf"].as_str().ok_or("csrf")?.to_owned();
     // Facts the console needs to build listen links and the test player.
@@ -486,25 +561,25 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
     assert_eq!(session["tls"], false);
     assert!(session["listen_port"].as_u64().is_some());
     // Audio playback is allowed for the signed-in console only.
-    let console = request(addr, "GET", "/ui", &auth, "").await?;
+    let console = request(addr, "GET", "/console", &auth, "").await?;
     assert!(console.headers.contains("media-src http: https:"));
-    let login_page = request(addr, "GET", "/ui", "", "").await?;
+    let login_page = request(addr, "GET", "/console", "", "").await?;
     assert!(!login_page.headers.contains("media-src"));
     for path in [
-        "/ui/api/server",
-        "/ui/api/stats",
-        "/ui/api/mounts",
-        "/ui/api/relays",
-        "/ui/api/listeners?mount=%2Fradio",
-        "/ui/api/history?minutes=5",
-        "/ui/api/history?mount=%2Fradio&minutes=60",
+        "/console/api/server",
+        "/console/api/stats",
+        "/console/api/mounts",
+        "/console/api/relays",
+        "/console/api/listeners?mount=%2Fradio",
+        "/console/api/history?minutes=5",
+        "/console/api/history?mount=%2Fradio&minutes=60",
     ] {
         let r = request(addr, "GET", path, &auth, "").await?;
         assert_eq!(r.status, 200);
         assert!(!r.body.contains(PASSWORD));
     }
     assert_eq!(
-        request(addr, "POST", "/ui/api/server/drain", &auth, "")
+        request(addr, "POST", "/console/api/server/drain", &auth, "")
             .await?
             .status,
         403
@@ -514,7 +589,7 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         request(
             addr,
             "POST",
-            "/ui/api/server/drain",
+            "/console/api/server/drain",
             &format!("{protected}Sec-Fetch-Site: cross-site\r\n"),
             ""
         )
@@ -522,23 +597,23 @@ async fn private_login_cookie_csrf_actions_and_logout() -> Result {
         .status,
         403
     );
-    let r = request(addr, "POST", "/ui/api/server/drain", &protected, "").await?;
+    let r = request(addr, "POST", "/console/api/server/drain", &protected, "").await?;
     assert_eq!(r.status, 200);
     assert!(r.body.contains("draining"));
     assert_eq!(
-        request(addr, "POST", "/ui/logout", &protected, "")
+        request(addr, "POST", "/console/logout", &protected, "")
             .await?
             .status,
         204
     );
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         401
     );
     assert!(
-        request(addr, "GET", "/ui", "", "")
+        request(addr, "GET", "/console", "", "")
             .await?
             .body
             .contains("<h1>Sign in</h1>")
@@ -611,7 +686,7 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
     let auth = format!("Cookie: {}\r\n", cookie(&login(addr, PASSWORD).await?)?);
     reload.reload().await?;
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         200
@@ -619,7 +694,7 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
     std::fs::write(&password.0, "")?;
     assert!(reload.reload().await.is_err());
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         200
@@ -627,7 +702,7 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
     std::fs::write(&password.0, "rotated-operator-secret")?;
     reload.reload().await?;
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         401
@@ -637,13 +712,13 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
     write("public", true)?;
     reload.reload().await?;
     assert!(
-        request(addr, "GET", "/ui", "", "")
+        request(addr, "GET", "/", "", "")
             .await?
             .body
             .contains("data-mode=\"public\"")
     );
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         404
@@ -651,14 +726,21 @@ async fn atomic_reload_rotation_failed_secret_mode_and_enablement() -> Result {
     write("private", true)?;
     reload.reload().await?;
     assert_eq!(
-        request(addr, "GET", "/ui/api/server", &auth, "")
+        request(addr, "GET", "/console/api/server", &auth, "")
             .await?
             .status,
         401
     );
     write("private", false)?;
     reload.reload().await?;
-    for path in ["/ui", "/ui/login", "/ui/logout", "/ui/status", "/ui/app.js"] {
+    for path in [
+        "/",
+        "/console",
+        "/console/login",
+        "/console/logout",
+        "/console/status",
+        "/console/app.js",
+    ] {
         assert_eq!(request(addr, "GET", path, &auth, "").await?.status, 404);
     }
     stop.cancel();
@@ -683,7 +765,7 @@ async fn ui_traffic_does_not_interrupt_streaming_and_source_listener_controls_re
     let task = tokio::spawn(server.run());
     let cookie = cookie(&login(addr, PASSWORD).await?)?;
     let auth = format!("Cookie: {cookie}\r\n");
-    let r = request(addr, "GET", "/ui/session", &auth, "").await?;
+    let r = request(addr, "GET", "/console/session", &auth, "").await?;
     let token = serde_json::from_str::<serde_json::Value>(&r.body)?["csrf"]
         .as_str()
         .ok_or("csrf")?
@@ -702,7 +784,7 @@ async fn ui_traffic_does_not_interrupt_streaming_and_source_listener_controls_re
     for _ in 0..5 {
         source.write_all(AUDIO).await?;
         assert_eq!(
-            request(addr, "GET", "/ui/api/stats", &auth, "")
+            request(addr, "GET", "/console/api/stats", &auth, "")
                 .await?
                 .status,
             200
@@ -710,14 +792,21 @@ async fn ui_traffic_does_not_interrupt_streaming_and_source_listener_controls_re
     }
     let n = timeout(Duration::from_secs(3), listener.read(&mut received)).await??;
     assert!(n > 0);
-    let r = request(addr, "GET", "/ui/api/listeners?mount=%2Fradio", &auth, "").await?;
+    let r = request(
+        addr,
+        "GET",
+        "/console/api/listeners?mount=%2Fradio",
+        &auth,
+        "",
+    )
+    .await?;
     let j: serde_json::Value = serde_json::from_str(&r.body)?;
     let id = j["items"][0]["id"].as_str().ok_or("listener id")?;
     assert_eq!(
         request(
             addr,
             "DELETE",
-            &format!("/ui/api/listeners/{id}"),
+            &format!("/console/api/listeners/{id}"),
             &protected,
             ""
         )
@@ -725,14 +814,14 @@ async fn ui_traffic_does_not_interrupt_streaming_and_source_listener_controls_re
         .status,
         204
     );
-    let r = request(addr, "GET", "/ui/api/mounts/radio", &auth, "").await?;
+    let r = request(addr, "GET", "/console/api/mounts/radio", &auth, "").await?;
     let j: serde_json::Value = serde_json::from_str(&r.body)?;
     let generation = j["source"]["generation"].as_u64().ok_or("generation")?;
     assert_eq!(
         request(
             addr,
             "DELETE",
-            &format!("/ui/api/sources/radio?generation={}", generation + 1),
+            &format!("/console/api/sources/radio?generation={}", generation + 1),
             &protected,
             ""
         )
@@ -744,7 +833,7 @@ async fn ui_traffic_does_not_interrupt_streaming_and_source_listener_controls_re
         request(
             addr,
             "DELETE",
-            &format!("/ui/api/sources/radio?generation={generation}"),
+            &format!("/console/api/sources/radio?generation={generation}"),
             &protected,
             ""
         )
@@ -779,19 +868,19 @@ async fn relay_reconnect_uses_existing_revision_checked_command() -> Result {
     let stop = server.shutdown_token();
     let task = tokio::spawn(server.run());
     let auth = format!("Cookie: {}\r\n", cookie(&login(addr, PASSWORD).await?)?);
-    let session = request(addr, "GET", "/ui/session", &auth, "").await?;
+    let session = request(addr, "GET", "/console/session", &auth, "").await?;
     let token = serde_json::from_str::<serde_json::Value>(&session.body)?["csrf"]
         .as_str()
         .ok_or("csrf")?
         .to_owned();
     let protected = format!("{auth}X-Quikcast-UI: 1\r\nX-CSRF-Token: {token}\r\n");
-    let reply = request(addr, "GET", "/ui/api/relays", &auth, "").await?;
+    let reply = request(addr, "GET", "/console/api/relays", &auth, "").await?;
     assert!(!reply.body.contains("secret-query"));
     let relay: serde_json::Value = serde_json::from_str(&reply.body)?;
     assert_eq!(relay[0]["desired_running"], false);
     let revision = relay[0]["revision"].as_u64().ok_or("revision")?;
     assert_eq!(
-        request(addr, "POST", "/ui/api/relays/radio", &auth, "")
+        request(addr, "POST", "/console/api/relays/radio", &auth, "")
             .await?
             .status,
         403
@@ -799,7 +888,7 @@ async fn relay_reconnect_uses_existing_revision_checked_command() -> Result {
     let reply = request(
         addr,
         "POST",
-        &format!("/ui/api/relays/radio?revision={revision}"),
+        &format!("/console/api/relays/radio?revision={revision}"),
         &protected,
         "",
     )
@@ -813,7 +902,7 @@ async fn relay_reconnect_uses_existing_revision_checked_command() -> Result {
         request(
             addr,
             "POST",
-            &format!("/ui/api/relays/radio?revision={revision}"),
+            &format!("/console/api/relays/radio?revision={revision}"),
             &protected,
             ""
         )
@@ -858,7 +947,7 @@ async fn public_url_is_normalized_for_console_links_and_validated() -> Result {
     let task = tokio::spawn(server.run());
     let r = login(addr, PASSWORD).await?;
     let auth = format!("Cookie: {}\r\n", cookie(&r)?);
-    let session = request(addr, "GET", "/ui/session", &auth, "").await?;
+    let session = request(addr, "GET", "/console/session", &auth, "").await?;
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&session.body)?["public_url"],
         "https://radio.example.com:8443"
@@ -897,33 +986,33 @@ async fn serve(
 async fn trusted_proxy_prefix_is_applied_to_pages_cookie_and_session() -> Result {
     let (addr, stop, task, _password) = serve(true).await?;
     let prefix = "X-Forwarded-Prefix: /28000\r\n";
-    let page = request(addr, "GET", "/ui", prefix, "").await?;
+    let page = request(addr, "GET", "/console", prefix, "").await?;
     assert_eq!(page.status, 200);
-    assert!(page.body.contains("href=\"/28000/ui/style.css\""));
-    assert!(page.body.contains("src=\"/28000/ui/app.js\""));
-    assert!(page.body.contains("href=\"/28000/ui\""));
+    assert!(page.body.contains("href=\"/28000/console/style.css\""));
+    assert!(page.body.contains("src=\"/28000/console/app.js\""));
+    assert!(page.body.contains("href=\"/28000/console\""));
     assert!(page.body.contains("data-prefix=\"/28000\""));
-    assert!(!page.body.contains("=\"/ui"));
+    assert!(!page.body.contains("=\"/console"));
     let headers = format!("X-Quikcast-UI: 1\r\nContent-Type: application/json\r\n{prefix}");
     let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
-    let signed_in = request(addr, "POST", "/ui/login", &headers, &body).await?;
+    let signed_in = request(addr, "POST", "/console/login", &headers, &body).await?;
     assert_eq!(signed_in.status, 204);
-    assert!(signed_in.headers.contains("Path=/28000/ui;"));
+    assert!(signed_in.headers.contains("Path=/28000/console;"));
     let session = cookie(&signed_in)?;
     let operator = request(
         addr,
         "GET",
-        "/ui",
+        "/console",
         &format!("Cookie: {session}\r\n{prefix}"),
         "",
     )
     .await?;
     assert!(operator.body.contains("data-mode=\"private\""));
-    assert!(operator.body.contains("src=\"/28000/ui/app.js\""));
+    assert!(operator.body.contains("src=\"/28000/console/app.js\""));
     let info = request(
         addr,
         "GET",
-        "/ui/session",
+        "/console/session",
         &format!("Cookie: {session}\r\nX-Quikcast-UI: 1\r\n{prefix}"),
         "",
     )
@@ -936,13 +1025,13 @@ async fn trusted_proxy_prefix_is_applied_to_pages_cookie_and_session() -> Result
     let out = request(
         addr,
         "POST",
-        "/ui/logout",
+        "/console/logout",
         &format!("Cookie: {session}\r\nX-Quikcast-UI: 1\r\nX-CSRF-Token: {csrf}\r\n{prefix}"),
         "",
     )
     .await?;
     assert_eq!(out.status, 204);
-    assert!(out.headers.contains("Path=/28000/ui;"));
+    assert!(out.headers.contains("Path=/28000/console;"));
     stop.cancel();
     timeout(Duration::from_secs(3), task).await???;
     Ok(())
@@ -951,21 +1040,28 @@ async fn trusted_proxy_prefix_is_applied_to_pages_cookie_and_session() -> Result
 #[tokio::test]
 async fn forwarded_prefix_is_ignored_from_untrusted_peers_and_when_invalid() -> Result {
     let (addr, stop, task, _password) = serve(false).await?;
-    let plain = request(addr, "GET", "/ui", "", "").await?;
-    let spoofed = request(addr, "GET", "/ui", "X-Forwarded-Prefix: /28000\r\n", "").await?;
+    let plain = request(addr, "GET", "/console", "", "").await?;
+    let spoofed = request(
+        addr,
+        "GET",
+        "/console",
+        "X-Forwarded-Prefix: /28000\r\n",
+        "",
+    )
+    .await?;
     assert_eq!(spoofed.body, plain.body);
-    assert!(plain.body.contains("href=\"/ui/style.css\""));
+    assert!(plain.body.contains("href=\"/console/style.css\""));
     let headers =
         "X-Quikcast-UI: 1\r\nContent-Type: application/json\r\nX-Forwarded-Prefix: /28000\r\n";
     let body = serde_json::json!({"username":"admin","password":PASSWORD}).to_string();
-    let r = request(addr, "POST", "/ui/login", headers, &body).await?;
-    assert!(r.headers.contains("Path=/ui;"));
+    let r = request(addr, "POST", "/console/login", headers, &body).await?;
+    assert!(r.headers.contains("Path=/console;"));
     assert!(!r.headers.contains("28000"));
     stop.cancel();
     timeout(Duration::from_secs(3), task).await???;
 
     let (addr, stop, task, _password) = serve(true).await?;
-    let plain = request(addr, "GET", "/ui", "", "").await?;
+    let plain = request(addr, "GET", "/console", "", "").await?;
     for bad in [
         "/",
         "28000",
@@ -979,7 +1075,7 @@ async fn forwarded_prefix_is_ignored_from_untrusted_peers_and_when_invalid() -> 
         let r = request(
             addr,
             "GET",
-            "/ui",
+            "/console",
             &format!("X-Forwarded-Prefix: {bad}\r\n"),
             "",
         )
@@ -988,12 +1084,12 @@ async fn forwarded_prefix_is_ignored_from_untrusted_peers_and_when_invalid() -> 
     }
     let twice = "X-Forwarded-Prefix: /a\r\nX-Forwarded-Prefix: /b\r\n";
     assert_eq!(
-        request(addr, "GET", "/ui", twice, "").await?.body,
+        request(addr, "GET", "/console", twice, "").await?.body,
         plain.body
     );
     let long = format!("X-Forwarded-Prefix: /{}\r\n", "a".repeat(128));
     assert_eq!(
-        request(addr, "GET", "/ui", &long, "").await?.body,
+        request(addr, "GET", "/console", &long, "").await?.body,
         plain.body
     );
     stop.cancel();

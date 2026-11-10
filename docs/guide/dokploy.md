@@ -43,7 +43,7 @@ admin_listen = "127.0.0.1:9090" # stays private
 [trusted_proxies]               # Traefik's address, so listeners show their real IP
 ips = ["10.0.0.0/8", "172.16.0.0/12"]
 
-[ui]                            # optional: the web console at /ui
+[ui]                            # optional: the web console at /console
 enabled = true
 mode = "private"
 username = "admin"
@@ -110,7 +110,7 @@ Use the values from [Connect an encoder](/guide/connect-encoder):
 | Username | `source` |
 | Password | the contents of `radio-source` |
 
-Listeners open `https://radio.example.com/radio.mp3`. The console, if you enabled it, is at `https://radio.example.com/ui`.
+Listeners open `https://radio.example.com/radio.mp3`. The console, if you enabled it, is at `https://radio.example.com/console`.
 
 ### If your encoder fails through the domain
 

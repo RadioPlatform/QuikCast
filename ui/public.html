@@ -4,15 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Quikcast · Status</title>
-    <link rel="stylesheet" href="/ui/style.css" />
-    <script src="/ui/app.js" defer></script>
+    <link rel="stylesheet" href="/console/style.css" />
+    <script src="/console/app.js" defer></script>
   </head>
   <body data-mode="public" class="public-status">
     <header class="public-header">
-      <a class="brand" href="/ui" aria-label="quikCast home"
+      <a class="brand" href="/" aria-label="quikCast home"
         >quikCast<span class="brand-dot" aria-hidden="true">.</span></a
       ><span class="public-header-end"
-        ><div class="theme-select" id="theme"></div
+        ><span id="version" class="public-version"></span>
+        <div class="theme-select" id="theme"></div
       ></span>
     </header>
     <main id="main" class="public-main">

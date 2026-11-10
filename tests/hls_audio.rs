@@ -429,7 +429,7 @@ async fn all_audio_modes_preserve_bytes_head_playlist_auth_and_inspection() -> R
     let server = Harness::start(cfg).await?;
     // UI polling shares the listener while all HLS containers retain their HTTP semantics.
     assert_eq!(
-        request(server.public, "GET", "/ui/status", "", &[])
+        request(server.public, "GET", "/console/status", "", &[])
             .await?
             .status,
         200
@@ -475,7 +475,7 @@ async fn all_audio_modes_preserve_bytes_head_playlist_auth_and_inspection() -> R
     ] {
         let (path, g, r) = server.rendition(name, format, codec).await?;
         assert_eq!(
-            request(server.public, "GET", "/ui/status", "", &[])
+            request(server.public, "GET", "/console/status", "", &[])
                 .await?
                 .status,
             200

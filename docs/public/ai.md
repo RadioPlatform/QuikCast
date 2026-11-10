@@ -19,7 +19,7 @@ This file is the complete documentation for configuring **Quikcast**, a self-hos
 - **Use a distinct secret per scope** (each mount, the HLS ingest credential, the management token, signing keys). The HLS secret must differ from every mount secret.
 - **Usernames** are 1-64 ASCII graphic bytes, no whitespace or `:`. The default source username is `source`.
 - **Two listeners.** `listen` (default `127.0.0.1:8000`) is public: listeners, encoders, HLS. `admin_listen` (default `127.0.0.1:9090`) is private and **must be a loopback address**: it serves `/health/live`, `/health/ready`, `/metrics`, the management API and the HLS ingest API. In Docker set `listen = "0.0.0.0:8000"` and keep `admin_listen` on loopback; never publish the admin port.
-- **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1-64 static mounts.
+- **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`, `/console`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1-64 static mounts.
 - **Mounts need credentials** (`secret_file` or `secret`) unless `[sources]` supplies usable global source credentials.
 - **Playlist files.** Appending `.m3u`, `.pls` or `.xspf` to a mount path (for example `/stations/jazz.m3u`) returns a one-entry playlist pointing at the stream. See "Playlist files" in Part 2.
 - **Reloading.** `kill -HUP <pid>` reloads policy, proxy, credential, fallback, relay and HLS CORS/auth settings atomically; a failed reload keeps the old config. Adding or removing a `[[mounts]]` also reloads: a new stream appears without touching the others, and a removed one disconnects its encoder and listeners. Listening addresses, a mount's `listener_limit`, enabling/disabling `[tls]`, every `[limits]` value and HLS capacity settings need a **restart**. Full table: "What can be reloaded" in Part 5.
@@ -1400,10 +1400,10 @@ Create the password file with something strong. It needs at least 15 characters;
 openssl rand -base64 24 > secrets/ui-password
 ```
 
-Check and start as usual, then open `/ui` on either address:
+Check and start as usual, then open `/console` on either address:
 
-- `http://127.0.0.1:9090/ui` (the private admin address, which is the safest place to use it)
-- `https://your-server/ui` (the public address, if you have HTTPS)
+- `http://127.0.0.1:9090/console` (the private admin address, which is the safest place to use it)
+- `https://your-server/console` (the public address, if you have HTTPS)
 
 > **Warning: Use HTTPS if the console is reachable from the internet**
 Sign-in cookies are marked `Secure` by default, so browsers only send them over HTTPS. On the localhost admin address that is fine. For throwaway testing over plain HTTP elsewhere, set `secure_cookie = false`.
@@ -1463,7 +1463,7 @@ public_mounts = ["/radio.mp3"]
 
 It lists only the mounts you name in `public_mounts`: a green dot for a live stream with its codec and listener count, and a hollow dot for one that is offline. A notice appears at the top only if the server is draining or shutting down. Everything else stays hidden: no IP addresses, no settings, no controls, and no login. A mount that is listed but offline still appears (as offline), so only list mounts you are happy to disclose.
 
-`/ui/status` returns the same information as JSON in either mode, without signing in. This is useful for a status widget on your website.
+`/console/status` returns the same information as JSON in every mode, without signing in. This is useful for a status widget on your website.
 
 ### Sign-in protection
 
@@ -1747,7 +1747,7 @@ admin_listen = "127.0.0.1:9090" # stays private
 [trusted_proxies]               # Traefik's address, so listeners show their real IP
 ips = ["10.0.0.0/8", "172.16.0.0/12"]
 
-[ui]                            # optional: the web console at /ui
+[ui]                            # optional: the web console at /console
 enabled = true
 mode = "private"
 username = "admin"
@@ -1813,7 +1813,7 @@ Use the values from Connect an encoder:
 | Username | `source` |
 | Password | the contents of `radio-source` |
 
-Listeners open `https://radio.example.com/radio.mp3`. The console, if you enabled it, is at `https://radio.example.com/ui`.
+Listeners open `https://radio.example.com/radio.mp3`. The console, if you enabled it, is at `https://radio.example.com/console`.
 
 #### If your encoder fails through the domain
 
@@ -2155,7 +2155,7 @@ The token written directly in the config. It works, but keeps a secret in a file
 
 ### `[ui]`
 
-The embedded operator console, served at `/ui` on **both** listeners. It is compiled into the binary, so there is nothing else to install. It is off by default.
+The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. It is compiled into the binary, so there is nothing else to install. It is off by default.
 
 ```toml
 [ui]
@@ -2171,13 +2171,13 @@ The console has one operator identity, separate from source, HLS and management 
 
 > **Type** `boolean` · **Default** `false` · **Applies** reload
 
-When `false`, every `/ui` URL, including its assets, returns 404.
+When `false`, every `/console` and `/ui` URL, the status page at `/` and the assets all return 404.
 
 #### `mode`
 
-> **Type** `string` · **Default** `"private"` · **Values** `"private"`, `"public"` · **Applies** reload
+> **Type** `string` · **Default** `"private"` · **Values** `"private"`, `"public"`, `"both"` · **Applies** reload
 
-`"private"` shows a login form and, after sign-in, the full console. `"public"` shows only a small sanitized status page and offers no login or controls. `/ui/status` is readable without signing in in **both** modes.
+`"private"` shows a login form and, after sign-in, the full console at `/console`. `"public"` shows only a small sanitized status page at `/` and offers no login or controls. `"both"` runs the two at once: the status page at `/` and the console at `/console`, which still needs its sign-in. `/console/status` is readable without signing in in **every** mode where the UI is enabled. The console used to live at `/ui`; requests to `/ui` and below redirect to `/console`.
 
 #### `username`
 
@@ -4582,7 +4582,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ---------------------------------------------------------------------------
 # [ui]
 # enabled = false
-# mode = "private"              # "private": login + controls. "public": sanitized status only, no login
+# mode = "private"              # "private": login + controls at /console. "public": status page at /. "both": the two together
 # username = "admin"
 # password_file = "secrets/ui-password"
 # secure_cookie = true          # keep true behind HTTPS
@@ -4810,7 +4810,7 @@ secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credenti
 # Embedded operator console.
 # [ui]
 # enabled = true
-# mode = "private" # "public" serves only sanitized status without login.
+# mode = "private" # "public": sanitized status page at /; "both": that plus the console at /console.
 # username = "admin"
 # password_file = "secrets/ui-password"
 # secure_cookie = true # Required behind HTTPS in production.

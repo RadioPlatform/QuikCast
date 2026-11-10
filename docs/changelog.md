@@ -2,6 +2,13 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
+## Unreleased
+
+- **The console moved to `/console`.** The operator console is now at `/console` instead of `/ui`. Anything under `/ui` (pages, assets, `/ui/status`) redirects to the same address under `/console`, so bookmarks and status widgets keep working. `/console` is now a reserved mount path as well. A reverse proxy that strips a path prefix should now forward `/28000/console` as `/console`.
+- **Status page at `/`, and both at once.** `[ui] mode` accepts `"both"`: the public status page is served at `/` and the sign-in console stays at `/console`. `mode = "public"` now also serves the status page at `/` (it was at `/ui`) and has no console.
+- **Play on the status page.** Live streams get a Play button that turns into Stop, and show the bitrate the encoder announces. `/console/status` also returns `public_url`, `listen_port` and `tls`, and each stream a `bitrate_kbps`. The page shows the server version.
+- **Not found.** The generic 404 body now reads "Not found" instead of "Mount unavailable".
+
 ## 0.2.6 (2026-11-08)
 
 - **Icecast-style metadata updates.** `GET /admin/metadata` and the legacy `/admin/metadata.xsl` on the streaming listener now work as aliases of `/api/metadata`, so Liquidsoap (`output.icecast`), BUTT, Mixxx and other Icecast-compatible encoders can update the now-playing title instead of getting `404 Not Found`. Same source username and password, same `mode=updinfo`, `mount`, `song` and `charset` handling, and `artist` plus `title` are combined as "artist - title" when `song` is absent. Every other `/admin/...` path is unchanged.

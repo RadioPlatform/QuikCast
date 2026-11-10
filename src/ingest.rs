@@ -324,6 +324,7 @@ mod dynamic_tests {
             "/metrics",
             "/hls/x",
             "/ui/x",
+            "/console/x",
         ] {
             assert!(matches!(
                 admit(&head(path, "global", SECRET, "")?, r, &c),

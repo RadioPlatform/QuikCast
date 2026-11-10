@@ -210,7 +210,6 @@ html[data-theme="dark"] {
     text-decoration: none;
   }
   .brand-dot {
-    color: var(--signal);
     margin-left: 1px;
     font-size: 1.25em;
     line-height: 1;
@@ -1589,6 +1588,11 @@ html[data-theme="dark"] {
     clip-path: inset(50%);
     white-space: nowrap;
     border: 0;
+  }
+  .public-version {
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   .public-header-end {
     display: flex;

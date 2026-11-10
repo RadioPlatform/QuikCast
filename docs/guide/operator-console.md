@@ -18,10 +18,10 @@ Create the password file with something strong. It needs at least 15 characters;
 openssl rand -base64 24 > secrets/ui-password
 ```
 
-Check and start as usual, then open `/ui` on either address:
+Check and start as usual, then open `/console` on either address:
 
-- `http://127.0.0.1:9090/ui` (the private admin address, which is the safest place to use it)
-- `https://your-server/ui` (the public address, if you have HTTPS)
+- `http://127.0.0.1:9090/console` (the private admin address, which is the safest place to use it)
+- `https://your-server/console` (the public address, if you have HTTPS)
 
 ::: warning Use HTTPS if the console is reachable from the internet
 Sign-in cookies are marked `Secure` by default, so browsers only send them over HTTPS. On the localhost admin address that is fine. For throwaway testing over plain HTTP elsewhere, set `secure_cookie = false`.
@@ -75,7 +75,7 @@ public_url = "https://radio.example.com"
 
 ### Behind a path prefix
 
-If a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/ui` forwarded as `/ui`), it should send `X-Forwarded-Prefix: /28000`. See [HTTPS and proxies](/guide/https-and-proxies). The header is only honoured from addresses in `[trusted_proxies]`.
+If a trusted reverse proxy serves the console under a sub-path and strips it (for example `/28000/console` forwarded as `/console`), it should send `X-Forwarded-Prefix: /28000`. See [HTTPS and proxies](/guide/https-and-proxies). The header is only honoured from addresses in `[trusted_proxies]`.
 
 ### Light and dark theme
 
@@ -83,7 +83,7 @@ The **theme** menu above Sign out (and in the corner of the public status page) 
 
 ## Public status page
 
-Want a small "is the station live?" page that anyone can see? Use public mode:
+Want a small "is the station live?" page that anyone can see? Use public mode. The page is served at the root of the server (`/`):
 
 ```toml
 [ui]
@@ -98,7 +98,22 @@ It lists only the mounts you name in `public_mounts`: a live stream with its cod
 
 Live streams show their codec and, when the encoder announces it, the bitrate. Each has a **Play** button that turns into **Stop** while it plays. It uses a single audio element and there is no player bar, so a visitor can listen to one stream at a time. The links it plays come from [`public_url`](/reference/configuration#public_url) when set, otherwise from the address the page was opened on and the listening port.
 
-`/ui/status` returns the server state, uptime, listener count and the same stream list as JSON in either mode, without signing in, plus `public_url`, `listen_port` and `tls` (where listeners reach the streams). This is useful for a status widget on your website.
+`/console/status` returns the server state, uptime, listener count and the same stream list as JSON in every mode, without signing in, plus `public_url`, `listen_port` and `tls` (where listeners reach the streams). This is useful for a status widget on your website.
+
+### Status page and console together
+
+To serve the public page and keep the sign-in console, use `mode = "both"`. The status page is at `/` and the console stays at `/console`:
+
+```toml
+[ui]
+enabled = true
+mode = "both"
+username = "admin"
+password_file = "secrets/ui-password"
+public_mounts = ["/radio.mp3"]
+```
+
+Everyone can see `/`. Only people who sign in can use `/console`. The console used to be at `/ui`; that address, and anything below it, now redirects to `/console`, so old bookmarks and status widgets keep working.
 
 ## Sign-in protection
 

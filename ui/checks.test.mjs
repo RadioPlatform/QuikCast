@@ -207,7 +207,7 @@ test("private auth expiry removes cached data and returns to login", async () =>
   const result = vm.runInContext("refresh()", h.context);
   h.complete({ ok: false, status: 401 });
   await result;
-  assert.equal(h.redirect(), "/ui");
+  assert.equal(h.redirect(), "/console");
   assert.equal(h.nodes["#content"].children.length, 0);
 });
 test("embedded pages have no external assets, inline scripts or unsafe HTML sinks", () => {
@@ -220,7 +220,7 @@ test("embedded pages have no external assets, inline scripts or unsafe HTML sink
     assert.doesNotMatch(html, /https?:\/\/|onclick=|<script>(?!<\/script>)/);
     assert.match(html, /lang="en"/);
     assert.match(html, /role="alert"/);
-    assert.match(html, /href="\/ui\/style.css"/);
+    assert.match(html, /href="\/console\/style.css"/);
     assert.doesNotMatch(html, /Workspace|Live operations|uikit/);
   }
   const css = readFileSync(new URL("theme.css", import.meta.url), "utf8");
@@ -245,7 +245,7 @@ test("action errors remain visible after successful background refresh", async (
   const h = harness();
   vm.runInContext("confirmAction = async () => true", h.context);
   const action = vm.runInContext(
-    'mutate("/ui/api/server/drain", "POST", STOP_ACCEPTING)',
+    'mutate("/console/api/server/drain", "POST", STOP_ACCEPTING)',
     h.context,
   );
   await Promise.resolve();
@@ -264,7 +264,7 @@ test("cancelled confirmation performs no management request", async () => {
   const h = harness();
   vm.runInContext("confirmAction = async () => false", h.context);
   await vm.runInContext(
-    'mutate("/ui/api/server/drain", "POST", STOP_ACCEPTING)',
+    'mutate("/console/api/server/drain", "POST", STOP_ACCEPTING)',
     h.context,
   );
   assert.equal(h.counts().requests, 0);
@@ -303,7 +303,7 @@ const mountRows = [
 ];
 test("mount filtering survives refresh with focus and caret intact", async () => {
   const h = harness("private");
-  routes(h, { "/ui/api/mounts": mountRows });
+  routes(h, { "/console/api/mounts": mountRows });
   vm.runInContext('page = "Mounts"', h.context);
   await vm.runInContext("refresh()", h.context);
   const input = h.nodes["#content"].querySelectorAll("input")[0];
@@ -327,12 +327,13 @@ test("mount filtering survives refresh with focus and caret intact", async () =>
 test("listener cursor persists across polling and resets when its mount disappears", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/mounts": mountRows,
-    "/ui/api/listeners?mount=%2Fradio&limit=100&after=18446744073709551615": {
-      items: [],
-      next_after: null,
-    },
-    "/ui/api/listeners?mount=%2Fjazz&limit=100": {
+    "/console/api/mounts": mountRows,
+    "/console/api/listeners?mount=%2Fradio&limit=100&after=18446744073709551615":
+      {
+        items: [],
+        next_after: null,
+      },
+    "/console/api/listeners?mount=%2Fjazz&limit=100": {
       items: [],
       next_after: null,
     },
@@ -344,17 +345,17 @@ test("listener cursor persists across polling and resets when its mount disappea
   await vm.runInContext("refresh()", h.context);
   await vm.runInContext("refresh()", h.context);
   assert.match(h.context.routeLog.at(-1), /after=18446744073709551615/);
-  h.context.routeValues["/ui/api/mounts"] = [mountRows[1]];
+  h.context.routeValues["/console/api/mounts"] = [mountRows[1]];
   await vm.runInContext("refresh()", h.context);
   assert.equal(
     h.context.routeLog.at(-1),
-    "/ui/api/listeners?mount=%2Fjazz&limit=100",
+    "/console/api/listeners?mount=%2Fjazz&limit=100",
   );
 });
 test("open diagnostics persist and distinguish disabled HLS from an empty stream list", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/mounts/radio": {
+    "/console/api/mounts/radio": {
       path: "/radio",
       state: "live",
       source: null,
@@ -370,7 +371,7 @@ test("open diagnostics persist and distinguish disabled HLS from an empty stream
     h.nodes["#content"].querySelectorAll("details[data-persist]")[0].open,
     true,
   );
-  routes(h, { "/ui/api/hls": [] });
+  routes(h, { "/console/api/hls": [] });
   vm.runInContext('page = "HLS"; mountDetail = "";', h.context);
   await vm.runInContext("refresh()", h.context);
   assert.match(h.nodes["#content"].textContent, /No HLS streams/);
@@ -399,7 +400,7 @@ test("readable byte totals expose exact u64 values and durations do not overflow
 test("horizontal table position and diagnostic keyboard focus survive polling", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/relays": [
+    "/console/api/relays": [
       {
         mount: "/radio",
         state: "connected",
@@ -423,7 +424,7 @@ test("horizontal table position and diagnostic keyboard focus survive polling", 
 test("selected HLS rendition remains selected after polling with exact object counts", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/hls": [
+    "/console/api/hls": [
       {
         name: "radio",
         state: "active",
@@ -433,7 +434,7 @@ test("selected HLS rendition remains selected after polling with exact object co
         retained_bytes: 12,
       },
     ],
-    "/ui/api/hls/radio/renditions": [
+    "/console/api/hls/radio/renditions": [
       {
         name: "aac",
         media_object_count: "9007199254740993",
@@ -447,7 +448,7 @@ test("selected HLS rendition remains selected after polling with exact object co
   await vm.runInContext("refresh()", h.context);
   await vm.runInContext("refresh()", h.context);
   assert.match(h.nodes["#content"].textContent, /9007199254740994/);
-  assert.equal(h.context.routeLog.at(-1), "/ui/api/hls/radio/renditions");
+  assert.equal(h.context.routeLog.at(-1), "/console/api/hls/radio/renditions");
   const stream = h.nodes["#content"]
     .querySelectorAll("button")
     .find((node) => node.textContent === "radio");
@@ -593,9 +594,9 @@ test("overview lists what is on air and charts listener history with exact stats
     },
   };
   routes(h, {
-    "/ui/api/stats": statsRow,
-    "/ui/api/mounts": [live, mountRows[1]],
-    "/ui/api/history?minutes=60": historyRow(60, 12),
+    "/console/api/stats": statsRow,
+    "/console/api/mounts": [live, mountRows[1]],
+    "/console/api/history?minutes=60": historyRow(60, 12),
   });
   await vm.runInContext("refresh()", h.context);
   const text = h.nodes["#content"].textContent;
@@ -613,10 +614,10 @@ test("overview lists what is on air and charts listener history with exact stats
 test("history range buttons refetch a longer window and downsample the bars", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/stats": statsRow,
-    "/ui/api/mounts": mountRows,
-    "/ui/api/history?minutes=60": historyRow(60, 5),
-    "/ui/api/history?minutes=1440": historyRow(1440, 9),
+    "/console/api/stats": statsRow,
+    "/console/api/mounts": mountRows,
+    "/console/api/history?minutes=60": historyRow(60, 5),
+    "/console/api/history?minutes=1440": historyRow(1440, 9),
   });
   await vm.runInContext("refresh()", h.context);
   const day = h.nodes["#content"]
@@ -625,7 +626,7 @@ test("history range buttons refetch a longer window and downsample the bars", as
   assert.equal(day["aria-pressed"], "false");
   day.events.click();
   await vm.runInContext("refresh()", h.context);
-  assert.equal(h.context.routeLog.at(-1), "/ui/api/history?minutes=1440");
+  assert.equal(h.context.routeLog.at(-1), "/console/api/history?minutes=1440");
   assert.equal(h.nodes["#content"].querySelectorAll(".bar").length, 96);
   const pressed = h.nodes["#content"]
     .querySelectorAll("button")
@@ -638,14 +639,14 @@ test("history range buttons refetch a longer window and downsample the bars", as
 test("a young server still draws the full time axis, padded on the left", async () => {
   const h = harness("private");
   routes(h, {
-    "/ui/api/stats": statsRow,
-    "/ui/api/mounts": mountRows,
-    "/ui/api/history?minutes=60": historyRow(5, 7),
+    "/console/api/stats": statsRow,
+    "/console/api/mounts": mountRows,
+    "/console/api/history?minutes=60": historyRow(5, 7),
   });
   vm.runInContext("historyMinutes = 60", h.context);
   const data = historyRow(5, 7);
   data.window_minutes = 60;
-  h.context.routeValues["/ui/api/history?minutes=60"] = data;
+  h.context.routeValues["/console/api/history?minutes=60"] = data;
   await vm.runInContext("refresh()", h.context);
   const bars = h.nodes["#content"].querySelectorAll(".bar");
   assert.equal(bars.length, 60);
@@ -655,7 +656,10 @@ test("a young server still draws the full time axis, padded on the left", async 
 });
 test("an unavailable history endpoint never breaks the overview", async () => {
   const h = harness("private");
-  routes(h, { "/ui/api/stats": statsRow, "/ui/api/mounts": mountRows });
+  routes(h, {
+    "/console/api/stats": statsRow,
+    "/console/api/mounts": mountRows,
+  });
   await vm.runInContext("refresh()", h.context);
   assert.match(h.nodes["#content"].textContent, /Live sources/);
   assert.equal(h.nodes["#error"].textContent, "");
@@ -684,8 +688,8 @@ test("mount detail shows now playing, a copyable listen URL and a test player", 
     active_listeners: 3,
   };
   routes(h, {
-    "/ui/api/mounts/radio": mount,
-    "/ui/api/history?mount=%2Fradio&minutes=60": historyRow(60, 3),
+    "/console/api/mounts/radio": mount,
+    "/console/api/history?mount=%2Fradio&minutes=60": historyRow(60, 3),
   });
   vm.runInContext(
     'page = "Mounts"; mountDetail = "/radio"; facts = { public_url: "https://radio.example.com", listen_port: 8000, tls: true };',
@@ -728,7 +732,7 @@ test("protected and offline mounts cannot be test-played and say why", async () 
       listener_auth: { type: "none" },
     },
   ];
-  routes(h, { "/ui/api/mounts": mounts });
+  routes(h, { "/console/api/mounts": mounts });
   vm.runInContext('page = "Mounts"', h.context);
   await vm.runInContext("refresh()", h.context);
   const plays = h.nodes["#content"]
@@ -754,20 +758,20 @@ const keys = (key, extra = {}) => ({ key, preventDefault() {}, ...extra });
 async function listenersPage() {
   const h = harness("private");
   routes(h, {
-    "/ui/api/mounts": [
+    "/console/api/mounts": [
       { path: "/radio", state: "live" },
       { path: "/jazz", state: "live" },
       { path: "/news", state: "live" },
     ],
-    "/ui/api/listeners?mount=%2Fradio&limit=100": {
+    "/console/api/listeners?mount=%2Fradio&limit=100": {
       items: [],
       next_after: null,
     },
-    "/ui/api/listeners?mount=%2Fnews&limit=100": {
+    "/console/api/listeners?mount=%2Fnews&limit=100": {
       items: [],
       next_after: null,
     },
-    "/ui/api/listeners?mount=%2Fjazz&limit=100": {
+    "/console/api/listeners?mount=%2Fjazz&limit=100": {
       items: [],
       next_after: null,
     },

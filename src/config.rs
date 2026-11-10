@@ -871,11 +871,24 @@ pub struct UiConfig {
     /// `https://radio.example.com`), used for the console's copy and play links.
     pub public_url: Option<String>,
 }
+/// What the embedded UI serves.
+///
+/// `private` is the sign-in console at `/console`; `public` is the sanitized
+/// status page at `/`; `both` runs the two side by side.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiMode {
     Private,
     Public,
+    Both,
+}
+impl UiMode {
+    pub fn has_console(self) -> bool {
+        matches!(self, Self::Private | Self::Both)
+    }
+    pub fn has_public_page(self) -> bool {
+        matches!(self, Self::Public | Self::Both)
+    }
 }
 impl Default for UiConfig {
     fn default() -> Self {

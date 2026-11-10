@@ -691,7 +691,16 @@ async fn route(
     progress: Arc<WriteProgress>,
     config: Arc<crate::reload::Snapshot>,
 ) -> Response<HttpBody> {
-    if head.path == "/ui" || head.path.starts_with("/ui/") {
+    // The console lives at /console (its old /ui address redirects there); the
+    // public status page, when enabled, answers at the root.
+    if head.path == "/console"
+        || head.path.starts_with("/console/")
+        || head.path == "/ui"
+        || head.path.starts_with("/ui/")
+        || (head.path == "/"
+            && head.method == Method::GET
+            && config.ui.as_ref().is_some_and(|ui| ui.serves_public_page()))
+    {
         return crate::ui::route(request, &head, &runtime).await;
     }
     // Source-authenticated metadata lives on the streaming listener, separately

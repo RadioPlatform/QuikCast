@@ -417,7 +417,7 @@ async function api(path, method = "GET", data) {
   if (res.status === 401 && mode === "private") {
     content.replaceChildren();
     csrf = "";
-    location.replace(uiPrefix + "/ui");
+    location.replace(uiPrefix + "/console");
     throw new Error("Session expired");
   }
   if (!res.ok)
@@ -950,7 +950,7 @@ async function history(mount) {
   if (hit && Date.now() - hit.at < 10000) return hit.data;
   try {
     const data = await api(
-      "/ui/api/history?" +
+      "/console/api/history?" +
         (mount ? "mount=" + encodeURIComponent(mount) + "&" : "") +
         "minutes=" +
         historyMinutes,
@@ -1126,8 +1126,10 @@ function onAirPanel(mounts) {
 async function render() {
   const view = element("div");
   if (mode === "public") {
-    const s = await api("/ui/status");
+    const s = await api("/console/status");
     const running = s.state === "running";
+    const version = document.querySelector("#version");
+    if (version && s.version) version.textContent = "v" + s.version;
     const total = s.mounts.length;
     if (!running) {
       // Only an unusual state earns a message; "everything is fine" is the default.
@@ -1206,7 +1208,7 @@ async function render() {
     return view;
   }
   if (!csrf) {
-    const session = await api("/ui/session");
+    const session = await api("/console/session");
     csrf = session.csrf;
     facts = {
       public_url: session.public_url || null,
@@ -1216,8 +1218,8 @@ async function render() {
   }
   if (page === "Overview") {
     const [s, mounts, past] = await Promise.all([
-      api("/ui/api/stats"),
-      api("/ui/api/mounts"),
+      api("/console/api/stats"),
+      api("/console/api/mounts"),
       history(""),
     ]);
     syncPlayerTrack(mounts);
@@ -1314,7 +1316,7 @@ async function render() {
     view.append(groups);
   } else if (page === "Mounts") {
     if (mountDetail) {
-      const m = await api("/ui/api/mounts" + mountPath(mountDetail));
+      const m = await api("/console/api/mounts" + mountPath(mountDetail));
       syncPlayerTrack([m]);
       const heading = element("div", undefined, "detail-heading");
       heading.append(button("← All mounts", () => navigate("Mounts")));
@@ -1323,7 +1325,7 @@ async function render() {
         heading.append(
           control(
             "Disconnect source",
-            "/ui/api/sources" +
+            "/console/api/sources" +
               mountPath(m.path) +
               "?generation=" +
               m.source.generation,
@@ -1424,7 +1426,7 @@ async function render() {
         }),
       );
     } else {
-      const mounts = await api("/ui/api/mounts");
+      const mounts = await api("/console/api/mounts");
       syncPlayerTrack(mounts);
       view.append(
         filteredTable(
@@ -1499,7 +1501,7 @@ async function render() {
       );
     }
   } else if (page === "Relays") {
-    const relays = await api("/ui/api/relays");
+    const relays = await api("/console/api/relays");
     view.append(
       filteredTable(
         "Relays",
@@ -1542,7 +1544,7 @@ async function render() {
             (r) =>
               control(
                 "Reconnect relay",
-                "/ui/api/relays" +
+                "/console/api/relays" +
                   mountPath(r.mount) +
                   "?revision=" +
                   r.revision,
@@ -1559,7 +1561,7 @@ async function render() {
       view.append(diagnostics("relays", "Relay diagnostics", { relays }));
   } else if (page === "HLS") {
     let disabled = false;
-    const streams = await api("/ui/api/hls").catch((err) => {
+    const streams = await api("/console/api/hls").catch((err) => {
       if (String(err.message).includes("HLS is disabled")) {
         disabled = true;
         return [];
@@ -1621,7 +1623,7 @@ async function render() {
     const selected = streams.find((s) => s.name === hlsStream);
     if (selected && selected.source === "directory") {
       const sessions = await api(
-        "/ui/api/hls/" + encodeURIComponent(hlsStream) + "/listeners",
+        "/console/api/hls/" + encodeURIComponent(hlsStream) + "/listeners",
       );
       const heading = element("div", undefined, "section-heading");
       heading.append(element("h2", hlsStream + " / Listener sessions"));
@@ -1643,7 +1645,7 @@ async function render() {
       );
     } else if (selected) {
       const renditions = await api(
-        "/ui/api/hls/" + encodeURIComponent(hlsStream) + "/renditions",
+        "/console/api/hls/" + encodeURIComponent(hlsStream) + "/renditions",
       );
       const heading = element("div", undefined, "section-heading");
       heading.append(element("h2", hlsStream + " / Renditions"));
@@ -1682,7 +1684,7 @@ async function render() {
     }
     view.append(diagnostics("hls-streams", "Exact stream values", { streams }));
   } else if (page === "Listeners") {
-    const mounts = await api("/ui/api/mounts");
+    const mounts = await api("/console/api/mounts");
     if (!mounts.some((m) => m.path === listenerMount)) {
       listenerMount = mounts[0]?.path || "";
       listenerAfter = "";
@@ -1713,7 +1715,7 @@ async function render() {
     toolbar.append(label, select);
     view.append(toolbar);
     const result = await api(
-      "/ui/api/listeners?mount=" +
+      "/console/api/listeners?mount=" +
         encodeURIComponent(listenerMount) +
         "&limit=100" +
         (listenerAfter ? "&after=" + listenerAfter : ""),
@@ -1775,7 +1777,11 @@ async function render() {
               info.dataset.focus = "info:" + l.id;
               row.append(
                 info,
-                control("Disconnect", "/ui/api/listeners/" + l.id, "DELETE"),
+                control(
+                  "Disconnect",
+                  "/console/api/listeners/" + l.id,
+                  "DELETE",
+                ),
               );
               return row;
             },
@@ -1806,7 +1812,7 @@ async function render() {
       );
     view.append(pagination);
   } else if (page === "System") {
-    const s = await api("/ui/api/server");
+    const s = await api("/console/api/server");
     const danger = element("section", undefined, "danger-zone");
     const heading = element("div");
     heading.append(
@@ -1819,7 +1825,7 @@ async function render() {
     );
     danger.append(
       heading,
-      control(STOP_ACCEPTING, "/ui/api/server/drain", "POST"),
+      control(STOP_ACCEPTING, "/console/api/server/drain", "POST"),
     );
     view.append(
       danger,
@@ -1827,7 +1833,7 @@ async function render() {
       diagnostics(
         "system-counters",
         "Aggregate counters",
-        await api("/ui/api/stats"),
+        await api("/console/api/stats"),
       ),
     );
   }
@@ -1937,11 +1943,11 @@ if (mode === "login") {
     const submit = event.target.querySelector("button");
     submit.disabled = true;
     try {
-      await api("/ui/login", "POST", {
+      await api("/console/login", "POST", {
         username: document.querySelector("#username").value,
         password: document.querySelector("#password").value,
       });
-      location.replace(uiPrefix + "/ui");
+      location.replace(uiPrefix + "/console");
     } catch (err) {
       errorBox.textContent = err.message;
     } finally {
@@ -1995,10 +2001,10 @@ if (mode === "login") {
     setBusy(true);
     clearTimeout(timer);
     try {
-      await api("/ui/logout", "POST");
+      await api("/console/logout", "POST");
       content.replaceChildren();
       csrf = "";
-      location.replace(uiPrefix + "/ui");
+      location.replace(uiPrefix + "/console");
     } catch (err) {
       errorBox.textContent = err.message;
       setBusy(false);

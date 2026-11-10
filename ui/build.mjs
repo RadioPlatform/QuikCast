@@ -14,7 +14,7 @@ for (const name of [
     throw new Error("External runtime reference: " + name);
   if (
     name.endsWith(".html") &&
-    (!data.includes("/ui/app.js") || !data.includes("/ui/style.css"))
+    (!data.includes("/console/app.js") || !data.includes("/console/style.css"))
   )
     throw new Error("Missing asset reference: " + name);
   if (name.endsWith(".js")) new Script(data);

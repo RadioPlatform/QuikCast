@@ -133,6 +133,10 @@ pub(crate) struct Console {
     login_bodies: tokio::sync::Semaphore,
 }
 impl Console {
+    /// Whether the sanitized status page answers at `/`.
+    pub(crate) fn serves_public_page(&self) -> bool {
+        self.mode.has_public_page()
+    }
     pub(crate) fn prepare(
         config: &UiConfig,
         mounts: &HashMap<String, Arc<crate::mounts::Mount>>,
@@ -162,7 +166,7 @@ impl Console {
         let ttl = Duration::from_secs(config.session_duration);
         let public_url = config.public_url.as_deref().map(public_url).transpose()?;
         let mut password = [0; 32];
-        if config.mode == UiMode::Private {
+        if config.mode.has_console() {
             if config.username.is_empty()
                 || config.username.len() > 64
                 || config.username.bytes().any(|b| !b.is_ascii_graphic())
@@ -269,7 +273,7 @@ impl Console {
     }
     fn cookie(&self, id: &str, age: u64, prefix: &str) -> Result<HeaderValue, Error> {
         HeaderValue::from_str(&format!(
-            "{COOKIE}={id}; Path={prefix}/ui; HttpOnly; SameSite=Strict; Max-Age={age}{}",
+            "{COOKIE}={id}; Path={prefix}/console; HttpOnly; SameSite=Strict; Max-Age={age}{}",
             if self.secure { "; Secure" } else { "" }
         ))
         .map_err(|_| Error::StateUnavailable)
@@ -310,15 +314,41 @@ fn forwarded_prefix(head: &Head, config: &crate::reload::Snapshot) -> String {
         _ => String::new(),
     }
 }
-/// Prefixes the console's absolute URLs and exposes the prefix to `app.js`.
+/// Prefixes the page's absolute URLs and exposes the prefix to `app.js`.
 fn prefixed_page(html: &[u8], prefix: &str) -> bytes::Bytes {
     if prefix.is_empty() {
         return bytes::Bytes::copy_from_slice(html);
     }
     let text = String::from_utf8_lossy(html)
-        .replace("=\"/ui", &format!("=\"{prefix}/ui"))
+        .replace("=\"/console", &format!("=\"{prefix}/console"))
+        .replace("=\"/\"", &format!("=\"{prefix}/\""))
         .replacen("<body ", &format!("<body data-prefix=\"{prefix}\" "), 1);
     bytes::Bytes::from(text)
+}
+/// One HTML page. The signed-in console and the public status page may play
+/// audio, and only after a visitor presses play; audio elements cannot run code
+/// or read data. The sign-in page gets no media policy.
+fn page(html: &[u8], prefix: &str, audio: bool) -> Response<HttpBody> {
+    let mut page = response(
+        StatusCode::OK,
+        prefixed_page(html, prefix),
+        "text/html; charset=utf-8",
+    );
+    if audio {
+        page.headers_mut().insert(
+            "content-security-policy",
+            HeaderValue::from_static(CONSOLE_CSP),
+        );
+    }
+    page
+}
+/// A permanent redirect that keeps the request method.
+fn redirect(location: &str) -> Response<HttpBody> {
+    let mut r = response(StatusCode::PERMANENT_REDIRECT, "", "text/plain");
+    if let Ok(value) = HeaderValue::from_str(location) {
+        r.headers_mut().insert("location", value);
+    }
+    r
 }
 const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src http: https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 fn response(
@@ -472,16 +502,29 @@ async fn inner(
     if head.expect {
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected body"));
     }
-    if head.path != "/ui/login" && !matches!(head.framing, Framing::Raw | Framing::Length(0)) {
+    // The console used to live at /ui; send old bookmarks and widgets along.
+    if head.path == "/ui" || head.path.starts_with("/ui/") {
+        let prefix = forwarded_prefix(head, config);
+        let query = if head.query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", head.query)
+        };
+        return Ok(redirect(&format!(
+            "{prefix}/console{}{query}",
+            &head.path[3..]
+        )));
+    }
+    if head.path != "/console/login" && !matches!(head.framing, Framing::Raw | Framing::Length(0)) {
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected body"));
     }
     let get = head.method == Method::GET;
     let prefix = forwarded_prefix(head, config);
-    if !head.query.is_empty() && !head.path.starts_with("/ui/api/") {
+    if !head.query.is_empty() && !head.path.starts_with("/console/api/") {
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected query"));
     }
     match head.path.as_str() {
-        "/ui/style.css" | "/ui/app.js" if get => {
+        "/console/style.css" | "/console/app.js" if get => {
             let (body, mime) = if head.path.ends_with(".css") {
                 (
                     include_bytes!("../ui/style.css").as_slice(),
@@ -495,33 +538,22 @@ async fn inner(
             };
             return Ok(response(StatusCode::OK, body, mime));
         }
-        "/ui/status" if get => return status(ui, runtime, config),
-        "/ui" if get => {
-            // The public status page plays audio too, so it gets the same media policy.
-            let (html, audio) = if ui.mode == UiMode::Public {
-                (include_bytes!("../ui/public.html").as_slice(), true)
-            } else if ui.session(head).is_some() {
-                (include_bytes!("../ui/operator.html").as_slice(), true)
-            } else {
-                (include_bytes!("../ui/login.html").as_slice(), false)
-            };
-            let mut page = response(
-                StatusCode::OK,
-                prefixed_page(html, &prefix),
-                "text/html; charset=utf-8",
-            );
-            if audio {
-                // Only the signed-in console and the public status page may play
-                // audio, and only after a visitor presses play. Audio elements
-                // cannot run code or read data.
-                page.headers_mut().insert(
-                    "content-security-policy",
-                    HeaderValue::from_static(CONSOLE_CSP),
-                );
-            }
-            return Ok(page);
+        "/console/status" if get => return status(ui, runtime, config),
+        "/" if get && ui.mode.has_public_page() => {
+            return Ok(page(include_bytes!("../ui/public.html"), &prefix, true));
         }
-        "/ui/login" if ui.mode == UiMode::Private && head.method == Method::POST => {
+        "/console" if get => {
+            if !ui.mode.has_console() {
+                // Public-only servers have no console; the status page is at the root.
+                return Ok(redirect(&format!("{prefix}/")));
+            }
+            return Ok(if ui.session(head).is_some() {
+                page(include_bytes!("../ui/operator.html"), &prefix, true)
+            } else {
+                page(include_bytes!("../ui/login.html"), &prefix, false)
+            });
+        }
+        "/console/login" if ui.mode.has_console() && head.method == Method::POST => {
             if !browser_request(head)
                 || head
                     .headers
@@ -584,13 +616,13 @@ async fn inner(
         }
         _ => {}
     }
-    if ui.mode != UiMode::Private {
+    if !ui.mode.has_console() {
         return Ok(error(StatusCode::NOT_FOUND, "Not found"));
     }
     let Some(csrf) = ui.session(head) else {
         return Ok(error(StatusCode::UNAUTHORIZED, "Session expired"));
     };
-    if head.path == "/ui/session" && get {
+    if head.path == "/console/session" && get {
         return json(&serde_json::json!({
             "csrf": csrf,
             "public_url": ui.public_url,
@@ -607,7 +639,7 @@ async fn inner(
     {
         return Ok(error(StatusCode::FORBIDDEN, "CSRF protection required"));
     }
-    if head.path == "/ui/logout" && head.method == Method::POST {
+    if head.path == "/console/logout" && head.method == Method::POST {
         if let Some(id) = ui.cookie_id(head) {
             ui.sessions
                 .lock()
@@ -620,7 +652,7 @@ async fn inner(
             .insert("set-cookie", ui.cookie("", 0, &prefix)?);
         return Ok(r);
     }
-    if let Some(path) = head.path.strip_prefix("/ui/api") {
+    if let Some(path) = head.path.strip_prefix("/console/api") {
         // Only presentation reads and the four existing operator actions are allowed.
         let readable = get
             && ([
@@ -685,11 +717,11 @@ mod tests {
         let html = include_bytes!("../ui/login.html");
         assert_eq!(prefixed_page(html, "").as_ref(), html.as_slice());
         let page = String::from_utf8_lossy(&prefixed_page(html, "/28000")).into_owned();
-        assert!(page.contains("href=\"/28000/ui/style.css\""));
-        assert!(page.contains("src=\"/28000/ui/app.js\""));
-        assert!(page.contains("href=\"/28000/ui\""));
+        assert!(page.contains("href=\"/28000/console/style.css\""));
+        assert!(page.contains("src=\"/28000/console/app.js\""));
+        assert!(page.contains("href=\"/28000/console\""));
         assert!(page.contains("<body data-prefix=\"/28000\" data-mode"));
-        assert!(!page.contains("=\"/ui"));
+        assert!(!page.contains("=\"/console"));
     }
     #[test]
     fn login_limits_isolate_clients_expire_and_bound_memory()

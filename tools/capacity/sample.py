@@ -34,7 +34,7 @@ def sample(role):
         result['operations']={}
         endpoints=['/metrics','/health/live','/health/ready','/api/stats','/api/mounts','/api/sources/m0','/api/listeners?mount=%2Fm0&limit=10','/api/relays','/api/hls']
         scenario=json.loads(pathlib.Path('/results/scenario.json').read_text())
-        if scenario.get('ui'): endpoints.append('/ui/status')
+        if scenario.get('ui'): endpoints.append('/console/status')
         for endpoint in endpoints:
             start=time.monotonic()
             req=urllib.request.Request('http://127.0.0.1:9090'+endpoint,headers={'Authorization':'Bearer disposable-capacity-management-credential'})
@@ -42,7 +42,7 @@ def sample(role):
                 with urllib.request.urlopen(req,timeout=2) as r:
                     raw=r.read(2*1024*1024+1)
                     if len(raw)>2*1024*1024: raise RuntimeError('response bound exceeded')
-                    value=json.loads(raw) if endpoint.startswith('/api/') or endpoint=='/ui/status' else raw.decode()
+                    value=json.loads(raw) if endpoint.startswith('/api/') or endpoint=='/console/status' else raw.decode()
                     result['operations'][endpoint]={'status':r.status,'latency_ms':(time.monotonic()-start)*1000,'body':value}
             except Exception as e:
                 result['operations'][endpoint]={'error':str(e),'latency_ms':(time.monotonic()-start)*1000}

@@ -37,7 +37,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ips = ["127.0.0.1", "10.0.0.0/8", "2001:db8::/32"] # up to 64 IPs/CIDRs; XFF is honoured only from these
 # providers = ["cloudflare"]  # bundled Cloudflare ranges; trusts CF-Connecting-IP from direct CF peers
 # proxy_protocol = false      # true: public peers (must match ips/providers) send PROXY v1/v2 first
-# Also from these peers only: "X-Forwarded-Prefix: /28000" makes the /ui console emit URLs, redirects and the
+# Also from these peers only: "X-Forwarded-Prefix: /28000" makes the /console console emit URLs, redirects and the
 # cookie Path under that prefix (for a proxy that strips it). Must start with "/", no trailing "/", "//" or "..".
 
 # ---------------------------------------------------------------------------
@@ -60,7 +60,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ---------------------------------------------------------------------------
 # [ui]
 # enabled = false
-# mode = "private"              # "private": login + controls. "public": sanitized status only, no login
+# mode = "private"              # "private": login + controls at /console. "public": status page at /. "both": the two together
 # username = "admin"
 # password_file = "secrets/ui-password"
 # secure_cookie = true          # keep true behind HTTPS
