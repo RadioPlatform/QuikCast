@@ -140,7 +140,7 @@ HLS has no connection to count, so Quikcast reports **unique client IPs** that f
  "playlist_requests": 5231, "segment_requests": 5198}
 ```
 
-`GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the listener sessions (a client address plus user agent active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). The console's HLS page shows the same sessions. Counts reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
+Directory listeners are estimates, not connections: a viewer who closes the tab still counts until the window passes, and several people behind one address count once. They are included in the console's Listeners total, the Listeners page and the listener history, and in `active_listeners` of `GET /api/stats` (alone as `active_hls_listeners`). The Prometheus `active_listeners` gauge counts connections only. `GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the listener sessions (a client address plus user agent active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). The console's HLS page shows the same sessions. Counts reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
 
 ## Supported formats
 

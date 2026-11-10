@@ -200,7 +200,7 @@ Use this only when you intend to drain the server. To verify the resulting state
 
 ### GET /api/stats
 
-No parameters. 200 returns `Stats`: `uptime_ms`, `configured_mounts`, `active_mounts`, `active_sources`, `active_listeners`, `active_connections`, `active_handshakes`, `source_connections_total`, `listener_connections_total`, `bytes_ingested_total`, `bytes_served_total`, `slow_consumer_disconnects`, `authentication_failures`, `rejected_connections`, `drain_rejections`, `hls_requests`, `hls_segments_served`, `hls_publication_conflicts`, `hls_active_uploads`, a typed `relays` summary, and a typed `hls` summary.
+No parameters. 200 returns `Stats`: `uptime_ms`, `configured_mounts`, `active_mounts`, `active_sources`, `active_listeners` (mount listeners plus estimated directory HLS listeners), `active_hls_listeners` (the estimated part alone), `active_connections`, `active_handshakes`, `source_connections_total`, `listener_connections_total`, `bytes_ingested_total`, `bytes_served_total`, `slow_consumer_disconnects`, `authentication_failures`, `rejected_connections`, `drain_rejections`, `hls_requests`, `hls_segments_served`, `hls_publication_conflicts`, `hls_active_uploads`, a typed `relays` summary, and a typed `hls` summary.
 
 The HLS summary includes `stream_count`, `rendition_count`, `retained_bytes`, `allocation_reserved_bytes`, `allocation_budget`, and `max_uploads`. Disabled HLS reports zero values. Registry counts include active, ended, and deleted objects still retained for grace/ownership cleanup. Retained bytes count stored segment payloads; reservation bytes additionally include backing capacity, playlists, bookkeeping, uploads, and response-held allocations. The two quantities deliberately differ.
 
@@ -224,6 +224,7 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
   "active_mounts": 1,
   "active_sources": 1,
   "active_listeners": 1,
+  "active_hls_listeners": 0,
   "active_connections": 3,
   "active_handshakes": 0,
   "source_connections_total": 7,
@@ -1129,7 +1130,7 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 
 ## Listener history {#listener-history}
 
-`GET /api/history` reports volatile listener history for the whole server; add `mount=/radio.mp3` for one mount (percent-encode nested paths) and `minutes=N` (1–1440, default 60) to limit the per-minute window. History is held in bounded memory, covers the last 24 hours, and resets on restart. A dynamic mount's history ends when the mount is cleaned up; the server-wide view is unaffected.
+`GET /api/history` reports volatile listener history for the whole server (including estimated directory HLS listeners); add `mount=/radio.mp3` for one mount (percent-encode nested paths) and `minutes=N` (1–1440, default 60) to limit the per-minute window. History is held in bounded memory, covers the last 24 hours, and resets on restart. A dynamic mount's history ends when the mount is cleaned up; the server-wide view is unaffected.
 
 ```json
 {

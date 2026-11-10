@@ -37,7 +37,7 @@ Because the admin address only listens on localhost, run Prometheus on the same 
 | Question | Metric |
 |---|---|
 | Is a source connected? | `active_sources` (`active_mounts` is the same number: mounts that currently have a source) |
-| How many people are listening? | `active_listeners` |
+| How many people are listening? | `active_listeners` (the `/api/stats` field also includes estimated directory HLS listeners) |
 | Is audio flowing? | `rate(bytes_served_total[1m])` |
 | Are listeners being dropped for being too slow? | `rate(slow_consumers_total[5m])` |
 | Are we refusing connections? | `rate(admission_rejections_total[5m])` |

@@ -31,7 +31,7 @@ Sign-in cookies are `Secure` by default, so browsers send them only over HTTPS. 
 
 ## Pages
 
-**Overview** shows live sources, listeners, relays and HLS streams, every live mount with its track title, and a listener chart for the last hour, 6 hours or 24 hours. The chart comes from the in-memory [listener history](/guide/monitoring#listener-history), so it resets on restart. A notice appears at the top only when the server has stopped accepting connections or is shutting down.
+**Overview** shows live sources, listeners, relays and HLS streams, every live mount with its track title, and a listener chart for the last hour, 6 hours or 24 hours. The chart comes from the in-memory [listener history](/guide/monitoring#listener-history), so it resets on restart. The Listeners count includes estimated [directory HLS](/guide/hls#counting-listeners) listeners. A notice appears at the top only when the server has stopped accepting connections or is shutting down.
 
 **Mounts** lists every stream with its source, now-playing title, listeners, traffic and fallback. Each row has copy and play icons. Open a mount for its track, listen address, listener chart, source and capacity details, and a **Disconnect source** action.
 
@@ -45,7 +45,7 @@ Sign-in cookies are `Secure` by default, so browsers send them only over HTTPS. 
 
 **HLS** lists streams published to Quikcast and [directory streams](/guide/hls#serve-hls-from-a-directory). Pick an ingested stream to see its renditions, or a directory stream to see its listener sessions.
 
-**Listeners** shows who is connected to one mount, 100 at a time. **Info** opens that listener's exact values; **Disconnect** drops them.
+**Listeners** shows who is connected to one mount, 100 at a time. Directory HLS streams are in the same list as "HLS name", with their estimated sessions. **Info** opens that listener's exact values; **Disconnect** drops them.
 
 ![The Listeners page: pick a mount, see who is connected](/images/console-listeners.png)
 

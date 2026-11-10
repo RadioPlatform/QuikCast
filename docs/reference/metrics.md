@@ -42,7 +42,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `active_listeners` | gauge | Listeners connected right now. |
+| `active_listeners` | gauge | Listeners connected right now. Directory HLS listeners are estimates and are not included. |
 | `listeners_connected_total` | counter | Listeners admitted since start. |
 | `listeners_disconnected_total` | counter | Listeners that ended, by `reason`. |
 | `slow_consumers_total` | counter | Listeners dropped for falling too far behind. |
