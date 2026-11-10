@@ -2,9 +2,9 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
-## Unreleased
+## 0.2.7 (2026-11-10)
 
-- **A redesigned console.** A dark sidebar, a theme menu (System, Light or Dark), filled icons and flatter cards. Mounts get copy and play icons; Play becomes Stop while that mount streams. The player bar is rebuilt for live audio: Stop and Play instead of Pause, a volume meter, and a title that follows track changes. Listeners get an **Info** button with that listener's exact values, Relays show the last error, and times read as "Since 02:25 AM". The HLS page lists directory streams with their listener sessions, and the Overview counts them.
+- **A redesigned console.** A dark sidebar, a System, Light or Dark theme menu, filled icons and flatter cards. Mounts get copy and play icons, and Play becomes Stop while that mount streams. The player bar is rebuilt for live audio, with Stop and Play instead of Pause, a volume meter and a title that follows track changes. Listeners get an **Info** button with their exact values, Relays show the last error, and the HLS page lists directory streams with their listener sessions.
 - **The console moved to `/console`.** It was at `/ui`. Anything under `/ui`, including `/ui/status`, redirects to the same address under `/console`, so bookmarks and widgets keep working. `/console` is now a reserved mount path too. A proxy that strips a prefix should forward `/28000/console` as `/console`.
 - **`[console]` is an alias of `[ui]`.** Either table name works in the config; use one per file.
 - **Status page at `/`, and both at once.** `[ui] mode` accepts `"both"`: the public status page at `/` and the sign-in console at `/console`. `mode = "public"` now serves the status page at `/` instead of `/ui`.
