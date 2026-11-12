@@ -515,7 +515,7 @@ fn server_endpoint(
     if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
     }
-    if runtime.hls.is_some() {
+    if runtime.hls().is_some() {
         capabilities.extend([
             "hls-signed-url-auth",
             "hls-mpeg-ts",
@@ -569,12 +569,11 @@ fn stats_endpoint(
     let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
 
     let m = &runtime.metrics;
-    let hls_listeners = runtime
-        .hls
+    let live_hls = runtime.hls();
+    let hls_listeners = live_hls
         .as_ref()
         .map_or(0, |h| h.directory_active_sessions() as u64);
-    let hls = runtime
-        .hls
+    let hls = live_hls
         .as_ref()
         .map(|h| h.operational_summary())
         .transpose()?
@@ -885,7 +884,7 @@ fn hls_endpoint(
     if !params.is_empty() {
         return Ok(bad());
     }
-    let Some(hls) = runtime.hls.as_ref() else {
+    let Some(hls) = runtime.hls() else {
         return Ok(failure(
             StatusCode::NOT_FOUND,
             "hls_not_found",

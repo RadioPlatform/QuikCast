@@ -898,7 +898,7 @@ This replica's own public address, such as `https://eu.example.com`, with no pat
 
 A separate subsystem that serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
-Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. Passwords, CORS and signed-URL rules reload; capacity settings and `directory` need a restart.
+Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. Adding or removing the whole `[hls]` table, passwords, CORS and signed-URL rules apply on reload; capacity settings and `directory` need a restart while HLS is on.
 
 ```toml
 [hls]
@@ -1029,10 +1029,11 @@ kill -HUP "$(pidof quikcast)"
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
 | `[access]` and every list file | `listener_limit` of an existing mount |
-| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings |
+| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[[relays]]` (a changed relay restarts) | |
 | `[hls]` credentials, `cors_origin`, `listener_auth` | |
+| Adding or removing the `[hls]` table (removing it drops ingested HLS streams from memory) | |
 | Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
 A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see [Operations: reload, drain and troubleshooting](/guide/production#change-settings-without-stopping).

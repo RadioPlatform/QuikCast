@@ -39,7 +39,7 @@ pub(crate) struct Runtime {
     pub(crate) config_source: Option<crate::reload::Source>,
     pub(crate) reload_preparations: Arc<Semaphore>,
     pub(crate) config_changed: tokio::sync::Notify,
-    pub hls: Option<crate::hls::Hls>,
+    hls: arc_swap::ArcSwapOption<crate::hls::Hls>,
     pub limits: Limits,
     pub metrics: Arc<Metrics>,
     pub shutdown: CancellationToken,
@@ -52,6 +52,16 @@ pub(crate) struct Runtime {
     pub(crate) admin_failures: crate::management::AuthThrottle,
 }
 impl Runtime {
+    /// The HLS subsystem while it is enabled. A reload can switch it on or off.
+    pub(crate) fn hls(&self) -> Option<Arc<crate::hls::Hls>> {
+        self.hls.load_full()
+    }
+    pub(crate) fn swap_hls(
+        &self,
+        hls: Option<Arc<crate::hls::Hls>>,
+    ) -> Option<Arc<crate::hls::Hls>> {
+        self.hls.swap(hls)
+    }
     /// The configured mounts as of the current snapshot.
     pub(crate) fn mounts(&self) -> Arc<HashMap<String, Arc<Mount>>> {
         self.config.load().static_mounts.clone()
@@ -97,7 +107,8 @@ impl Server {
         let hls = config
             .hls
             .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
-            .transpose()?;
+            .transpose()?
+            .map(Arc::new);
         metrics.config_generation.store(1, Ordering::Relaxed);
         let runtime = Arc::new(Runtime {
             config: arc_swap::ArcSwap::from_pointee(snapshot),
@@ -105,7 +116,7 @@ impl Server {
             config_source: None,
             reload_preparations: Arc::new(Semaphore::new(1)),
             config_changed: tokio::sync::Notify::new(),
-            hls,
+            hls: arc_swap::ArcSwapOption::new(hls),
             dynamic_mounts: Arc::new(crate::mounts::DynamicMounts::new(dynamic_capacity)),
             started: std::time::Instant::now(),
             started_at: crate::management::unix_ms(),
@@ -257,10 +268,11 @@ impl BoundServer {
                             if let Some(count)=crate::descriptors::open_count(){metrics.open_files.store(count,Ordering::Relaxed);}
                         }));
                     }
-                    if ticks % 5 == 1 && let Some(hls)=&self.runtime.hls {
+                    let hls=self.runtime.hls();
+                    if ticks % 5 == 1 && let Some(hls)=&hls {
                         self.runtime.metrics.history.set_estimated(hls.directory_active_sessions());
                     }
-                    if let Some(hls)=&self.runtime.hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}
+                    if let Some(hls)=&hls && let Err(error)=hls.sweep(){tracing::error!(%error,"HLS maintenance failed");}
                 },
                 _=&mut accept_pause,if paused=>{paused=false;},
                 Some(result)=tasks.join_next(),if !tasks.is_empty()=>log_completion(result),
@@ -317,7 +329,7 @@ impl BoundServer {
                 log_completion(result);
             }
         }
-        if let Some(hls) = &self.runtime.hls {
+        if let Some(hls) = self.runtime.hls() {
             hls.close();
         }
         tracing::info!(
@@ -739,7 +751,7 @@ async fn route(
         }
         let credential = config.hls_credential.clone();
 
-        return match &runtime.hls {
+        return match runtime.hls() {
             Some(hls) => {
                 hls.route(request, &head, admin, &progress, credential, &config)
                     .await

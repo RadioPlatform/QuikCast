@@ -116,7 +116,7 @@ struct Registry {
     closed: bool,
 }
 pub(crate) struct Hls {
-    pub(super) config: HlsConfig,
+    pub(crate) config: HlsConfig,
     pub(super) lifecycle: Arc<crate::lifecycle::Lifecycle>,
     pub(super) global: Arc<Budget>,
     pub(super) metrics: Arc<Metrics>,
@@ -140,15 +140,11 @@ impl Write for Writer {
 }
 impl Hls {
     pub(crate) fn new(
-        mut config: HlsConfig,
+        config: HlsConfig,
         metrics: Arc<Metrics>,
         lifecycle: Arc<crate::lifecycle::Lifecycle>,
     ) -> Result<Self, Error> {
-        config.listener_auth.clear();
-        config.secret = None;
-        config.secret_file = None;
-        config.username = String::new();
-        config.cors_origin = None;
+        let config = config.fixed_part();
         let global = Budget::new(config.allocation_budget);
         let charge = Charge::new(&global, None, 3 * config.max_streams * 512 + 4096, &metrics)?;
         let empty_index = Arc::new(Index {

@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
+## Unreleased
+
+- **HLS can be switched on or off by a reload.** Adding or removing the `[hls]` table now applies on SIGHUP instead of needing a restart. Removing it answers HLS requests with 404 straight away and releases ingested streams; adding it starts HLS. Capacity settings and `directory` still need a restart while HLS is on.
+
 ## 0.2.8 (2026-11-10)
 
 - **Directory HLS listeners are counted everywhere.** They were only visible under the HLS page and `/api/hls/<name>/listeners`. They now add to the overview's Listeners total, appear in the Listeners page's dropdown as `HLS name`, and feed the listener history graph. HLS has no connection to count, so these are estimated from recent requests. `/api/stats` gains `active_hls_listeners`, which is already included in `active_listeners`.

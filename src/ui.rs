@@ -452,7 +452,7 @@ fn status(
         active_sources: runtime.metrics.active_sources.load(Relaxed),
         listeners: runtime.metrics.active_listeners.load(Relaxed),
         hls_available: runtime
-            .hls
+            .hls()
             .as_ref()
             .map(|h| {
                 h.operational_streams().and_then(|streams| {

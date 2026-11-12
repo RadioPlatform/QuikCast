@@ -125,7 +125,7 @@ What is served:
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
 
-The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` needs a restart; files and subdirectories can appear and disappear at any time.
+The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[hls]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
 Directory streams share everything else with ingested HLS: `cors_origin`, [signed links](/guide/signed-urls#hls-streams) (`[hls.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
 

@@ -23,6 +23,19 @@ pub struct HlsConfig {
     pub directory_listener_window_secs: u64,
     pub directory_session_timeout_secs: u64,
 }
+impl HlsConfig {
+    /// The part of the configuration a running instance cannot change: capacities and
+    /// the served directory. Credentials, CORS and listener auth reload and are dropped.
+    pub(crate) fn fixed_part(&self) -> Self {
+        let mut config = self.clone();
+        config.listener_auth.clear();
+        config.secret = None;
+        config.secret_file = None;
+        config.username = String::new();
+        config.cors_origin = None;
+        config
+    }
+}
 impl Default for HlsConfig {
     fn default() -> Self {
         Self {

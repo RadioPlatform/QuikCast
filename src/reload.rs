@@ -70,7 +70,6 @@ pub(crate) struct StaticConfig {
     admin_listen: std::net::SocketAddr,
     log_filter: String,
     limits: Limits,
-    hls: Option<crate::hls::HlsConfig>,
     tls_enabled: bool,
     management_remote: bool,
 }
@@ -86,57 +85,18 @@ impl StaticConfig {
             relays: _,
             primary: _,
             replica: _,
-            hls,
+            hls: _,
             management,
             ui: _,
             trusted_proxies: _,
             tls,
             access: _,
         } = config;
-        let hls = hls.as_ref().map(|h| {
-            let crate::hls::HlsConfig {
-                username: _,
-                secret: _,
-                secret_file: _,
-                cors_origin: _,
-                listener_auth: _,
-                directory_listener_window_secs,
-                directory_session_timeout_secs,
-                directory,
-                max_streams,
-                renditions_per_stream,
-                max_renditions,
-                max_segment_bytes,
-                max_segments,
-                max_uploads,
-                rendition_budget,
-                allocation_budget,
-            } = h;
-            crate::hls::HlsConfig {
-                username: String::new(),
-                secret: None,
-                secret_file: None,
-                cors_origin: None,
-                listener_auth: Default::default(),
-                directory: directory.clone(),
-                directory_listener_window_secs: *directory_listener_window_secs,
-                directory_session_timeout_secs: *directory_session_timeout_secs,
-                max_streams: *max_streams,
-                renditions_per_stream: *renditions_per_stream,
-                max_renditions: *max_renditions,
-                max_segment_bytes: *max_segment_bytes,
-                max_segments: *max_segments,
-                max_uploads: *max_uploads,
-                rendition_budget: *rendition_budget,
-                allocation_budget: *allocation_budget,
-            }
-        });
         Self {
             listen: *listen,
             admin_listen: *admin_listen,
             log_filter: log_filter.clone(),
             limits: limits.clone(),
-            hls,
             tls_enabled: tls.is_some(),
             management_remote: management.as_ref().is_some_and(|m| m.allow_remote),
         }
@@ -157,10 +117,6 @@ impl StaticConfig {
             ),
             (self.log_filter != candidate.log_filter, "log_filter"),
             (self.limits != candidate.limits, "limits"),
-            (
-                self.hls != candidate.hls,
-                "hls enablement/capacities/budgets",
-            ),
             (
                 self.tls_enabled != candidate.tls_enabled,
                 "tls enablement (certificates themselves reload)",
@@ -359,6 +315,35 @@ impl Snapshot {
     }
 }
 
+/// What a reload does to the HLS subsystem. Turning it on or off applies live; its
+/// capacities and `directory` are fixed for the life of the process.
+pub(crate) enum HlsChange {
+    Keep,
+    Enable(Box<crate::hls::Hls>),
+    Disable,
+}
+impl HlsChange {
+    pub(crate) fn plan(runtime: &crate::server::Runtime, config: &Config) -> Result<Self, Error> {
+        match (runtime.hls(), config.hls.as_ref()) {
+            (None, None) => Ok(Self::Keep),
+            (Some(_), None) => Ok(Self::Disable),
+            (None, Some(candidate)) => crate::hls::Hls::new(
+                candidate.clone(),
+                runtime.metrics.clone(),
+                runtime.lifecycle.clone(),
+            )
+            .map(|hls| Self::Enable(Box::new(hls))),
+            (Some(live), Some(candidate)) => {
+                if live.config == candidate.fixed_part() {
+                    Ok(Self::Keep)
+                } else {
+                    Err(Error::RestartRequired("hls capacities/budgets/directory"))
+                }
+            }
+        }
+    }
+}
+
 /// Every configured mount. A path that is already live keeps its `Mount`, so its source and
 /// listeners are untouched; a new path gets a fresh one that nothing observes until published.
 pub(crate) fn mount_set(
@@ -452,14 +437,17 @@ impl ReloadHandle {
                     &runtime.metrics,
                     &runtime.lifecycle,
                 );
-                Snapshot::prepare(&config, &mounts, Some(&old), &runtime.static_config).map_err(
-                    |e| {
-                        e.context(format!(
-                            "failed to prepare configuration {}",
-                            source.path.display()
-                        ))
-                    },
-                )
+                let context = |e: Error| {
+                    e.context(format!(
+                        "failed to prepare configuration {}",
+                        source.path.display()
+                    ))
+                };
+                let snapshot =
+                    Snapshot::prepare(&config, &mounts, Some(&old), &runtime.static_config)
+                        .map_err(context)?;
+                let hls = HlsChange::plan(&runtime, &config).map_err(context)?;
+                Ok((snapshot, hls))
             })();
             (prepared, serial)
         })
@@ -475,7 +463,9 @@ impl ReloadHandle {
             ),
         };
         let committed = match prepared {
-            Ok(snapshot) if !self.runtime.shutdown.is_cancelled() => self.commit(snapshot),
+            Ok((snapshot, hls)) if !self.runtime.shutdown.is_cancelled() => {
+                self.commit(snapshot, hls)
+            }
             Ok(_) => Err(Error::ShuttingDown),
             Err(error) => Err(error),
         };
@@ -500,7 +490,7 @@ impl ReloadHandle {
     }
     /// Publish a prepared snapshot. Mounts that left the configuration are closed only after the
     /// swap, so no admission can reach them through the new snapshot.
-    fn commit(&self, mut snapshot: Snapshot) -> Result<u64, Error> {
+    fn commit(&self, mut snapshot: Snapshot, hls: HlsChange) -> Result<u64, Error> {
         let runtime = &self.runtime;
         let old = runtime.config.load_full();
         let capacity = runtime
@@ -521,9 +511,21 @@ impl ReloadHandle {
         snapshot.committed_at = crate::management::unix_ms();
         let generation = snapshot.generation;
         let snapshot = Arc::new(snapshot);
-        runtime
-            .dynamic_mounts
-            .commit(&added, capacity, || runtime.config.store(snapshot))?;
+        let mut disabled = None;
+        runtime.dynamic_mounts.commit(&added, capacity, || {
+            match hls {
+                HlsChange::Keep => {}
+                HlsChange::Enable(new) => {
+                    runtime.swap_hls(Some(Arc::new(*new)));
+                }
+                HlsChange::Disable => disabled = runtime.swap_hls(None),
+            }
+            runtime.config.store(snapshot)
+        })?;
+        if let Some(hls) = disabled {
+            tracing::info!("HLS disabled by reload; releasing its streams");
+            hls.close();
+        }
         for mount in removed {
             tracing::warn!(mount = %mount.path, "mount removed by reload; disconnecting its source and listeners");
             mount.shutdown();
@@ -809,7 +811,6 @@ mod tests {
             original.replace("max_connections=64", "max_connections=65"),
             original.replace("path='/a'", "path='/a'\nlistener_limit=5"),
             text("log_filter='quikcast=debug'"),
-            text("[hls]\nsecret='different-hls-secret-0123456789'"),
         ] {
             files.write(&invalid)?;
             assert!(server.reload_handle().reload().await.is_err());
@@ -831,8 +832,59 @@ mod tests {
                 .metrics
                 .config_reload_failures
                 .load(Ordering::Relaxed),
-            14
+            13
         );
+        Ok(())
+    }
+    #[tokio::test]
+    async fn reload_turns_hls_on_and_off_without_a_restart() -> Result<(), Error> {
+        let files = Files::new()?;
+        let off = text("");
+        let hls = |extra: &str| {
+            text(&format!(
+                "[hls]\nsecret='hls-ingest-secret-0123456789abcdef'\n{extra}"
+            ))
+        };
+        let on = hls("");
+        files.write(&off)?;
+        let server = Server::from_path(&files.path())?;
+        let runtime = server.runtime.clone();
+        let handle = server.reload_handle();
+        assert!(runtime.hls().is_none());
+
+        files.write(&on)?;
+        assert_eq!(handle.reload().await?, 2);
+        let enabled = runtime.hls().ok_or(Error::StateUnavailable)?;
+        assert!(runtime.config.load().hls_credential.is_some());
+
+        // Credentials and CORS keep reloading without replacing the running instance.
+        files.write(&hls("cors_origin='*'"))?;
+        assert_eq!(handle.reload().await?, 3);
+        assert!(Arc::ptr_eq(
+            &enabled,
+            &runtime.hls().ok_or(Error::StateUnavailable)?
+        ));
+
+        // Capacity settings stay fixed while HLS is running.
+        files.write(&hls("max_streams=3"))?;
+        assert!(matches!(
+            handle.reload().await.map_err(|e| e.to_string()),
+            Err(message) if message.contains("hls")
+        ));
+        assert!(Arc::ptr_eq(
+            &enabled,
+            &runtime.hls().ok_or(Error::StateUnavailable)?
+        ));
+
+        files.write(&off)?;
+        assert_eq!(handle.reload().await?, 4);
+        assert!(runtime.hls().is_none());
+        assert!(runtime.config.load().hls_credential.is_none());
+
+        // Back on, with new capacities this time because HLS was off.
+        files.write(&hls("max_streams=3"))?;
+        assert_eq!(handle.reload().await?, 5);
+        assert!(runtime.hls().is_some());
         Ok(())
     }
     #[tokio::test]
