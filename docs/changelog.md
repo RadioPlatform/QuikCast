@@ -2,7 +2,7 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
-## Unreleased
+## 0.2.9 (2026-11-12)
 
 - **HLS can be switched on or off by a reload.** Adding or removing the `[hls]` table now applies on SIGHUP instead of needing a restart. Removing it answers HLS requests with 404 straight away and releases ingested streams; adding it starts HLS. Capacity settings and `directory` still need a restart while HLS is on.
 
