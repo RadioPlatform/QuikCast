@@ -187,8 +187,15 @@ pub(crate) fn stream_format(media: Media, h: &[u8; 7]) -> Option<(u32, u8, u8)> 
 pub(crate) fn transition_header(media: Media, h: &[u8; 7]) -> Option<(usize, u16)> {
     match media {
         Media::Mp3 => mp3(h).map(|(length, key)| (length, key | (u16::from(h[3] >> 6) << 8))),
-        // ADTS cannot prove the implicit SBR/PS configuration of HE-AAC.
-        Media::Aac if h[1] & 8 == 0 && h[2] >> 6 == 1 && h[6] & 3 == 0 => adts(h),
+        // The seam is a frame boundary, not a configuration match. Any complete ADTS
+        // frame is self-delimiting, so AAC-LC, HE-AAC and HE-AACv2 (whose implicit
+        // SBR/PS ADTS cannot express and whose headers match AAC-LC at the core
+        // rate) are all valid cut points, as are other profiles, several raw data
+        // blocks per frame and CRC-protected frames. The key is constant, so a move
+        // never depends on profile, rate, channels or SBR. The destination's media
+        // must still equal the listener's (see `Lease::migrate`), so MP3 and AAC
+        // never mix.
+        Media::Aac => adts(h).map(|(length, _)| (length, 0)),
         _ => None,
     }
 }
@@ -280,7 +287,82 @@ mod tests {
         }
         let mut multi = h;
         multi[6] |= 1;
-        assert!(transition_header(Media::Aac, &multi).is_none());
+        assert!(transition_header(Media::Aac, &multi).is_some());
+        // Not a complete frame header: no cut point.
+        assert!(transition_header(Media::Aac, &[0xff, 0xf1, 0x4c, 0x80, 0, 0, 0]).is_none());
+        assert!(transition_header(Media::Aac, &[0x47, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfc]).is_none());
+    }
+    /// Real FDK-AAC headers (see fixtures/hls-audio/README.md): the first two are
+    /// indistinguishable on the wire, which is exactly why no AAC configuration is
+    /// compared.
+    const LC_22K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x80, 0x2e, 0x82, 0x44]; // AAC-LC 22.05 kHz stereo
+    const HE1_44K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x80, 0x22, 0xc2, 0x74]; // HE-AAC v1 44.1 kHz (22.05 kHz core)
+    const HE2_44K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x40, 0x17, 0x22, 0x44]; // HE-AACv2 44.1 kHz (22.05 kHz mono core)
+    const LC_44K: [u8; 7] = [0xff, 0xf1, 0x50, 0x80, 0x22, 0xe2, 0x74]; // AAC-LC 44.1 kHz stereo
+    #[test]
+    fn aac_cut_points_do_not_depend_on_the_configuration() {
+        let main_profile = [0xff, 0xf1, 0x0c, 0x80, 1, 0x5f, 0xfc];
+        let mpeg2_id = [0xff, 0xf9, 0x4c, 0x80, 1, 0x5f, 0xfc];
+        let crc = [0xff, 0xf0, 0x4c, 0x80, 1, 0x5f, 0xfc]; // protection present: 9-byte header
+        let mut keys = Vec::new();
+        for h in [
+            LC_22K,
+            HE1_44K,
+            HE2_44K,
+            LC_44K,
+            main_profile,
+            mpeg2_id,
+            crc,
+            [0xff, 0xf1, 0x4c, 0x80, 1, 0x5f, 0xfd], // two raw data blocks
+        ] {
+            let Some((length, key)) = transition_header(Media::Aac, &h) else {
+                panic!("valid ADTS cut point: {h:02x?}");
+            };
+            assert_eq!(length, adts(&h).map(|(l, _)| l).unwrap_or(0));
+            keys.push(key);
+        }
+        assert!(keys.windows(2).all(|pair| pair[0] == pair[1]));
+        // MP3 keeps comparing sample rate, version and channel mode.
+        assert_ne!(
+            transition_header(Media::Mp3, &[0xff, 0xfb, 0x90, 0, 0, 0, 0]).map(|k| k.1),
+            transition_header(Media::Mp3, &[0xff, 0xfb, 0x90, 0xc0, 0, 0, 0]).map(|k| k.1)
+        );
+    }
+    #[test]
+    fn seams_stay_on_frame_boundaries_across_changing_aac_configurations() {
+        // One listener whose source switches between configurations: every frame is
+        // still delimited by its own length, so the seam stays valid, and it is
+        // only ever at a boundary between whole frames.
+        let frame = |h: [u8; 7]| {
+            let Some((length, _)) = adts(&h) else {
+                panic!("frame header");
+            };
+            let mut bytes = vec![0; length];
+            bytes[..7].copy_from_slice(&h);
+            bytes
+        };
+        let mut stream = Vec::new();
+        for h in [LC_22K, LC_22K, HE1_44K, HE2_44K, HE2_44K, LC_44K] {
+            stream.extend(frame(h));
+        }
+        let mut seam = Seam::new(Media::Aac);
+        let mut at = 0;
+        let mut boundaries = 0;
+        while at < stream.len() {
+            // Awkward chunking: the seam must stop each body frame at a boundary.
+            let end = (at + 97).min(stream.len());
+            let used = seam.consume(&stream[at..end]);
+            at += used;
+            if seam.boundary() {
+                boundaries += 1;
+            }
+        }
+        assert!(seam.boundary() && boundaries >= 6, "{boundaries}");
+        assert_eq!(seam.key, Some(0));
+        // A partial frame is never a cut point.
+        let mut seam = Seam::new(Media::Aac);
+        seam.consume(&frame(HE1_44K)[..100]);
+        assert!(!seam.boundary());
     }
     #[test]
     fn frame_headers_and_split_boundaries() {

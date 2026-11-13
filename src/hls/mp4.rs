@@ -186,6 +186,29 @@ fn descriptor(b: &[u8]) -> Result<(u8, &[u8]), Error> {
             .ok_or(Error::MalformedMedia)?,
     ))
 }
+/// (core object type, core sampling frequency index, core channels, SBR/PS signalled)
+/// from an AudioSpecificConfig. Explicit HE-AAC (object 5) and HE-AACv2 (object 29)
+/// wrap a core object; backward-compatible signalling appends the 0x2b7 sync
+/// extension after an AAC-LC core.
+fn audio_specific(config: &[u8]) -> Result<(u8, u8, u8, bool), Error> {
+    let bits = |from: usize, count: usize| -> Result<u16, Error> {
+        (from..from + count).try_fold(0u16, |v, n| {
+            let byte = config.get(n / 8).ok_or(Error::MalformedMedia)?;
+            Ok((v << 1) | u16::from((byte >> (7 - n % 8)) & 1))
+        })
+    };
+    let object = bits(0, 5)? as u8;
+    let index = bits(5, 4)? as u8;
+    let ch = bits(9, 4)? as u8;
+    if object == 5 || object == 29 {
+        if bits(13, 4)? == 15 {
+            return Err(Error::UnsupportedMedia);
+        }
+        return Ok((bits(17, 5)? as u8, index, ch, true));
+    }
+    let enhanced = object == 2 && bits(16, 11).is_ok_and(|v| v == 0x2b7);
+    Ok((object, index, ch, enhanced))
+}
 fn asc(esds: &[u8]) -> Result<&[u8], Error> {
     full(esds, 0, 0)?;
     let (tag, es) = descriptor(&esds[4..])?;
@@ -336,15 +359,17 @@ pub(super) fn initialization(bytes: &[u8], codec: &str) -> Result<Init, Error> {
     }
     let channels = u16_at(entry.data, 16)?;
     let rate = u32_at(entry.data, 24)? >> 16;
+    // HE-AAC and HE-AACv2 describe the AAC-LC core; the sample entry may show the
+    // doubled SBR output rate, and HE-AACv2 may show stereo for a mono core.
+    let mut sbr = false;
     let (configuration, properties) = match (&entry.kind, codec) {
         (b"mp4a", "aac") => {
             let config = asc(one(&entry.data[28..], b"esds")?.data)?;
-            let profile = config[0] >> 3;
-            let index = ((config[0] & 7) << 1) | (config[1] >> 7);
-            let ch = (config[1] >> 3) & 15;
+            let (profile, index, ch, enhanced) = audio_specific(config)?;
             if profile != 2 || index > 12 || ch == 0 || ch > 7 {
                 return Err(Error::UnsupportedMedia);
             }
+            sbr = enhanced;
             let properties = Properties {
                 sample_rate_hz: [
                     96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
@@ -399,9 +424,12 @@ pub(super) fn initialization(bytes: &[u8], codec: &str) -> Result<Init, Error> {
         }
         _ => return Err(Error::UnsupportedMedia),
     };
-    if channels != u16::from(properties.channels)
-        || (rate != 0 && rate != properties.sample_rate_hz)
-    {
+    let rate_ok = rate == 0
+        || rate == properties.sample_rate_hz
+        || (sbr && rate == properties.sample_rate_hz * 2);
+    let channels_ok = channels == u16::from(properties.channels)
+        || (sbr && properties.channels == 1 && channels == 2);
+    if !channels_ok || !rate_ok {
         return Err(Error::MalformedMedia);
     }
     let mvex = one(moov.data, b"mvex")?;
@@ -571,6 +599,48 @@ mod tests {
     const FLAC: &[u8] = include_bytes!("../../fixtures/hls-audio/flac-init.mp4");
     const AAC_MEDIA: &[u8] = include_bytes!("../../fixtures/hls-audio/aac-0.m4s");
     const FLAC_MEDIA: &[u8] = include_bytes!("../../fixtures/hls-audio/flac-0.m4s");
+    #[test]
+    fn real_fdk_he_aac_objects_report_the_lc_core() -> Result<(), Error> {
+        const HE: &[u8] = include_bytes!("../../fixtures/hls-audio/heaac-init.mp4");
+        const HE_MEDIA: &[u8] = include_bytes!("../../fixtures/hls-audio/heaac-0.m4s");
+        const HE2: &[u8] = include_bytes!("../../fixtures/hls-audio/heaacv2-init.mp4");
+        const HE2_MEDIA: &[u8] = include_bytes!("../../fixtures/hls-audio/heaacv2-0.m4s");
+        let one = initialization(HE, "aac")?;
+        // 44.1 kHz stereo output from a 22.05 kHz stereo core.
+        assert_eq!(one.properties.sample_rate_hz, 22050);
+        assert_eq!(one.properties.channels, 2);
+        fragment(HE_MEDIA, &one)?;
+        let two = initialization(HE2, "aac")?;
+        // HE-AACv2: a 22.05 kHz mono core whose sample entry says stereo.
+        assert_eq!(two.properties.sample_rate_hz, 22050);
+        assert_eq!(two.properties.channels, 1);
+        fragment(HE2_MEDIA, &two)?;
+        // The relaxed rate and channel checks apply only when SBR/PS is signalled.
+        for (init, rate) in [(HE, 22050u32), (HE2, 22050)] {
+            let mut bad = init.to_vec();
+            let at = bad
+                .windows(4)
+                .position(|v| v == b"mp4a")
+                .ok_or(Error::StateUnavailable)?;
+            bad[at + 28..at + 32].copy_from_slice(&((rate * 3) << 16).to_be_bytes());
+            assert!(initialization(&bad, "aac").is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn audio_specific_config_forms() -> Result<(), Error> {
+        assert_eq!(audio_specific(&[0x12, 0x10])?, (2, 4, 2, false));
+        // Backward-compatible SBR: AAC-LC core, 0x2b7 sync, then the extension.
+        assert_eq!(
+            audio_specific(&[0x13, 0x90, 0x56, 0xe5, 0xa0])?,
+            (2, 7, 2, true)
+        );
+        // Explicit HE-AAC (object 5) and HE-AACv2 (object 29).
+        assert_eq!(audio_specific(&[0x2b, 0x92, 0x08, 0x00])?, (2, 7, 2, true));
+        assert_eq!(audio_specific(&[0xeb, 0x8a, 0x08, 0x00])?, (2, 7, 1, true));
+        assert!(audio_specific(&[0x2b, 0x92]).is_err());
+        Ok(())
+    }
     #[test]
     fn real_aac_and_flac_objects_and_track_consistency() -> Result<(), Error> {
         let a = initialization(AAC, "aac")?;

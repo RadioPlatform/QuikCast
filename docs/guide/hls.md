@@ -146,10 +146,10 @@ Directory listeners are estimates, not connections: a viewer who closes the tab 
 
 | Format | Segments | Typical `codecs` |
 |---|---|---|
-| MPEG-TS with AAC | `.ts` | `mp4a.40.2` |
-| Packed AAC-LC | `.aac` | `mp4a.40.2` |
+| MPEG-TS with AAC | `.ts` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
+| Packed AAC (LC, HE-AAC, HE-AACv2) | `.aac` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
 | Packed MP3 | `.mp3` | `mp4a.40.34` |
-| Fragmented MP4 with AAC-LC | `.m4s` plus an init `.mp4` | `mp4a.40.2` |
+| Fragmented MP4 with AAC (LC, HE-AAC, HE-AACv2) | `.m4s` plus an init `.mp4` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
 | Fragmented MP4 with FLAC | `.m4s` plus an init `.mp4` | `fLaC` |
 
 Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and DASH.

@@ -461,6 +461,118 @@ mod tests {
         );
         Ok(())
     }
+    /// Real FDK-AAC ADTS headers. AAC-LC at 22.05 kHz and HE-AAC v1 at 44.1 kHz
+    /// (22.05 kHz core) are byte-identical on the wire.
+    const LC_22K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x80, 0x2e, 0x82, 0x44];
+    const HE1_44K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x80, 0x22, 0xc2, 0x74];
+    const HE2_44K: [u8; 7] = [0xff, 0xf1, 0x5c, 0x40, 0x17, 0x22, 0x44];
+    const LC_44K: [u8; 7] = [0xff, 0xf1, 0x50, 0x80, 0x22, 0xe2, 0x74];
+    const LC_48K_MAIN: [u8; 7] = [0xff, 0xf1, 0x0c, 0x80, 1, 0x5f, 0xfc];
+    fn aac_frames(header: [u8; 7]) -> Vec<u8> {
+        let length = usize::from(header[3] & 3) << 11
+            | usize::from(header[4]) << 3
+            | usize::from(header[5] >> 5);
+        let mut bytes = vec![0; length * 3];
+        for n in 0..3 {
+            bytes[n * length..n * length + 7].copy_from_slice(&header);
+        }
+        bytes
+    }
+    fn ready_aac(
+        s: &Setup,
+        index: usize,
+        header: [u8; 7],
+    ) -> Result<crate::mounts::SourceLease, Error> {
+        let mut source = s.mounts[index].claim(SourceMetadata {
+            media: crate::media::Media::Aac,
+            ..SourceMetadata::default()
+        })?;
+        source.start()?;
+        source.publish(&aac_frames(header), &s.metrics, 16384)?;
+        Ok(source)
+    }
+    fn aac_key(header: [u8; 7]) -> Option<u16> {
+        crate::media::transition_header(crate::media::Media::Aac, &header).map(|(_, key)| key)
+    }
+    #[test]
+    fn fallback_moves_between_any_aac_configurations() -> Result<(), Error> {
+        // (main, backup): LC 22.05 kHz <-> HE-AAC v1 44.1 kHz share one header; HE-AAC
+        // v1 <-> v2, LC <-> HE, and another profile and rate all differ.
+        let pairs = [
+            (LC_22K, HE1_44K),
+            (HE1_44K, LC_22K),
+            (HE1_44K, HE2_44K),
+            (HE2_44K, HE1_44K),
+            (LC_44K, HE1_44K),
+            (HE2_44K, LC_44K),
+            (LC_48K_MAIN, HE2_44K),
+            (LC_44K, LC_44K),
+        ];
+        for (main, backup) in pairs {
+            let s = setup(4, 4)?;
+            let mut primary = Some(ready_aac(&s, 0, main)?);
+            let _backup = ready_aac(&s, 1, backup)?;
+            let _last = ready_aac(&s, 2, backup)?;
+            let mut listener = listen(&s)?;
+            assert!(listener.serves(&s.mounts[0]));
+            // The key comes from the frames the listener received.
+            let key = aac_key(main);
+            for _ in 0..3 {
+                drop(primary.take());
+                assert!(
+                    s.routes.migrate(&mut listener, key)?,
+                    "{main:02x?} -> {backup:02x?}"
+                );
+                assert!(listener.serves(&s.mounts[1]));
+                primary = Some(ready_aac(&s, 0, main)?);
+                assert!(s.routes.migrate(&mut listener, aac_key(backup))?);
+                assert!(listener.serves(&s.mounts[0]));
+            }
+            drop(listener);
+            assert_eq!(s.global.available_permits(), 4);
+            assert_eq!(
+                s.metrics
+                    .active_listeners
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn overflow_returns_between_any_aac_configurations_and_stays_bounded() -> Result<(), Error> {
+        for (main, overflow) in [(LC_22K, HE1_44K), (HE1_44K, HE2_44K), (LC_44K, HE1_44K)] {
+            let s = setup_with(1, 8, true)?;
+            let _main = ready_aac(&s, 0, main)?;
+            let _overflow = ready_aac(&s, 1, overflow)?;
+            let first = listen(&s)?;
+            let mut second = listen(&s)?;
+            assert!(first.serves(&s.mounts[0]) && second.serves(&s.mounts[1]));
+            // No slot yet: the overflow listener stays where it is, within the limit.
+            assert!(matches!(
+                s.routes.migrate(&mut second, aac_key(overflow)),
+                Err(Error::ListenerLimitReached)
+            ));
+            assert!(second.serves(&s.mounts[1]));
+            assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+            drop(first);
+            assert!(s.routes.migrate(&mut second, aac_key(overflow))?);
+            assert!(second.serves(&s.mounts[0]));
+            assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+            assert_eq!(s.mounts[1].snapshot()?.active_listeners, 0);
+        }
+        Ok(())
+    }
+    #[test]
+    fn aac_and_mp3_still_never_exchange_listeners() -> Result<(), Error> {
+        let s = setup(4, 4)?;
+        let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+        let _backup = ready_aac(&s, 1, HE1_44K)?;
+        let mut listener = listen(&s)?;
+        drop(primary);
+        assert!(!s.routes.migrate(&mut listener, Some(12))?);
+        Ok(())
+    }
     #[test]
     fn graph_validation_covers_missing_self_cycles_duplicates_and_canonical_paths() {
         for mounts in [

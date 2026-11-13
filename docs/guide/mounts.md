@@ -86,7 +86,7 @@ For listed mounts, your encoder (BUTT, Liquidsoap) sends the name, genre and son
 | Format | Content type the encoder sends | Notes |
 |---|---|---|
 | MP3 | `audio/mpeg` | Works everywhere. |
-| AAC (ADTS) | `audio/aac`, `audio/aacp` | AAC-LC. |
+| AAC (ADTS) | `audio/aac`, `audio/aacp` | AAC-LC, HE-AAC and HE-AACv2. |
 | Ogg Vorbis, Opus, Ogg FLAC | `audio/ogg`, `application/ogg` | Titles travel inside the stream. |
 | FLAC | `audio/flac` | Native FLAC, for lossless streams. |
 

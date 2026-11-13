@@ -148,7 +148,7 @@ How it works:
 |---|---|
 | Packed AAC or MP3 (`.aac`, `.mp3`) | Yes |
 | MPEG-TS with AAC or MP3 (`.ts`) | Yes |
-| Fragmented MP4 with AAC-LC (`.m4s` with an init section) | Yes |
+| Fragmented MP4 with AAC-LC, HE-AAC or HE-AACv2 (`.m4s` with an init section) | Yes |
 | Encrypted segments (`EXT-X-KEY`), byte ranges, FLAC or ALAC in MP4, video-only variants | No |
 
 ::: warning Expect some delay

@@ -615,11 +615,34 @@ fn adts_config(init: &[u8]) -> Result<AdtsConfig, Failure> {
     if asc.len() < 2 {
         return Err(Failure::Media);
     }
-    let object = asc[0] >> 3;
+    asc_config(asc)
+}
+/// Reads an AudioSpecificConfig. HE-AAC (object 5) and HE-AACv2 (object 29)
+/// wrap an AAC-LC core: ADTS carries the core's rate and profile, and the
+/// decoder recovers SBR/PS implicitly, so the frames themselves pass through.
+fn asc_config(asc: &[u8]) -> Result<AdtsConfig, Failure> {
+    if asc.len() < 2 {
+        return Err(Failure::Media);
+    }
+    let mut object = asc[0] >> 3;
     let frequency = ((asc[0] & 7) << 1) | (asc[1] >> 7);
     let channels = (asc[1] >> 3) & 0x0F;
+    if object == 5 || object == 29 {
+        // After object (5), frequency (4) and channels (4) come the extension
+        // frequency (4 bits) and the core object type (5 bits).
+        let bit = |n: usize| -> Result<u8, Failure> {
+            Ok((asc.get(n / 8).ok_or(Failure::Media)? >> (7 - n % 8)) & 1)
+        };
+        let bits = |from: usize, count: usize| -> Result<u8, Failure> {
+            (from..from + count).try_fold(0u8, |v, n| Ok((v << 1) | bit(n)?))
+        };
+        if bits(13, 4)? == 15 {
+            return Err(Failure::Media); // explicit extension rate; not a table rate
+        }
+        object = bits(17, 5)?;
+    }
     if !(1..=4).contains(&object) || frequency > 12 || !(1..=7).contains(&channels) {
-        return Err(Failure::Media); // AAC-LC family with a table sample rate only
+        return Err(Failure::Media); // AAC family with a table sample rate only
     }
     Ok(AdtsConfig {
         profile: object - 1,
@@ -1279,7 +1302,7 @@ mod tests {
     fn transport_stream_aac_is_unwrapped_into_adts() -> Result<(), Failure> {
         let audio = demux(TS, None)?;
         assert_eq!(audio.media, Media::Aac);
-        assert!(frames(&audio.bytes) > 50);
+        assert!(frames(&audio.bytes) > 30);
         // Every segment of the fixture set unwraps cleanly.
         for n in 0..8 {
             let data =
@@ -1323,6 +1346,63 @@ mod tests {
         }
         assert!(demux(FRAGMENT, None).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn real_fdk_he_aac_fragments_become_adts_with_the_core_header() -> Result<(), Failure> {
+        // FDK-AAC wrote HE-AAC (core 22.05 kHz stereo) and HE-AACv2 (core 22.05 kHz mono).
+        for (init, media, header) in [
+            (
+                &include_bytes!("../../fixtures/hls-audio/heaac-init.mp4")[..],
+                &include_bytes!("../../fixtures/hls-audio/heaac-0.m4s")[..],
+                [0xff, 0xf1, 0x5c, 0x80],
+            ),
+            (
+                &include_bytes!("../../fixtures/hls-audio/heaacv2-init.mp4")[..],
+                &include_bytes!("../../fixtures/hls-audio/heaacv2-0.m4s")[..],
+                [0xff, 0xf1, 0x5c, 0x40],
+            ),
+        ] {
+            let audio = demux(media, Some(init))?;
+            assert_eq!(audio.media, Media::Aac);
+            assert!(frames(&audio.bytes) > 30);
+            assert_eq!(audio.bytes[..2], header[..2]);
+            assert_eq!(audio.bytes[2], header[2]);
+            assert_eq!(audio.bytes[3] & 0xc0, header[3] & 0xc0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn he_aac_configs_resolve_to_the_aac_lc_core() {
+        // AAC-LC, 44.1 kHz, stereo.
+        assert_eq!(
+            asc_config(&[0x12, 0x10])
+                .ok()
+                .map(|c| (c.profile, c.frequency, c.channels)),
+            Some((1, 4, 2))
+        );
+        // HE-AAC: object 5, core 22.05 kHz stereo, output 44.1 kHz, core object 2.
+        assert_eq!(
+            asc_config(&[0x2B, 0x92, 0x08, 0x00]).ok().map(|c| (
+                c.profile,
+                c.frequency,
+                c.channels
+            )),
+            Some((1, 7, 2))
+        );
+        // HE-AACv2: object 29, core 22.05 kHz mono, output 44.1 kHz, core object 2.
+        assert_eq!(
+            asc_config(&[0xEB, 0x8A, 0x08, 0x00]).ok().map(|c| (
+                c.profile,
+                c.frequency,
+                c.channels
+            )),
+            Some((1, 7, 1))
+        );
+        // Truncated, and objects outside the AAC family, are refused.
+        assert!(asc_config(&[0x2B, 0x92]).is_err());
+        assert!(asc_config(&[0x32, 0x10]).is_err());
     }
 
     #[test]

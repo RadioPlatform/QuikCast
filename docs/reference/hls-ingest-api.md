@@ -58,13 +58,13 @@ You are responsible for **truthful declarations**: Quikcast checks the structure
 
 | Format | Codecs | Segment | Content type |
 |---|---|---|---|
-| `mpeg-ts` | `mp4a.40.2` (AAC) | `.ts` | `video/mp2t` |
-| `packed-aac` | `mp4a.40.2` | `.aac` | `audio/aac` |
+| `mpeg-ts` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` (AAC) | `.ts` | `video/mp2t` |
+| `packed-aac` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` | `.aac` | `audio/aac` |
 | `packed-mp3` | `mp4a.40.34` (alias `mp3`) | `.mp3` | `audio/mpeg` |
-| `fmp4` | `mp4a.40.2` | `.m4s` + init `.mp4` | `audio/mp4` |
+| `fmp4` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` | `.m4s` + init `.mp4` | `audio/mp4` |
 | `fmp4` | `fLaC` (alias `flac`) | `.m4s` + init `.mp4` | `audio/mp4` |
 
-AAC means AAC-LC only. HE-AAC is rejected.
+`mp4a.40.2` is AAC-LC, `mp4a.40.5` is HE-AAC and `mp4a.40.29` is HE-AACv2. Packed AAC must be ADTS with one raw data block per frame. HE-AAC signalled implicitly inside ADTS is passed through untouched.
 
 ## Upload a segment
 

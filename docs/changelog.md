@@ -2,6 +2,11 @@
 
 What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
 
+## Unreleased
+
+- **HE-AAC and HE-AACv2 are accepted.** HLS ingest takes `mp4a.40.5` and `mp4a.40.29` as well as `mp4a.40.2`, including fragmented MP4 whose sample entry shows the doubled SBR output rate, and HLS relays unwrap fragmented MP4 that declares HE-AAC or HE-AACv2. Encoder sources sending ADTS already passed through; the docs now say so. Checked with FDK-AAC streams.
+- **Fallback and overflow move AAC listeners between any AAC configurations.** The mid-stream check no longer requires AAC-LC with matching profile, rate and channels; it needs only the same format, plus a whole ADTS frame to cut at. HE-AAC mounts can now fail back, and AAC-LC, HE-AAC and HE-AACv2 mounts can back each other up. MP3 is unchanged.
+
 ## 0.2.9 (2026-11-12)
 
 - **HLS can be switched on or off by a reload.** Adding or removing the `[hls]` table now applies on SIGHUP instead of needing a restart. Removing it answers HLS requests with 404 straight away and releases ingested streams; adding it starts HLS. Capacity settings and `directory` still need a restart while HLS is on.

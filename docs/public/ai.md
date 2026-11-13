@@ -497,7 +497,7 @@ For listed mounts, your encoder (BUTT, Liquidsoap) sends the name, genre and son
 | Format | Content type the encoder sends | Notes |
 |---|---|---|
 | MP3 | `audio/mpeg` | Works everywhere. |
-| AAC (ADTS) | `audio/aac`, `audio/aacp` | AAC-LC. |
+| AAC (ADTS) | `audio/aac`, `audio/aacp` | AAC-LC, HE-AAC and HE-AACv2. |
 | Ogg Vorbis, Opus, Ogg FLAC | `audio/ogg`, `application/ogg` | Titles travel inside the stream. |
 | FLAC | `audio/flac` | Native FLAC, for lossless streams. |
 
@@ -537,6 +537,7 @@ Listeners keep the address `/live.mp3`. There is no redirect: Quikcast simply at
 
 - **Choosing a stream.** Each new listener gets the first mount in the chain that currently has a working source. If none do, they get a `404`.
 - **Coming back.** When the main stream returns, MP3 and AAC listeners on the backup move back to it at a safe point in the audio, without reconnecting. Other formats stay on the backup until they reconnect.
+- **Same format, any configuration.** Quikcast moves a listener between mounts that carry the same format (MP3 to MP3, AAC to AAC). It does not compare AAC profile, sample rate, channels or SBR, so AAC-LC, HE-AAC and HE-AACv2 mounts can back each other up. The move happens at a whole-frame boundary, and the listener's player sees a new stream configuration mid-stream. Most players recover at once; a player that cannot may glitch or go quiet until it reconnects. HE-AAC is signalled implicitly in ADTS, so Quikcast cannot tell HE-AAC at 44.1 kHz from AAC-LC at 22.05 kHz, and moves between those two are the likeliest to make a decoder complain. For the cleanest failovers keep a mount and its fallback on the same encoder settings. MP3 and AAC never swap listeners, and `audio/aacp` listeners are not moved.
 - **When the backup itself drops.** Its listeners are disconnected and reconnect, at which point the chain is evaluated again.
 - **Limits.** A listener served by the backup counts against the backup's limit, not the main stream's.
 - **When a mount is full.** By default a listener who arrives at a mount that has reached its `listener_limit` is refused, even if its fallback is healthy. Add `fallback_when_full = true` to send those listeners to the fallback instead (see below).
@@ -727,7 +728,7 @@ How it works:
 |---|---|
 | Packed AAC or MP3 (`.aac`, `.mp3`) | Yes |
 | MPEG-TS with AAC or MP3 (`.ts`) | Yes |
-| Fragmented MP4 with AAC-LC (`.m4s` with an init section) | Yes |
+| Fragmented MP4 with AAC-LC, HE-AAC or HE-AACv2 (`.m4s` with an init section) | Yes |
 | Encrypted segments (`EXT-X-KEY`), byte ranges, FLAC or ALAC in MP4, video-only variants | No |
 
 > **Warning: Expect some delay**
@@ -1000,10 +1001,10 @@ Open it in Safari, VLC, or a web player such as hls.js.
 
 | Format | Segments | Typical `codecs` |
 |---|---|---|
-| MPEG-TS with AAC | `.ts` | `mp4a.40.2` |
-| Packed AAC-LC | `.aac` | `mp4a.40.2` |
+| MPEG-TS with AAC | `.ts` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
+| Packed AAC (LC, HE-AAC, HE-AACv2) | `.aac` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
 | Packed MP3 | `.mp3` | `mp4a.40.34` |
-| Fragmented MP4 with AAC-LC | `.m4s` plus an init `.mp4` | `mp4a.40.2` |
+| Fragmented MP4 with AAC (LC, HE-AAC, HE-AACv2) | `.m4s` plus an init `.mp4` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
 | Fragmented MP4 with FLAC | `.m4s` plus an init `.mp4` | `fLaC` |
 
 Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and DASH.
@@ -4102,13 +4103,13 @@ You are responsible for **truthful declarations**: Quikcast checks the structure
 
 | Format | Codecs | Segment | Content type |
 |---|---|---|---|
-| `mpeg-ts` | `mp4a.40.2` (AAC) | `.ts` | `video/mp2t` |
-| `packed-aac` | `mp4a.40.2` | `.aac` | `audio/aac` |
+| `mpeg-ts` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` (AAC) | `.ts` | `video/mp2t` |
+| `packed-aac` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` | `.aac` | `audio/aac` |
 | `packed-mp3` | `mp4a.40.34` (alias `mp3`) | `.mp3` | `audio/mpeg` |
-| `fmp4` | `mp4a.40.2` | `.m4s` + init `.mp4` | `audio/mp4` |
+| `fmp4` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` | `.m4s` + init `.mp4` | `audio/mp4` |
 | `fmp4` | `fLaC` (alias `flac`) | `.m4s` + init `.mp4` | `audio/mp4` |
 
-AAC means AAC-LC only. HE-AAC is rejected.
+`mp4a.40.2` is AAC-LC, `mp4a.40.5` is HE-AAC and `mp4a.40.29` is HE-AACv2. Packed AAC must be ADTS with one raw data block per frame. HE-AAC signalled implicitly inside ADTS is passed through untouched.
 
 ### Upload a segment
 
