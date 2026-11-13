@@ -251,12 +251,14 @@ impl Policy {
 type CountryReader = maxminddb::Reader<Vec<u8>>;
 static BUNDLED_READER: OnceLock<Result<Arc<CountryReader>, String>> = OnceLock::new();
 
-// MaxMind uses country.iso_code; ip-location-db uses country_code.
+// MaxMind uses country.iso_code; ip-location-db uses country_code, and newer
+// ip-location-db files carry both. Legacy codes are normalized whichever field
+// supplies them.
 fn database_country<'a>(
     record: &maxminddb::LookupResult<'a, Vec<u8>>,
 ) -> Result<Option<&'a str>, maxminddb::MaxMindDbError> {
-    match record.decode_path(&maxminddb::path!["country", "iso_code"])? {
-        Some(code) => Ok(Some(code)),
+    match record.decode_path::<&str>(&maxminddb::path!["country", "iso_code"])? {
+        Some(code) => Ok(normalize_database_country(code)),
         None => Ok(record
             .decode_path::<&str>(&maxminddb::path!["country_code"])?
             .and_then(normalize_database_country)),
@@ -431,6 +433,28 @@ fn local(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bundled_database_never_yields_legacy_country_codes() -> Result<(), Error> {
+        // The bundled file may carry country.iso_code, country_code or both;
+        // legacy codes must be normalized (or dropped) whichever one supplies them.
+        let bytes = include_bytes!("../assets/geoip/user-country.mmdb").to_vec();
+        let reader = validate_database(bytes)?;
+        let mut countries = 0;
+        for record in reader
+            .networks(Default::default())
+            .map_err(|e| Error::caused("invalid MMDB database", e))?
+        {
+            let record = record.map_err(|e| Error::caused("invalid MMDB database", e))?;
+            if let Some(code) =
+                database_country(&record).map_err(|e| Error::caused("invalid MMDB database", e))?
+            {
+                assert!(!matches!(code, "AN" | "FX" | "AC" | "TA"), "{code}");
+                countries += 1;
+            }
+        }
+        assert!(countries > 100_000);
+        Ok(())
+    }
     use super::*;
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     fn policy(text: &str) -> Result<Policy, Error> {
