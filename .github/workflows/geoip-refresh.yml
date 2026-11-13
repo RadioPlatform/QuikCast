@@ -1,0 +1,106 @@
+name: Refresh GeoIP database
+
+# Checks for a newer ip-location-db user-country database, bundles it the same way
+# as tools/bundle_geoip.py does by hand, tests it, and opens a pull request. Nothing
+# is committed to main directly and Quikcast itself never downloads databases.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geoip-refresh
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  SOURCE_URL: https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb
+  CHECKSUM_URL: https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256
+  BRANCH: automation/geoip-refresh
+
+jobs:
+  refresh:
+    name: Refresh bundled country database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: true
+
+      - name: Download the latest database
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/geoip"
+          curl -fsSL --retry 3 "$SOURCE_URL" -o "$RUNNER_TEMP/geoip/user-country.mmdb"
+          curl -fsSL --retry 3 "$CHECKSUM_URL" -o "$RUNNER_TEMP/geoip/user-country.mmdb.sha256"
+
+      - name: Compare with the bundled snapshot
+        id: compare
+        run: |
+          set -euo pipefail
+          latest=$(cut -d' ' -f1 "$RUNNER_TEMP/geoip/user-country.mmdb.sha256" | head -n1)
+          bundled=$(cut -d' ' -f1 assets/geoip/upstream.sha256 | head -n1)
+          echo "latest upstream:  $latest"
+          echo "bundled upstream: $bundled"
+          if [ "$latest" = "$bundled" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The bundled database is already current." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bundle the new database
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          # Verifies the upstream SHA-256 before it writes anything.
+          python3 tools/bundle_geoip.py \
+            "$RUNNER_TEMP/geoip/user-country.mmdb" \
+            "$RUNNER_TEMP/geoip/user-country.mmdb.sha256"
+          today=$(date -u +%F)
+          sed -i -E "s/^[0-9]{4}-[0-9]{2}-[0-9]{2} from the \`latest\` release\./${today} from the \`latest\` release./" assets/geoip/README.md
+          git diff --stat
+
+      - name: Install Rust
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Test the new database
+        if: steps.compare.outputs.changed == 'true'
+        run: cargo test --locked --lib access::tests
+
+      - name: Open or update the pull request
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          today=$(date -u +%F)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add assets/geoip
+          git commit -m "Refresh bundled GeoIP database ($today)" \
+            -m "Upstream: $SOURCE_URL" \
+            -m "Prepared with tools/bundle_geoip.py after verifying the upstream SHA-256; access::tests pass."
+          # A fixed branch, so an unmerged refresh is replaced rather than duplicated.
+          git push --force origin "$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create \
+              --base "${{ github.event.repository.default_branch }}" \
+              --head "$BRANCH" \
+              --title "Refresh bundled GeoIP database" \
+              --body "Automated refresh of \`assets/geoip/user-country.mmdb\` from ip-location-db. The upstream checksum was verified, the file was bundled with \`tools/bundle_geoip.py\`, and \`cargo test --locked --lib access::tests\` passed in the workflow. Review \`assets/geoip/*.sha256\` and merge to ship it in the next release."
+          else
+            echo "An open refresh pull request already exists; it was updated." >> "$GITHUB_STEP_SUMMARY"
+          fi

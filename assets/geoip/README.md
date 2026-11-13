@@ -27,7 +27,12 @@ an unreadable or invalid explicit file fails startup/reload without falling back
 No runtime download or automatic refresh occurs. Update the embedded snapshot
 and rebuild to refresh it, or configure a managed external database.
 
-To refresh the snapshot, download the source and its checksum, then run:
+The `Refresh GeoIP database` workflow (`.github/workflows/geoip-refresh.yml`) does
+this weekly: if upstream has a new checksum it bundles the file, runs the access
+tests and opens a pull request on the `automation/geoip-refresh` branch. Nothing
+reaches `main` or a release until that pull request is merged.
+
+To refresh the snapshot by hand, download the source and its checksum, then run:
 
 ```sh
 curl -fL https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb -o /tmp/user-country.mmdb
