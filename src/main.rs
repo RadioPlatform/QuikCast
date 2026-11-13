@@ -78,6 +78,9 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     let filter = tracing_subscriber::EnvFilter::try_new(server.log_filter())?;
     let logging = quikcast::logging::NonBlockingLog::stdout(server.metrics())?;
     tracing_subscriber::fmt()
+        .compact()
+        .with_target(false)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_writer(logging)
         .with_env_filter(filter)
         .try_init()
