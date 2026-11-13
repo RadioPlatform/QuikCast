@@ -284,6 +284,9 @@ fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
         .map_err(|e| Error::caused("invalid MMDB database", e))?;
     // Validate actual country schema, not only the advertised database type.
     let mut found = false;
+    // The database repeats a few hundred distinct codes across millions of
+    // networks; validate each distinct code once instead of per network.
+    let mut validated = std::collections::HashSet::new();
     for (index, record) in reader
         .networks(Default::default())
         .map_err(|e| Error::caused("invalid MMDB database", e))?
@@ -299,11 +302,14 @@ fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
         if let Some(code) =
             database_country(&record).map_err(|e| Error::caused("invalid MMDB database", e))?
         {
-            if country_code(code).is_none() {
-                return Err(invalid(
-                    "access.geoip_database",
-                    &format!("invalid country.iso_code or country_code: {code:?}"),
-                ));
+            if !validated.contains(code) {
+                if country_code(code).is_none() {
+                    return Err(invalid(
+                        "access.geoip_database",
+                        &format!("invalid country.iso_code or country_code: {code:?}"),
+                    ));
+                }
+                validated.insert(code.to_owned());
             }
             found = true;
         }
