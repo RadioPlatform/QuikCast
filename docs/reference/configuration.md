@@ -205,9 +205,9 @@ The token written directly in the config. It works, but keeps a secret in a file
 
 > **Type** `bool` · **Default** `false` · **Applies** restart
 
-Permits `admin_listen` to bind a non-loopback address such as `0.0.0.0:8001`, so a remote management client (for example a hosting control panel) can read `/api/stats`, `/api/mounts`, `/api/listeners` and call `DELETE /api/listeners/{id}`. With `false` (the default) a non-loopback `admin_listen` stops startup with an error that names this switch, exactly as before.
+Permits `admin_listen` to bind a non-loopback address such as `0.0.0.0:8001`, so a remote management client (for example a hosting control panel) can read `/api/stats`, `/api/mounts`, `/api/listeners` and call `DELETE /api/listeners/{id}`. With `false` (the default) a non-loopback `admin_listen` stops startup with an error that names this switch.
 
-When it is `true`, validation (`quikcast --check` included) also requires a `[management]` token of 32–512 bytes and applies the protections described under [remote management](#remote-management). Changing it needs a restart, like `admin_listen` itself.
+When it is `true`, validation (`quikcast --check` included) also requires a `[management]` token and applies the protections described under [remote management](#remote-management).
 
 ### `allowed_ips`
 
@@ -246,7 +246,6 @@ What it does not do:
 - `/health/live`, `/health/ready` and `/metrics` share this listener and stay unauthenticated, so they are reachable too, and so are the HLS ingest routes (`/internal/...`, protected by the HLS producer credential). Use `allowed_ips` or a firewall to keep them private.
 - Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
-- Rotating `token_file`, `allowed_ips` and `tls` apply on reload; toggling `allow_remote` or changing `admin_listen` needs a restart.
 
 ## `[ui]`
 
@@ -442,7 +441,7 @@ Not allowed: `/` alone, a trailing `/`, `//`, `.` or `..` parts, spaces, Unicode
 
 The extension does not choose the codec. `/radio.mp3` can carry any supported format; the encoder's content type decides.
 
-Adding a `[[mounts]]` entry and reloading creates the stream without touching the others. Removing one disconnects its encoder and listeners; every other mount keeps streaming. Renaming a path is a removal plus an addition. A reload that adds a path is refused, and the running configuration is kept, if an encoder-created mount is already using that path, if the mount count or the `limits.retained_audio_budget` arithmetic no longer fits, or if the encoder-created mounts already live would no longer fit in the remaining budget.
+Adding, removing and renaming mounts on reload is described in [Streams and mounts](/guide/mounts#add-more-streams); a rename is a removal plus an addition. A reload that adds a path is refused, and the running configuration is kept, if an encoder-created mount is already using that path, if the mount count or the `limits.retained_audio_budget` arithmetic no longer fits, or if the encoder-created mounts already live would no longer fit in the remaining budget.
 
 ### `username`
 
@@ -754,7 +753,7 @@ The character set of the titles in the upstream's in-stream metadata. Many older
 
 > **Type** `boolean` · **Default** `false`
 
-Connect to the upstream only while someone is listening. With `on_demand = true` the relay starts idle and does not touch the origin. The first listener to request the mount wakes it and waits up to `wake_wait_ms` for audio; the relay disconnects after `idle_timeout_ms` with no listeners. Listeners waiting on a [fallback](/guide/fallback) count as listeners. A relay you stopped through the management API stays stopped and is not woken. While idle, the relay reports `state` `stopped` with `stopped_reason` `idle`. See [on-demand relays](/guide/relays#connect-only-when-someone-listens).
+Connect to the upstream only while someone is listening. The relay starts idle, the first listener wakes it (waiting up to `wake_wait_ms`), and it disconnects after `idle_timeout_ms` with no listeners. While idle it reports `state` `stopped` with `stopped_reason` `idle`. How it behaves, including fallback and the management API, is in [on-demand relays](/guide/relays#connect-only-when-someone-listens).
 
 ### `idle_timeout_ms`
 
@@ -802,9 +801,12 @@ All values are milliseconds from 1 to 3,600,000 unless stated.
 | `stable_connection_ms` | `30000` | A connection that lasts this long resets the backoff. |
 | `jitter_percent` | `20` | Random variation applied to waits, `0` to `50`. |
 
-Redirects and HLS references from a **public** upstream may only lead to other public addresses. Targets on loopback, private, link-local or reserved ranges, and `0.0.0.0`/`::`, are refused (`destination_not_allowed`). Upstreams you configure on a private address are trusted, and so is anything they redirect to.
+### Network safety
 
-Outbound HTTPS is always verified against the bundled public certificate roots. There is no option to disable verification, add a private CA or use client certificates.
+These rules have no settings. The guide explains them under [Safety rules](/guide/relays#safety-rules).
+
+- Redirects and HLS references from a **public** upstream may only lead to other public addresses. Targets on loopback, private, link-local or reserved ranges, and `0.0.0.0`/`::`, are refused (`destination_not_allowed`). Upstreams you configure on a private address are trusted, and so is anything they redirect to.
+- Outbound HTTPS is always verified against the bundled public certificate roots. There is no option to disable verification, add a private CA or use client certificates.
 
 ## `[primary]`
 
@@ -898,7 +900,7 @@ This replica's own public address, such as `https://eu.example.com`, with no pat
 
 A separate subsystem that serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
-Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. Adding or removing the whole `[hls]` table, passwords, CORS and signed-URL rules apply on reload; capacity settings and `directory` need a restart while HLS is on.
+Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. See [What can be reloaded](#what-can-be-reloaded) for what applies on reload.
 
 ```toml
 [hls]
@@ -927,9 +929,7 @@ The ingest password. Set exactly one. It must differ from every mount password. 
 
 A directory whose subdirectories are served as HLS streams at `/hls/<subdirectory>/...`. A relative path is relative to the configuration file. The directory must exist and be readable at startup (`--check` verifies it). Names must be 1–64 letters, digits, `_` or `-`.
 
-Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac` or `.mp3` are served, up to 16 MiB each, at most four levels below the stream. Dotfiles (such as `.state_*.json`), other extensions, `..` paths and symlinks that leave the stream directory return `404`. `/hls/<stream>/master.m3u8` falls back to `<stream>.m3u8` when the directory has no `master.m3u8`. A stream registered through the ingest API takes precedence over a directory of the same name.
-
-Playlists are sent `Cache-Control: no-cache`, segments `public, max-age=3600`. CORS, signed links, `[access]` rules and the HLS metrics behave as for ingested streams. See [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
+Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac` or `.mp3` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
 
 ```toml
 [hls]
@@ -940,13 +940,13 @@ directory = "/var/lib/radio/hls"
 
 > **Type** `integer` · **Default** `60` · **Range** 5–3600 · **Applies** restart
 
-Only used with `directory`. A client IP counts as an active listener of a directory stream (`active_listeners` in `GET /api/hls`) if it fetched a playlist or segment within this many seconds.
+Only used with `directory`. A client IP counts as an active listener of a directory stream if it fetched a playlist or segment within this many seconds. See [Counting listeners](/guide/hls#counting-listeners).
 
 ### `directory_session_timeout_secs`
 
 > **Type** `integer` · **Default** `30` · **Range** 5–3600 · **Applies** restart
 
-Only used with `directory`. A listener session of a directory stream (`GET /api/hls/{stream}/listeners`) is active if its client requested a playlist or segment within this many seconds. Longer idle sessions are dropped. At most 10,000 sessions are kept per stream; the least recently active are evicted first.
+Only used with `directory`. A listener session of a directory stream is active if its client requested a playlist or segment within this many seconds. Session fields and limits are in [`GET /api/hls/{stream}/listeners`](/reference/management-api#get-api-hls-stream-listeners).
 
 ### `cors_origin`
 

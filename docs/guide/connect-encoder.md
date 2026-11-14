@@ -14,7 +14,7 @@ An **encoder** captures your microphone, mixer or playlist, compresses it and se
 | Password | The contents of the mount's secret file | `secret_file`. |
 
 ::: tip Which format?
-The file extension in the mount name does not choose the format. What your encoder sends decides it: MP3, AAC (ADTS), Ogg Vorbis, Ogg Opus, Ogg FLAC or native FLAC. Make sure your listeners' players support what you choose. MP3 and AAC work almost everywhere.
+The file extension in the mount name does not choose the format. What your encoder sends decides it. See the [supported formats](/guide/mounts#supported-formats). MP3 and AAC work almost everywhere.
 :::
 
 ## BUTT
@@ -61,7 +61,7 @@ ffmpeg -re -stream_loop -1 -i music.mp3 -c:a copy \
   "icecast://source:YOUR_PASSWORD@127.0.0.1:8000/radio.mp3"
 ```
 
-For other formats change the content type: `audio/aac` for AAC, `audio/ogg` for Vorbis, Opus or Ogg FLAC, and `audio/flac` for native FLAC.
+For other formats change the content type to the one in the [supported formats](/guide/mounts#supported-formats) table.
 
 ## Updating the song title
 
@@ -80,13 +80,4 @@ Ogg and FLAC streams carry titles inside the audio itself, so this call does not
 
 ## What if it does not connect?
 
-| You see | Likely cause |
-|---|---|
-| `401 Unauthorized` | Wrong username or password. The username defaults to `source`. |
-| `403 Forbidden` | The mount has `source_access` rules and your encoder's IP is not allowed. |
-| `404 Not Found` | The mount is not defined in `quikcast.toml` (paths are case-sensitive), or you used a different path than the one configured. |
-| `415 Unsupported Media Type` | The content type is not one Quikcast accepts. Use `audio/mpeg`, `audio/aac`, `audio/ogg` or `audio/flac`. |
-| `409 Conflict` | Another encoder is already connected to this mount. Only one source may own a mount. |
-| Connection refused | Wrong host or port, or `listen` is `127.0.0.1` while you connect from another machine. |
-
-More help in [Troubleshooting](/guide/troubleshooting).
+An error such as `401`, `403`, `404`, `409` or `415` has a known cause. See [My encoder cannot connect](/guide/troubleshooting#my-encoder-cannot-connect).

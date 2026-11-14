@@ -47,26 +47,7 @@ All management requests have no body. Omit Content-Length or send `Content-Lengt
 
 ## Remote access
 
-A remote client such as a hosting panel needs only `GET /api/stats`, `GET /api/mounts`, `GET /api/listeners?mount=...&limit=...&after=...` and `DELETE /api/listeners/{id}`. To allow it:
-
-```toml
-admin_listen = "0.0.0.0:8001"
-
-[management]
-token_file = "secrets/management-token"
-allow_remote = true
-allowed_ips = ["203.0.113.10"]  # optional but recommended
-tls = true                      # optional, needs [tls]
-```
-
-`allow_remote` is off by default and needs a restart. With it on, the token must be at least 32 bytes, failed authentications are throttled per client (10 per 60 seconds, then `429 too_many_failures` with `Retry-After`), and `allowed_ips` and `tls` become available. Full details and limits are in [configuration](/reference/configuration#remote-management).
-
-Security notes:
-
-- Without `tls = true` the token travels in clear text. Terminate TLS in a proxy in front of the port, or use a VPN or private network and a firewall.
-- The listener also serves unauthenticated `/health/*` and `/metrics`, plus HLS ingest under its own credential; restrict them with `allowed_ips` or a firewall.
-- The token is all-powerful for management (drain, disconnect, source control). Use a generated secret, keep it out of source control, and rotate it by editing the token file and sending `SIGHUP`.
-- Failed-authentication throttling is per client IP and does not stop a distributed attack.
+A remote client such as a hosting panel needs only `GET /api/stats`, `GET /api/mounts`, `GET /api/listeners?mount=...&limit=...&after=...` and `DELETE /api/listeners/{id}`. To allow it, set `[management] allow_remote = true`. The settings, the protections Quikcast enforces (token length, failed-authentication throttling, `allowed_ips`, `tls`) and the security caveats are all in [Remote management](/reference/configuration#remote-management).
 
 ## Using the examples
 

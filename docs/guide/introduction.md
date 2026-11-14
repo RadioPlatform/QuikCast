@@ -36,7 +36,7 @@ The full list is in the [glossary](/reference/glossary).
 ## What it does not do
 
 - **It does not encode or mix audio.** Quikcast forwards audio that is already encoded. Use BUTT, Liquidsoap or FFmpeg to produce it.
-- **It is not an auto-DJ.** Scheduling, playlists and live-over-automation switching belong in a tool such as Liquidsoap, which then sends one stream to Quikcast.
+- **It is not an auto-DJ.** Scheduling, playlists and live-over-automation switching belong in a tool such as Liquidsoap (see [below](#how-it-fits-with-icecast-and-liquidsoap)).
 - **It does not store history.** Listener statistics live in memory and reset on restart. Scrape the [metrics](/reference/metrics) if you want long-term graphs.
 - **It has no user accounts.** Access is controlled by passwords, network rules and signed links that your own application issues.
 

@@ -131,26 +131,15 @@ Directory streams share everything else with ingested HLS: `cors_origin`, [signe
 
 ### Counting listeners
 
-HLS has no connection to count, so Quikcast reports **unique client IPs** that fetched a playlist or segment in the last `directory_listener_window_secs` seconds (default 60; set it to a few segment lengths). `GET /api/hls` on the admin address lists each directory stream:
+HLS has no connection to count, so Quikcast reports **unique client IPs** that fetched a playlist or segment in the last `directory_listener_window_secs` seconds (default 60; set it to a few segment lengths). These are estimates, not connections: a viewer who closes the tab still counts until the window passes, and several people behind one address count once. Counts reset on restart.
 
-```json
-{"name": "radio", "source": "directory", "state": "active", "playlist_count": 2,
- "retained_bytes": 481920, "active_listeners": 12, "listener_window_seconds": 60,
- "active_sessions": 14, "session_timeout_seconds": 30,
- "playlist_requests": 5231, "segment_requests": 5198}
-```
+They appear in the console's Listeners total, the Listeners page, its HLS page and the listener history, and in `active_listeners` of `GET /api/stats`. The Prometheus `active_listeners` gauge counts connections only.
 
-Directory listeners are estimates, not connections: a viewer who closes the tab still counts until the window passes, and several people behind one address count once. They are included in the console's Listeners total, the Listeners page and the listener history, and in `active_listeners` of `GET /api/stats` (alone as `active_hls_listeners`). The Prometheus `active_listeners` gauge counts connections only. `GET /api/hls/radio` returns the same object for one stream. `GET /api/hls/radio/listeners` lists the listener sessions (a client address plus user agent active in the last `directory_session_timeout_secs` seconds, default 30) with country, first and last seen times, request counts and bytes served; see the [management API](/reference/management-api#get-api-hls-stream-listeners). The console's HLS page shows the same sessions. Counts reset on restart. Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
+`GET /api/hls` on the admin address lists each directory stream, and `GET /api/hls/radio/listeners` lists its listener sessions. Fields and session rules are in the [management API](/reference/management-api#get-api-hls-stream-listeners). Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
 
 ## Supported formats
 
-| Format | Segments | Typical `codecs` |
-|---|---|---|
-| MPEG-TS with AAC | `.ts` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
-| Packed AAC (LC, HE-AAC, HE-AACv2) | `.aac` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
-| Packed MP3 | `.mp3` | `mp4a.40.34` |
-| Fragmented MP4 with AAC (LC, HE-AAC, HE-AACv2) | `.m4s` plus an init `.mp4` | `mp4a.40.2`, `mp4a.40.5` or `mp4a.40.29` |
-| Fragmented MP4 with FLAC | `.m4s` plus an init `.mp4` | `fLaC` |
+AAC (LC, HE-AAC, HE-AACv2) in MPEG-TS, packed `.aac` or fragmented MP4; packed MP3; and FLAC in fragmented MP4. The exact format and `codecs` combinations are in the [HLS ingest API reference](/reference/hls-ingest-api#supported-combinations).
 
 Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and DASH.
 

@@ -43,7 +43,7 @@ Add `.m3u`, `.pls` or `.xspf` to any mount path to get a playlist that points at
 
 One encoder per mount. A second one is refused with `409`, so a forgotten test encoder can never replace your real show. When the encoder disconnects, its listeners are disconnected too, and players reconnect when the next session starts.
 
-If you want a *live DJ takes over from the playlist* workflow, do the switching in Liquidsoap and send Quikcast a single stream. See [How it fits with Icecast and Liquidsoap](/guide/introduction#how-it-fits-with-icecast-and-liquidsoap).
+For a *live DJ takes over from the playlist* workflow, see [How it fits with Icecast and Liquidsoap](/guide/introduction#how-it-fits-with-icecast-and-liquidsoap).
 
 ## Limit listeners
 

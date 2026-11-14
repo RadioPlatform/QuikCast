@@ -159,7 +159,7 @@ Good to know:
 
 - **It must be a live stream.** A playlist that ends (`#EXT-X-ENDLIST`) counts as the upstream finishing, so the relay backs off and retries, like any other upstream that disconnects.
 - **Stalls and errors.** An expired segment (404) is skipped. Three failed fetches in a row make the relay fail over to the next upstream. If no new audio arrives for the longer of `audio_timeout_ms` and three segment lengths, the relay treats the upstream as stalled.
-- **Credentials stay home.** A username and password are sent only to the host that served the playlist, never to a different host (a CDN) that serves its segments.
+- **Credentials stay home.** As with redirects (see [Upstreams that need a password](#upstreams-that-need-a-password)), they go only to the host that served the playlist, never to a CDN serving its segments.
 - **Song titles are not carried over.** HLS timed metadata is ignored, so the mount shows no track titles and no station name.
 - **One format per generation.** If the upstream switches codec (AAC to MP3, say), the relay starts a new generation so listeners get the right content type.
 - **Size limits.** Playlists up to 128 KiB (1,024 segments) and segments up to 1 MiB. Larger playlists or segments fail the relay.
@@ -167,15 +167,14 @@ Good to know:
 - **Gaps are possible.** If the relay falls behind the upstream's live window, or a segment expires before it is fetched, that audio is skipped.
 - **Add a backup.** List a second upstream (ideally a plain Icecast or SHOUTcast URL) so the relay can fail over. See [Add backup upstreams](#add-backup-upstreams).
 
-## Old SHOUTcast servers
+## What a relay can pull
 
-Older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` status line. Quikcast accepts it, so relay them like any other URL.
+- **Protocols:** HTTP and HTTPS upstreams that answer with a normal `200`. Older SHOUTcast v1 servers answer with a non-standard `ICY 200 OK` status line, which Quikcast also accepts, so relay them like any other URL.
+- **Formats:** MP3, AAC, Ogg Vorbis, Opus, Ogg FLAC, native FLAC (`audio/flac`) and audio-only [HLS](#relay-an-hls-stream). Nothing is converted: listeners get what the upstream sends.
+- **Certificates:** HTTPS upstreams are always verified against the public certificate authorities. There is no switch to disable verification, add a private CA or use client certificates.
+- **Timeouts and backoff** are tunable per relay. See the [configuration reference](/reference/configuration#relays).
 
-## Things worth knowing
+## Safety rules
 
-- **HTTPS upstreams are always verified** against the public certificate authorities. There is no switch to disable verification, add a private CA or use client certificates.
-- **Only HTTP and HTTPS upstreams** that return a normal `200` response (or the old SHOUTcast `ICY 200 OK`) are supported.
-- **Formats:** MP3, AAC, Ogg Vorbis, Opus and Ogg FLAC streams, native FLAC (`audio/flac`), and audio-only HLS (above).
 - **A public upstream cannot point Quikcast at your private network.** If a public server redirects a relay, or an HLS playlist references a segment, to a private or local address (`127.0.0.1`, `10.x`, `192.168.x`, `169.254.x`, cloud metadata and similar), Quikcast refuses with `destination_not_allowed` and tries the next upstream. An upstream you configured yourself on a private address is trusted, along with anything it redirects to inside that network.
 - **Never relay a stream to itself.** Quikcast rejects obvious loops with its own address, but it cannot see loops that pass through a proxy. Keep your topology a tree.
-- **Timeouts and backoff** are tunable per relay. See the [configuration reference](/reference/configuration#relays).

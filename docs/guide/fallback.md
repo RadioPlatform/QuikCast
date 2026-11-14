@@ -74,4 +74,4 @@ A relay can feed the backup. For example, pull another station into `/automation
 
 ## Why not "live over automation" switching?
 
-Fallback reacts to a stream being *absent*. It does not interrupt a playing stream because another source appeared. For a DJ who takes over from a running playlist, do the switching in Liquidsoap and send Quikcast the result.
+Fallback reacts to a stream being *absent*. It does not interrupt a playing stream because another source appeared. For a DJ who takes over from a running playlist, see [How it fits with Icecast and Liquidsoap](/guide/introduction#how-it-fits-with-icecast-and-liquidsoap).

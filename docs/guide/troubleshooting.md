@@ -29,9 +29,9 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 |---|---|
 | `401 Unauthorized` | Wrong username or password. The default username is `source`. Check for a newline or quotes in the secret file. |
 | `403 Forbidden` | The mount has `source_access` rules and the encoder's address is not allowed. Behind a proxy, check `trusted_proxies`. |
-| `404 Not Found` | There is no such mount. Paths are case-sensitive. |
+| `404 Not Found` | The mount is not defined in `quikcast.toml`, or the path differs from the configured one. Paths are case-sensitive. |
 | `409 Conflict` | Another encoder already owns the mount, or a relay does. |
-| `415 Unsupported Media Type` | The encoder's content type is not supported. See the [formats list](/guide/mounts#supported-formats). |
+| `415 Unsupported Media Type` | The encoder's content type is not one of the [supported formats](/guide/mounts#supported-formats) (`audio/mpeg`, `audio/aac`, `audio/ogg`, `audio/flac`). |
 | Connection refused or timeout | Wrong host or port. `listen = "127.0.0.1:8000"` only accepts connections from the same machine. |
 | Works directly but not through a proxy | See [Encoders and proxies](/guide/https-and-proxies#encoders-and-proxies). |
 

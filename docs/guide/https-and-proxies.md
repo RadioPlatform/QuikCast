@@ -85,7 +85,7 @@ Anyone else sending that header is ignored. Quikcast reads the header from right
 
 ### Serving the console under a path prefix
 
-If your proxy exposes Quikcast at a sub-path (for example `/28000/console`) and strips that prefix before forwarding, have it send `X-Forwarded-Prefix: /28000`. Quikcast then builds the console's links, API calls and session cookie under that prefix. The header is honoured only from the proxies in `trusted_proxies`; invalid values (not starting with `/`, trailing `/`, `//`, `..`, other characters, or longer than 128 characters) are ignored. Keep the `Host` header unchanged.
+If your proxy exposes Quikcast at a sub-path (for example `/28000/console`) and strips that prefix before forwarding, have it send `X-Forwarded-Prefix: /28000`. Quikcast then builds the console's links, API calls and session cookie under that prefix. The header is honoured only from the proxies in `trusted_proxies`, and invalid values are ignored (the exact rules are in the [`[ui]` reference](/reference/configuration#ui)). Keep the `Host` header unchanged.
 
 ### Behind Cloudflare
 
