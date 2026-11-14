@@ -4,6 +4,10 @@ Listeners and encoders should reach your station over HTTPS. Either let Quikcast
 
 ## Option A: HTTPS directly from Quikcast
 
+::: tip Installed with the install script?
+Run `qc tls --domain radio.example.com` (free Let's Encrypt certificate, renewed automatically) or `qc tls --cert FILE --key FILE`, then `qc restart`. See [Manage Quikcast with qc](/guide/installation#manage-quikcast-with-qc). The steps below are the manual equivalent.
+:::
+
 Point Quikcast at a certificate and key in PEM format. A Let's Encrypt `fullchain.pem` and `privkey.pem` are exactly right.
 
 ```toml

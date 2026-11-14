@@ -12,8 +12,20 @@
 #                     configuration in /etc/quikcast (root only; never overwrites
 #                     an existing configuration).
 #   --prefix DIR      Install into DIR instead of /usr/local/bin.
+#   --listen ADDR     Public listen address, such as
+#                     0.0.0.0:8000 (default 127.0.0.1:8000, this machine only).
+#   --domain NAME     Serve HTTPS on port 443 for NAME with a free Let's Encrypt
+#                     certificate (needs certbot, DNS pointing here and port 80 free).
+#                     Accepts the Let's Encrypt terms. Implies --service.
+#   --email ADDR      Contact address for Let's Encrypt (with --domain).
+#   --tls-cert FILE --tls-key FILE
+#                     Serve HTTPS on port 443 with your own PEM certificate and key.
+#                     Implies --service.
 #   --restart         Restart the quikcast service after installing.
 #   -h, --help        Show this help.
+#
+# --listen, --domain and --tls-* are applied with `qc listen` and `qc tls`; the previous
+# configuration is kept as quikcast.toml.bak. Run `qc setup` for a guided version.
 #
 # Environment: QUIKCAST_BASE_URL overrides the download location.
 set -eu
@@ -23,6 +35,11 @@ PREFIX=/usr/local/bin
 WANT_VERSION=
 WITH_SERVICE=0
 RESTART=0
+LISTEN=
+DOMAIN=
+EMAIL=
+TLS_CERT=
+TLS_KEY=
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -43,23 +60,61 @@ Options:
                     configuration in /etc/quikcast (root only; never overwrites
                     an existing configuration).
   --prefix DIR      Install into DIR instead of /usr/local/bin.
+  --listen ADDR     Public listen address, such as
+                    0.0.0.0:8000 (default 127.0.0.1:8000, this machine only).
+  --domain NAME     Serve HTTPS on port 443 for NAME with a free Let's Encrypt
+                    certificate (needs certbot, DNS pointing here and port 80 free).
+                    Accepts the Let's Encrypt terms. Implies --service.
+  --email ADDR      Contact address for Let's Encrypt (with --domain).
+  --tls-cert FILE --tls-key FILE
+                    Serve HTTPS on port 443 with your own PEM certificate and key.
+                    Implies --service.
   --restart         Restart the quikcast service after installing.
   -h, --help        Show this help.
+
+--listen, --domain and --tls-* are applied with `qc listen` and `qc tls`; the previous
+configuration is kept as quikcast.toml.bak. Run `qc setup` for a guided version.
 
 Environment: QUIKCAST_BASE_URL overrides the download location.
 USAGE
 }
 
+NARGS=$#
 while [ $# -gt 0 ]; do
   case $1 in
     --version) [ $# -ge 2 ] || die "--version needs a value"; WANT_VERSION=$2; shift 2 ;;
     --service) WITH_SERVICE=1; shift ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift 2 ;;
+    --listen) [ $# -ge 2 ] || die "--listen needs a value"; LISTEN=$2; shift 2 ;;
+    --domain) [ $# -ge 2 ] || die "--domain needs a value"; DOMAIN=$2; shift 2 ;;
+    --email) [ $# -ge 2 ] || die "--email needs a value"; EMAIL=$2; shift 2 ;;
+    --tls-cert) [ $# -ge 2 ] || die "--tls-cert needs a value"; TLS_CERT=$2; shift 2 ;;
+    --tls-key) [ $# -ge 2 ] || die "--tls-key needs a value"; TLS_KEY=$2; shift 2 ;;
     --restart) RESTART=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
 done
+
+# --- Option checks -----------------------------------------------------------
+
+if [ -n "$DOMAIN" ] && { [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; }; then
+  die "use either --domain or --tls-cert/--tls-key, not both."
+fi
+if [ -n "$TLS_CERT$TLS_KEY" ]; then
+  [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || die "--tls-cert and --tls-key go together."
+  [ -r "$TLS_CERT" ] || die "cannot read $TLS_CERT"
+  [ -r "$TLS_KEY" ] || die "cannot read $TLS_KEY"
+fi
+if [ -n "$DOMAIN" ]; then
+  case $DOMAIN in *[!A-Za-z0-9.-]*|''|.*|*.) die "--domain must be a host name such as radio.example.com." ;; esac
+  command -v certbot >/dev/null 2>&1 || die "--domain needs certbot (for example: apt install certbot). Or use --tls-cert and --tls-key with your own certificate."
+fi
+if [ -n "$LISTEN" ]; then
+  case $LISTEN in *:[0-9]*) ;; *) die "--listen must look like 0.0.0.0:8000." ;; esac
+fi
+[ -z "$DOMAIN$TLS_CERT" ] || WITH_SERVICE=1
+[ -z "$LISTEN" ] || [ "$WITH_SERVICE" = 1 ] || die "--listen needs --service (it shapes the new service configuration)."
 
 # --- Environment checks ------------------------------------------------------
 
@@ -212,8 +267,8 @@ if [ "$WITH_SERVICE" = 1 ]; then
     as_root sh -c "umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > '$CONF_DIR/secrets/radio-source'"
   fi
   as_root chown -R quikcast:quikcast "$CONF_DIR"
-  as_root chmod 700 "$CONF_DIR/secrets"
-  as_root chmod 600 "$CONF_DIR/secrets/"* 2>/dev/null || true
+  as_root find "$CONF_DIR/secrets" -type d -exec chmod 700 {} +
+  as_root find "$CONF_DIR/secrets" -type f -exec chmod 600 {} +
 
   if [ -e "$UNIT" ] && ! grep -q "^$QC_MARK" "$UNIT" 2>/dev/null; then
     say "Kept your existing $UNIT."
@@ -232,6 +287,8 @@ ExecStart=$PREFIX/quikcast --config $CONF_DIR/quikcast.toml
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 LimitNOFILE=65536
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -242,12 +299,26 @@ WantedBy=multi-user.target
 EOF
   fi
 
+  if [ -n "$LISTEN$DOMAIN$TLS_CERT" ]; then
+    QC="$PREFIX/qc"
+    grep -q "^$QC_MARK" "$QC" 2>/dev/null || die "--listen, --domain and --tls-* need the qc helper, but $QC is not the Quikcast one."
+    if [ -n "$LISTEN" ]; then as_root env QC_QUIET=1 "$QC" listen "$LISTEN" || die "could not set the listen address."; fi
+    if [ -n "$DOMAIN" ]; then
+      if [ -n "$EMAIL" ]; then as_root env QC_QUIET=1 "$QC" tls --domain "$DOMAIN" --email "$EMAIL" || die "HTTPS setup failed."
+      else as_root env QC_QUIET=1 "$QC" tls --domain "$DOMAIN" || die "HTTPS setup failed."; fi
+    elif [ -n "$TLS_CERT" ]; then
+      as_root env QC_QUIET=1 "$QC" tls --cert "$TLS_CERT" --key "$TLS_KEY" || die "HTTPS setup failed."
+    fi
+  fi
+
   if as_root "$PREFIX/quikcast" --config "$CONF_DIR/quikcast.toml" --check >"$TMP/check.log" 2>&1; then
     as_root systemctl daemon-reload
     as_root systemctl enable quikcast >/dev/null 2>&1 || true
-    if [ "${NEW_CONFIG:-0}" = 1 ] || ! as_root systemctl is-active --quiet quikcast; then
+    if [ "${NEW_CONFIG:-0}" = 1 ] || [ -n "$LISTEN$DOMAIN$TLS_CERT" ] || ! as_root systemctl is-active --quiet quikcast; then
       as_root systemctl restart quikcast
-      say "Service started. Stream /radio.mp3 on port 8000 (this machine only until you change listen)."
+      say "Service started."
+      sleep 1
+      if grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then as_root "$PREFIX/qc" doctor || true; fi
     fi
   else
     cat "$TMP/check.log" >&2
@@ -265,3 +336,14 @@ fi
 
 say ""
 say "Done. Try:  quikcast --version   |   qc help"
+# A plain first install on a terminal: offer the guided setup. Scripted installs
+# (any option, or no terminal) never prompt.
+if [ "$NARGS" -eq 0 ] && [ -z "$INSTALLED" ] && [ -x "$PREFIX/qc" ] && [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
+  say ""
+  printf 'Run the guided setup now (service, address, HTTPS)? [Y/n] ' >&2
+  read -r ans </dev/tty || ans=n
+  case ${ans:-y} in
+    [Yy]*) "$PREFIX/qc" setup ;;
+    *) say "Run  qc setup  whenever you are ready." ;;
+  esac
+fi

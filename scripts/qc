@@ -1,7 +1,7 @@
 #!/bin/sh
 # quikcast-qc
-# qc: a small helper for installing, updating and running Quikcast.
-# Installed next to quikcast by install.sh. Run `qc help`.
+# qc: install, set up, update and run Quikcast. Installed next to quikcast by
+# install.sh. Run `qc help`.
 set -eu
 
 BASE_URL=${QUIKCAST_BASE_URL:-https://rpstatic.streamafrica.net/quikcast}
@@ -10,10 +10,17 @@ BIN_DIR=$(dirname "$SELF")
 BIN="$BIN_DIR/quikcast"
 LIB_DIR=$(dirname "$BIN_DIR")/lib/quikcast
 SERVICE=quikcast
-CONF=/etc/quikcast/quikcast.toml
-UNIT=/etc/systemd/system/quikcast.service
+CONF=${QUIKCAST_CONF:-/etc/quikcast/quikcast.toml}
+CONF_DIR=$(dirname "$CONF")
+UNIT=${QUIKCAST_UNIT:-/etc/systemd/system/quikcast.service}
+TTY=${QUIKCAST_TTY:-/dev/tty}
+QUIET=${QC_QUIET:-0}
+
+TMPD=$(mktemp -d)
+trap 'rm -rf "$TMPD"' EXIT
 
 say() { printf '%s\n' "$*"; }
+hint() { [ "$QUIET" = 1 ] || say "$*"; }
 die() { printf 'qc: %s\n' "$*" >&2; exit 1; }
 
 sudo_if_needed() {
@@ -22,9 +29,19 @@ sudo_if_needed() {
   else die "root access is needed for: $*"; fi
 }
 
-# File operations need root only when the install directories are not writable by this user.
+# Install-directory operations need root only when this user cannot write there.
 fs() {
   if [ -w "$BIN_DIR" ] && { [ ! -d "$LIB_DIR" ] || [ -w "$LIB_DIR" ]; }; then "$@"; else sudo_if_needed "$@"; fi
+}
+
+# Configuration-directory operations, likewise.
+cf() {
+  if [ -w "$CONF_DIR" ]; then "$@"; else sudo_if_needed "$@"; fi
+}
+
+# Read a file that only root or the quikcast user may be able to read.
+rd() {
+  if [ -r "$1" ]; then cat "$1"; else sudo_if_needed cat "$1"; fi
 }
 
 fetch() {
@@ -40,25 +57,119 @@ latest_version() {
 }
 
 has_service() { command -v systemctl >/dev/null 2>&1 && [ -e "$UNIT" ]; }
+svc_active() { has_service && systemctl is-active --quiet "$SERVICE" 2>/dev/null; }
+need_service() { has_service || die "the quikcast service is not installed. Run: qc setup"; }
+
+# --- Prompts (read from the terminal, so they work under `curl | sh`) ---------
+
+have_tty() { ( : <"$TTY" ) 2>/dev/null; }
+ask() { # ask "question" default -> $REPLY
+  printf '%s ' "$1" >&2
+  read -r REPLY <&3 || REPLY=
+  [ -n "$REPLY" ] || REPLY=${2:-}
+}
+yn() { # yn "question [Y/n]" y|n
+  ask "$1" "$2"
+  case $REPLY in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+# --- Configuration editing -----------------------------------------------------
+# Every change is made on a copy, checked with `quikcast --check`, and only then
+# swapped in. The previous file is kept as quikcast.toml.bak.
+
+need_conf() { [ -f "$CONF" ] || die "no configuration at $CONF. Run: qc setup"; }
+
+# Value of a top-level string key (only lines before the first [table]).
+conf_get() {
+  rd "$CONF" | awk '/^\[/{exit} {print}' | sed -n "s/^$1 *= *\"\([^\"]*\)\".*/\1/p" | head -n 1
+}
+
+# Set a top-level key in a local file: replace it, or add it above the first table.
+set_top() { # file key quoted-value
+  awk -v k="$2" -v v="$3" '
+    BEGIN { done = 0; intable = 0 }
+    /^\[/ { if (!done) { print k " = " v; done = 1 } intable = 1 }
+    !intable && $0 ~ "^" k " *=" { if (!done) { print k " = " v; done = 1 } next }
+    { print }
+    END { if (!done) print k " = " v }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+drop_tls() { awk '/^\[tls\]/{skip=1; next} /^\[/{skip=0} !skip{print}' "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+
+add_tls() {
+  printf '\n[tls]\ncert_file = "secrets/tls/fullchain.pem"\nkey_file = "secrets/tls/privkey.pem"\n' >> "$1"
+}
+
+# apply_conf LOCALFILE: returns 1 (and changes nothing) when the result is invalid.
+apply_conf() {
+  if rd "$CONF" | cmp -s - "$1"; then say "No change to $CONF."; return 0; fi
+  cf cp -p "$CONF" "$CONF.bak"
+  cf cp -p "$CONF" "$CONF.new"
+  cf sh -c "cat '$1' > '$CONF.new'"
+  if cf "$BIN" --config "$CONF.new" --check >"$TMPD/check.log" 2>&1; then
+    cf mv -f "$CONF.new" "$CONF"
+    say "Updated $CONF (previous version kept as $CONF.bak)."
+    return 0
+  fi
+  cat "$TMPD/check.log" >&2
+  cf rm -f "$CONF.new"
+  say "The new configuration did not pass --check, so nothing was changed." >&2
+  return 1
+}
+
+is_loopback() { case $1 in 127.*|localhost:*|\[::1\]:*|'') return 0 ;; *) return 1 ;; esac; }
+
+# Offer to apply a change that needs a restart.
+after_restart_change() {
+  if [ "$1" = 1 ]; then sudo_if_needed systemctl restart "$SERVICE"; say "Restarted $SERVICE."
+  elif svc_active; then hint "Apply it with: qc restart (this disconnects listeners)."
+  fi
+}
+
+# Owner options so the quikcast user can read files we create.
+own_opts() { if id quikcast >/dev/null 2>&1; then printf '%s' "-o quikcast -g quikcast"; fi; }
+
+put_secret() { # SRC DST
+  # shellcheck disable=SC2046
+  cf install -d -m 700 $(own_opts) "$(dirname "$2")"
+  # shellcheck disable=SC2046
+  cf install -m 600 $(own_opts) "$1" "$2"
+}
+
+# --- Commands -------------------------------------------------------------------
 
 usage() {
   cat <<'EOF'
-qc: install, update and run Quikcast
+qc: install, set up, update and run Quikcast
+
+Setup
+  qc setup                                  Guided setup: service, address, HTTPS.
+  qc listen [ADDR] [--restart]              Show or set the public address (0.0.0.0:8000).
+  qc tls                                    Show HTTPS status.
+  qc tls --domain NAME [--email ADDR]       HTTPS with a free Let's Encrypt certificate.
+  qc tls --cert FILE --key FILE             HTTPS with your own certificate.
+  qc tls off                                Serve plain HTTP again.
+  qc password [reset]                       Show or replace the encoder password.
+  qc config                                 Edit the configuration safely.
+  qc doctor                                 Check the install and explain what is wrong.
 
 Updating
   qc update [--version X.Y.Z] [--restart]   Install the latest (or a chosen) version.
   qc rollback [--restart]                   Go back to the previous version.
   qc version                                Show installed and latest versions.
 
-Running (needs the systemd service: install with --service)
+Running (needs the systemd service)
   qc status | start | stop | restart        Control the service.
   qc reload                                 Apply config changes without dropping listeners.
   qc logs [-f]                              Show the service log.
 
 Other
-  qc check [CONFIG]                         Validate a configuration (default /etc/quikcast/quikcast.toml).
+  qc check [CONFIG]                         Validate a configuration.
   qc uninstall [--purge]                    Remove Quikcast. --purge also removes /etc/quikcast.
   qc help                                   Show this help.
+
+Changing the address or turning HTTPS on or off needs a restart (add --restart,
+or run qc restart). Everything else applies with qc reload.
 EOF
 }
 
@@ -101,15 +212,279 @@ cmd_rollback() {
   fs mv -f "$LIB_DIR/quikcast.rollback-from" "$LIB_DIR/quikcast.prev"
   say "Rolled back from ${cur:-?} to $(installed_version). Run qc rollback again to switch back."
   if [ "$restart" = 1 ]; then sudo_if_needed systemctl restart "$SERVICE"; say "Restarted $SERVICE."
-  elif has_service && systemctl is-active --quiet "$SERVICE" 2>/dev/null; then say "Apply it with: qc restart"; fi
+  elif svc_active; then say "Apply it with: qc restart"; fi
 }
-
-need_service() { has_service || die "the quikcast service is not installed. Install with: curl -fsSL $BASE_URL/install.sh | sh -s -- --service"; }
 
 cmd_check() {
   cfg=${1:-$CONF}
   [ -f "$cfg" ] || die "no configuration at $cfg"
   "$BIN" --config "$cfg" --check
+}
+
+cmd_listen() {
+  addr=; restart=0
+  for a in "$@"; do
+    case $a in --restart) restart=1 ;; -*) die "unknown option: $a" ;; *) addr=$a ;; esac
+  done
+  need_conf
+  if [ -z "$addr" ]; then
+    say "listen:       $(conf_get listen)"
+    say "admin_listen: $(conf_get admin_listen) (health, metrics, management; keep it private)"
+    return 0
+  fi
+  port=${addr##*:}
+  case $addr in *:*) ;; *) die "the address must look like 0.0.0.0:8000" ;; esac
+  case $port in ''|*[!0-9]*) die "the address must look like 0.0.0.0:8000" ;; esac
+  rd "$CONF" > "$TMPD/c.toml"
+  set_top "$TMPD/c.toml" listen "\"$addr\""
+  apply_conf "$TMPD/c.toml" || exit 1
+  if is_loopback "$addr"; then
+    say "Quikcast now accepts connections from this machine only."
+  else
+    say "Quikcast will listen on $addr. Open TCP port $port in your firewall and in your hosting provider's network panel."
+  fi
+  if [ "$port" -lt 1024 ] && has_service && ! grep -q CAP_NET_BIND_SERVICE "$UNIT" 2>/dev/null; then
+    say "Note: ports below 1024 need the service to be allowed to bind them. Run: curl -fsSL $BASE_URL/install.sh | sh -s -- --service"
+  fi
+  after_restart_change "$restart"
+}
+
+tls_status() {
+  need_conf
+  if rd "$CONF" | grep -q '^\[tls\]'; then
+    say "HTTPS: on (listen $(conf_get listen))"
+    crt=$CONF_DIR/secrets/tls/fullchain.pem
+    if command -v openssl >/dev/null 2>&1 && [ -r "$crt" ]; then
+      say "Certificate: $(openssl x509 -enddate -noout -in "$crt" | sed 's/^notAfter=/expires /')"
+    fi
+  else
+    say "HTTPS: off. Enable it with: qc tls --domain NAME   or   qc tls --cert FILE --key FILE"
+  fi
+}
+
+cmd_tls() {
+  domain=; email=; cert=; key=; restart=0; off=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      off) off=1; shift ;;
+      --domain) [ $# -ge 2 ] || die "--domain needs a value"; domain=$2; shift 2 ;;
+      --email) [ $# -ge 2 ] || die "--email needs a value"; email=$2; shift 2 ;;
+      --cert) [ $# -ge 2 ] || die "--cert needs a value"; cert=$2; shift 2 ;;
+      --key) [ $# -ge 2 ] || die "--key needs a value"; key=$2; shift 2 ;;
+      --restart) restart=1; shift ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  if [ "$off" = 0 ] && [ -z "$domain$cert$key" ]; then tls_status; return 0; fi
+  need_conf
+  if [ "$off" = 1 ]; then
+    rd "$CONF" > "$TMPD/c.toml"
+    drop_tls "$TMPD/c.toml"
+    apply_conf "$TMPD/c.toml" || exit 1
+    say "HTTPS is off. Listeners and encoders must use http:// again."
+    after_restart_change "$restart"
+    return 0
+  fi
+  [ -z "$domain" ] || [ -z "$cert$key" ] || die "use either --domain or --cert/--key, not both."
+  if [ -n "$domain" ]; then
+    case $domain in *[!A-Za-z0-9.-]*|.*|*.) die "--domain must be a host name such as radio.example.com." ;; esac
+    command -v certbot >/dev/null 2>&1 || die "--domain needs certbot (for example: apt install certbot). Or use --cert and --key."
+    say "Requesting a certificate for $domain (DNS must point here and port 80 must be free)..."
+    if [ -n "$email" ]; then set -- -m "$email"; else set -- --register-unsafely-without-email; fi
+    sudo_if_needed certbot certonly --standalone -d "$domain" --non-interactive --agree-tos "$@" \
+      || die "certbot could not get a certificate. Check DNS and that port 80 is reachable, then try again."
+    cert=/etc/letsencrypt/live/$domain/fullchain.pem
+    key=/etc/letsencrypt/live/$domain/privkey.pem
+    # Copy renewed certificates where the quikcast user can read them, then reload.
+    sudo_if_needed mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+    sudo_if_needed sh -c "cat > /etc/letsencrypt/renewal-hooks/deploy/quikcast.sh" <<EOF
+#!/bin/sh
+# quikcast-qc
+[ "\$RENEWED_LINEAGE" = "/etc/letsencrypt/live/$domain" ] || exit 0
+install -m 600 $(own_opts) "\$RENEWED_LINEAGE/fullchain.pem" "$CONF_DIR/secrets/tls/fullchain.pem"
+install -m 600 $(own_opts) "\$RENEWED_LINEAGE/privkey.pem" "$CONF_DIR/secrets/tls/privkey.pem"
+systemctl reload quikcast || true
+EOF
+    sudo_if_needed chmod 755 /etc/letsencrypt/renewal-hooks/deploy/quikcast.sh
+  fi
+  [ -n "$cert" ] && [ -n "$key" ] || die "--cert and --key go together."
+  [ -r "$cert" ] || sudo_if_needed test -r "$cert" || die "cannot read $cert"
+  [ -r "$key" ] || sudo_if_needed test -r "$key" || die "cannot read $key"
+  put_secret "$cert" "$CONF_DIR/secrets/tls/fullchain.pem"
+  put_secret "$key" "$CONF_DIR/secrets/tls/privkey.pem"
+  rd "$CONF" > "$TMPD/c.toml"
+  drop_tls "$TMPD/c.toml"
+  add_tls "$TMPD/c.toml"
+  cur=$(conf_get listen)
+  if is_loopback "$cur"; then set_top "$TMPD/c.toml" listen '"0.0.0.0:443"'; fi
+  apply_conf "$TMPD/c.toml" || exit 1
+  say "HTTPS is on. Listeners and encoders must use https:// (and TLS) now."
+  if is_loopback "$cur"; then say "Listening on 0.0.0.0:443. Open TCP port 443 in your firewall and your hosting provider's network panel."; fi
+  after_restart_change "$restart"
+}
+
+cmd_password() {
+  need_conf
+  rel=$(rd "$CONF" | sed -n 's/^secret_file *= *"\([^"]*\)".*/\1/p' | head -n 1)
+  rel=${rel:-secrets/radio-source}
+  case $rel in /*) file=$rel ;; *) file=$CONF_DIR/$rel ;; esac
+  mount=$(rd "$CONF" | sed -n 's/^path *= *"\([^"]*\)".*/\1/p' | head -n 1)
+  user=$(rd "$CONF" | sed -n 's/^username *= *"\([^"]*\)".*/\1/p' | head -n 1)
+  if [ "${1:-}" = reset ]; then
+    yn "Replace the encoder password for ${mount:-the first mount}? Connected encoders will be refused. [y/N]" n || { say "Nothing changed."; return 0; }
+    umask 077
+    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TMPD/pw"
+    put_secret "$TMPD/pw" "$file"
+    say "New password written to $file."
+    if svc_active; then sudo_if_needed systemctl reload "$SERVICE"; say "Reloaded. Update your encoder with the new password."; fi
+  elif [ -n "${1:-}" ]; then die "usage: qc password [reset]"; fi
+  say "Mount:    ${mount:-?}"
+  say "Username: ${user:-source}"
+  say "Password: $(rd "$file")"
+}
+
+cmd_config() {
+  need_conf
+  ed=${VISUAL:-${EDITOR:-}}
+  if [ -z "$ed" ]; then if command -v nano >/dev/null 2>&1; then ed=nano; else ed=vi; fi; fi
+  rd "$CONF" > "$TMPD/edit.toml"
+  cp "$TMPD/edit.toml" "$TMPD/orig.toml"
+  while :; do
+    # shellcheck disable=SC2086
+    $ed "$TMPD/edit.toml"
+    if cmp -s "$TMPD/edit.toml" "$TMPD/orig.toml"; then say "No changes."; return 0; fi
+    if apply_conf "$TMPD/edit.toml"; then break; fi
+    yn "Edit again? [Y/n]" y || { say "Discarded your changes."; return 0; }
+  done
+  if svc_active; then
+    if yn "Reload the service now? [Y/n] (a changed address or HTTPS needs qc restart instead)" y; then
+      sudo_if_needed systemctl reload "$SERVICE"; say "Reload sent. Check qc logs for the result."
+    fi
+  fi
+}
+
+cmd_doctor() {
+  fails=0
+  ok() { say "  ok    $*"; }
+  warn() { say "  warn  $*"; }
+  bad() { say "  FAIL  $*"; fails=$((fails + 1)); }
+  say "Quikcast check"
+  v=$(installed_version)
+  if [ -n "$v" ]; then ok "quikcast $v at $BIN"; else bad "quikcast is not installed at $BIN"; fi
+  if [ ! -f "$CONF" ]; then bad "no configuration at $CONF (run qc setup)"; else
+    if "$BIN" --config "$CONF" --check >"$TMPD/d.log" 2>&1 || sudo_check_ok; then ok "configuration is valid"
+    else bad "configuration did not pass --check:"; sed 's/^/          /' "$TMPD/d.log"; fi
+  fi
+  if has_service; then
+    if svc_active; then ok "service is running"; else bad "service is not running (qc start, then qc logs)"; fi
+    if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then ok "starts on boot"; else warn "does not start on boot (sudo systemctl enable quikcast)"; fi
+  else
+    warn "no systemd service installed (qc setup sets one up)"
+  fi
+  if [ -f "$CONF" ]; then
+    addr=$(conf_get listen); addr=${addr:-127.0.0.1:8000}
+    port=${addr##*:}
+    if rd "$CONF" | grep -q '^\[tls\]'; then scheme=https; ok "HTTPS is on"; else scheme=http; fi
+    if is_loopback "$addr"; then
+      warn "listening on $addr: only this machine can connect. For everyone: qc listen 0.0.0.0:$port"
+    else
+      ok "listening on $addr"
+    fi
+    if command -v ss >/dev/null 2>&1; then
+      if ss -ltn 2>/dev/null | grep -q ":$port "; then ok "port $port is open on this machine"
+      else warn "nothing is listening on port $port"; fi
+    fi
+    if command -v curl >/dev/null 2>&1; then
+      code=$(curl -sk -o /dev/null -m 5 -w '%{http_code}' "$scheme://127.0.0.1:$port/" 2>/dev/null || true)
+      case $code in 000|'') warn "no answer from $scheme://127.0.0.1:$port/ on this machine" ;; *) ok "$scheme://127.0.0.1:$port/ answers (HTTP $code; 404 is normal without a mount path)" ;; esac
+    fi
+    if rd "$CONF" | grep -q '^\[tls\]' && command -v openssl >/dev/null 2>&1 && [ -r "$CONF_DIR/secrets/tls/fullchain.pem" ]; then
+      if openssl x509 -checkend 1209600 -noout -in "$CONF_DIR/secrets/tls/fullchain.pem" >/dev/null 2>&1; then ok "certificate is valid for more than 14 days"
+      else warn "certificate expires within 14 days (or already has)"; fi
+    fi
+    if ! is_loopback "$addr"; then
+      fw=0
+      if [ "$(id -u)" -eq 0 ]; then
+        if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then fw=1; warn "ufw is active: allow the port with  ufw allow $port/tcp"; fi
+        if command -v iptables >/dev/null 2>&1 && iptables -S INPUT 2>/dev/null | grep -q -- '-P INPUT \(DROP\|REJECT\)'; then fw=1; warn "iptables drops incoming traffic by default: allow TCP $port"; fi
+        if command -v nft >/dev/null 2>&1 && nft list ruleset 2>/dev/null | grep -q 'policy drop'; then fw=1; warn "nftables drops incoming traffic by default: allow TCP $port"; fi
+      fi
+      if [ "$fw" = 0 ]; then
+        warn "if outside machines cannot connect, open TCP $port at your hosting provider (security group / cloud firewall)"
+      fi
+    fi
+  fi
+  [ "$fails" -eq 0 ] || return 1
+}
+
+# Config check as root, for when the secrets are not readable by this user.
+sudo_check_ok() { sudo_if_needed "$BIN" --config "$CONF" --check >"$TMPD/d.log" 2>&1; }
+
+cmd_setup() {
+  have_tty || die "qc setup needs an interactive terminal. Use qc listen / qc tls instead."
+  say "Quikcast setup"
+  say ""
+  if ! has_service; then
+    if yn "Install Quikcast as a systemd service that starts on boot? [Y/n]" y; then
+      fetch "$BASE_URL/install.sh" | sh -s -- --prefix "$BIN_DIR" --service
+      has_service || die "the service could not be installed."
+    else
+      say "Without the service you run quikcast yourself: quikcast --config $CONF"
+      [ -f "$CONF" ] || return 0
+    fi
+  fi
+  need_conf
+  QUIET=1
+  cur=$(conf_get listen)
+  tls_on=0; rd "$CONF" | grep -q '^\[tls\]' && tls_on=1
+  say ""
+  say "Now: listening on ${cur:-127.0.0.1:8000}$([ "$tls_on" = 1 ] && printf ' with HTTPS')."
+  say "Who should be able to reach your stream?"
+  say "  1) Only this machine (you put a proxy such as nginx in front)"
+  say "  2) Everyone, plain HTTP on a port you choose (default 8000)"
+  say "  3) Everyone, HTTPS with a free Let's Encrypt certificate for my domain"
+  say "  4) Everyone, HTTPS with my own certificate"
+  say "  5) Keep the current settings"
+  if is_loopback "$cur"; then def=2; else def=5; fi
+  ask "Choose 1-5 [$def]:" "$def"
+  changed=0; domain=
+  case $REPLY in
+    1) [ "$tls_on" = 0 ] || cmd_tls off; cmd_listen 127.0.0.1:8000; changed=1 ;;
+    2) ask "Port [8000]:" 8000
+       [ "$tls_on" = 0 ] || cmd_tls off
+       cmd_listen "0.0.0.0:$REPLY"; changed=1 ;;
+    3) ask "Domain name (DNS must already point at this server):" ""
+       [ -n "$REPLY" ] || die "a domain is needed."
+       domain=$REPLY
+       ask "Email for Let's Encrypt notices (optional):" ""
+       if [ -n "$REPLY" ]; then cmd_tls --domain "$domain" --email "$REPLY"; else cmd_tls --domain "$domain"; fi
+       ask "Port [443]:" 443; cmd_listen "0.0.0.0:$REPLY"; changed=1 ;;
+    4) ask "Path to the certificate (PEM, full chain):" ""; c=$REPLY
+       ask "Path to the private key (PEM):" ""; k=$REPLY
+       cmd_tls --cert "$c" --key "$k"
+       ask "Port [443]:" 443; cmd_listen "0.0.0.0:$REPLY"; changed=1 ;;
+    5) ;;
+    *) die "please choose 1 to 5." ;;
+  esac
+  if svc_active; then
+    if [ "$changed" = 1 ] && yn "Restart the service now to apply this? It disconnects current listeners. [Y/n]" y; then
+      sudo_if_needed systemctl restart "$SERVICE"
+    fi
+  elif yn "Start the service now? [Y/n]" y; then
+    sudo_if_needed systemctl enable --now "$SERVICE" >/dev/null 2>&1 || sudo_if_needed systemctl start "$SERVICE"
+  fi
+  QUIET=0
+  say ""
+  addr=$(conf_get listen); addr=${addr:-127.0.0.1:8000}
+  rd "$CONF" | grep -q '^\[tls\]' && scheme=https || scheme=http
+  host=${domain:-<your-server>}
+  mount=$(rd "$CONF" | sed -n 's/^path *= *"\([^"]*\)".*/\1/p' | head -n 1)
+  port=${addr##*:}
+  case "$scheme:$port" in https:443|http:80) p= ;; *) p=:$port ;; esac
+  say "Listeners:  $scheme://$host$p${mount:-/radio.mp3}"
+  say "Encoders:   same host and port, username and password from: qc password"
+  say ""
+  cmd_doctor || true
 }
 
 cmd_uninstall() {
@@ -126,18 +501,27 @@ cmd_uninstall() {
   fs rm -rf "$LIB_DIR"
   fs rm -f "$BIN"
   if [ "$purge" = 1 ]; then
-    sudo_if_needed rm -rf /etc/quikcast
-    say "Removed /etc/quikcast (configuration and passwords)."
+    sudo_if_needed rm -rf "$CONF_DIR"
+    say "Removed $CONF_DIR (configuration and passwords)."
   else
-    say "Kept /etc/quikcast. Use --purge to remove the configuration and passwords."
+    say "Kept $CONF_DIR. Use --purge to remove the configuration and passwords."
   fi
   fs rm -f "$SELF"
   say "Quikcast removed."
 }
 
+# One handle on the terminal for all prompts (empty input when there is none).
+if have_tty; then exec 3<"$TTY"; else exec 3</dev/null; fi
+
 [ $# -ge 1 ] || { usage; exit 0; }
 cmd=$1; shift
 case $cmd in
+  setup) cmd_setup ;;
+  listen) cmd_listen "$@" ;;
+  tls) cmd_tls "$@" ;;
+  password) cmd_password "$@" ;;
+  config) cmd_config ;;
+  doctor) cmd_doctor ;;
   update|upgrade) cmd_update "$@" ;;
   rollback) cmd_rollback "$@" ;;
   version|-v|--version) cmd_version ;;
