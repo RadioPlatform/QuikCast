@@ -140,43 +140,19 @@ curl -i -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 
 **Example response: 200 OK**
 
+The body is the full `ServerInfo` from [`GET /api/server`](#get-api-server). Only these fields differ:
+
 ```json
 {
-  "name": "Quikcast",
-  "version": "0.1.0",
-  "started_at": 1791460800000,
-  "uptime_ms": 60000,
-  "config_generation": 1,
-  "config_committed_at": 1791460800000,
   "state": "draining",
   "drain_started_at": 1791460860000,
-  "drain_age_ms": 0,
-  "capabilities": [
-    "mp3",
-    "aac-adts",
-    "ogg-vorbis",
-    "ogg-opus",
-    "ogg-flac",
-    "flac",
-    "icy",
-    "management",
-    "continuous-relays",
-    "hls-mpeg-ts",
-    "hls-mpeg-ts-aac",
-    "hls-packed-aac",
-    "hls-packed-mp3",
-    "hls-fmp4-aac",
-    "hls-fmp4-flac"
-  ],
-  "limits": {
-    "max_connections": 256,
-    "max_listeners": 128,
-    "max_handshakes": 32
-  }
+  "drain_age_ms": 0
 }
 ```
 
 Use this only when you intend to drain the server. To verify the resulting state, repeat GET `/api/server`; repeated drain requests retain the original `drain_started_at`.
+
+Drain observability uses the existing `ready` gauge (0 during drain), `/api/server` state/start/age, a fixed `drain_rejections_total` Prometheus counter, and `/api/stats.drain_rejections`. Rejected source/listener/HLS producer requests also increment existing admission rejection accounting. Health and inspection polls do not. A structured log records the first transition only; repeated POSTs do not restart its clock or restore acceptance.
 
 
 ### GET /api/stats
@@ -250,6 +226,8 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 ### GET /api/mounts
 
 No parameters. 200 returns an array of `MountInfo`, sorted lexicographically by canonical path. Startup restricts configuration to at most 64 mounts, so this list is bounded.
+
+Continuous mount inspection includes a boolean `dynamic`: configured mounts report `false`; ephemeral source-created mounts report `true`. Dynamic mounts participate in the existing mount, source and listener inspection/disconnect endpoints and disappear after their source and listeners close. Credentials are never included.
 
 **Example request**
 
@@ -900,10 +878,8 @@ A direct peer matched to the enabled `cloudflare` provider may supply one plain 
 
 For a trusted peer, accept exactly one header, at most 1024 bytes, containing at most 16 comma-separated plain IP addresses. Starting from the socket peer, walk right to left while the current hop is trusted; the first untrusted hop becomes the client address. Never skip past that untrusted hop to an attacker-supplied leftmost address. If all hops are trusted, the leftmost address is selected. Empty, malformed, oversized, overlong-chain, duplicate, port-bearing, or non-IP entries invalidate the whole header and fall back to the socket peer. No RFC Forwarded, X-Real-IP, or PROXY protocol is interpreted.
 
-The proxy must append the actual upstream address or replace untrusted incoming forwarding headers, and trusted CIDRs must correspond only to infrastructure you control. This identity is for operational inspection; it does not change authentication or admission policy.
+How to configure your proxy safely is covered in [HTTPS and proxies](/guide/https-and-proxies#real-listener-addresses). This identity is for operational inspection; it does not change authentication or admission policy.
 
-
-Drain observability uses the existing `ready` gauge (0 during drain), `/api/server` state/start/age, a fixed `drain_rejections_total` Prometheus counter, and `/api/stats.drain_rejections`. Rejected source/listener/HLS producer requests also increment existing admission rejection accounting. Health and inspection polls do not. A structured log records the first transition only; repeated POSTs do not restart its clock or restore acceptance.
 
 ## Continuous relay operations
 
@@ -1141,5 +1117,3 @@ Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `
 See [signed expiring listener URLs](/guide/signed-urls) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.
 
 See [Operational stats and observability](/reference/metrics) for additive fields, exact byte semantics, reason enums and the complete metric inventory.
-
-Continuous mount inspection includes a boolean `dynamic`: configured mounts report `false`; ephemeral source-created mounts report `true`. Dynamic mounts participate in the existing mount, source and listener inspection/disconnect endpoints and disappear after their source and listeners close. Credentials are never included.
