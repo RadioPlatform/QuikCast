@@ -101,6 +101,41 @@ add_tls() {
   printf '\n[tls]\ncert_file = "secrets/tls/fullchain.pem"\nkey_file = "secrets/tls/privkey.pem"\n' >> "$1"
 }
 
+# Value of a string/boolean key inside [TABLE].
+table_get() { # table key
+  rd "$CONF" | awk -v t="$1" -v k="$2" '
+    /^\[/ { intable = ($0 ~ "^\\[" t "\\]"); next }
+    intable && $0 ~ "^" k " *= *" { sub("^" k " *= *\"?", ""); sub("\"? *(#.*)?$", ""); print; exit }'
+}
+
+# The console table is [console] (or [ui], the same thing; a file uses one spelling).
+ui_table() { if rd "$CONF" | grep -q '^\[ui\]'; then printf ui; else printf console; fi; }
+
+has_table() { rd "$CONF" | grep -q "^\\[$1\\]"; }
+
+# Set KEY inside [TABLE] in a local file (the table is added when missing).
+set_table_key() { # file table key value
+  awk -v t="$2" -v k="$3" -v v="$4" '
+    function flush() { while (nb > 0) { print ""; nb-- } }
+    BEGIN { intable = 0; seen = 0; done = 0; nb = 0 }
+    /^[ \t]*$/ { nb++; next }
+    /^\[/ {
+      if (intable && !done) { print k " = " v; done = 1 }
+      flush(); intable = ($0 ~ "^\\[" t "\\]"); if (intable) seen = 1; print; next }
+    intable && !done && $0 ~ "^" k " *=" { flush(); print k " = " v; done = 1; next }
+    { flush(); print }
+    END { if (intable && !done) print k " = " v; flush(); if (!seen) { print ""; print "[" t "]"; print k " = " v } }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+del_table_key() { # file table key
+  awk -v t="$2" -v k="$3" '
+    /^\[/ { intable = ($0 ~ "^\\[" t "\\]") }
+    intable && $0 ~ "^" k " *=" { next }
+    { print }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+gen_pw() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
 # apply_conf LOCALFILE: returns 1 (and changes nothing) when the result is invalid.
 apply_conf() {
   if rd "$CONF" | cmp -s - "$1"; then say "No change to $CONF."; return 0; fi
@@ -151,7 +186,8 @@ Setup
                                             HTTPS with one free Let's Encrypt certificate for all names.
   qc tls --cert FILE --key FILE             HTTPS with your own certificate.
   qc tls off                                Serve plain HTTP again.
-  qc password [reset]                       Show or replace the encoder password.
+  qc console [on [--status-page] | off]     The web dashboard: show, enable or disable it.
+  qc password [reset encoder|console|all]   Show or replace the encoder and console passwords.
   qc config                                 Edit the configuration safely.
   qc doctor                                 Check the install and explain what is wrong.
 
@@ -265,7 +301,7 @@ tls_status() {
 }
 
 cmd_tls() {
-  domains=; email=; cert=; key=; restart=0; off=0
+  domains=; first=; email=; cert=; key=; restart=0; off=0
   while [ $# -gt 0 ]; do
     case $1 in
       off) off=1; shift ;;
@@ -282,6 +318,10 @@ cmd_tls() {
   if [ "$off" = 1 ]; then
     rd "$CONF" > "$TMPD/c.toml"
     drop_tls "$TMPD/c.toml"
+    if has_table "$(ui_table)"; then
+      set_table_key "$TMPD/c.toml" "$(ui_table)" secure_cookie false
+      del_table_key "$TMPD/c.toml" "$(ui_table)" public_url
+    fi
     apply_conf "$TMPD/c.toml" || exit 1
     say "HTTPS is off. Listeners and encoders must use http:// again."
     after_restart_change "$restart"
@@ -324,6 +364,10 @@ EOF
   rd "$CONF" > "$TMPD/c.toml"
   drop_tls "$TMPD/c.toml"
   add_tls "$TMPD/c.toml"
+  if has_table "$(ui_table)"; then
+    set_table_key "$TMPD/c.toml" "$(ui_table)" secure_cookie true
+    [ -z "$first" ] || set_table_key "$TMPD/c.toml" "$(ui_table)" public_url "\"https://$first\""
+  fi
   cur=$(conf_get listen)
   if is_loopback "$cur"; then set_top "$TMPD/c.toml" listen '"0.0.0.0:443"'; fi
   apply_conf "$TMPD/c.toml" || exit 1
@@ -332,24 +376,111 @@ EOF
   after_restart_change "$restart"
 }
 
+secret_path() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$CONF_DIR" "$1" ;; esac; }
+enc_file() {
+  rel=$(rd "$CONF" | sed -n 's/^secret_file *= *"\([^"]*\)".*/\1/p' | head -n 1)
+  secret_path "${rel:-secrets/radio-source}"
+}
+console_file() {
+  rel=$(table_get "$(ui_table)" password_file); [ -n "$rel" ] || return 1
+  secret_path "$rel"
+}
+
 cmd_password() {
   need_conf
-  rel=$(rd "$CONF" | sed -n 's/^secret_file *= *"\([^"]*\)".*/\1/p' | head -n 1)
-  rel=${rel:-secrets/radio-source}
-  case $rel in /*) file=$rel ;; *) file=$CONF_DIR/$rel ;; esac
+  action=show; target=
+  for a in "$@"; do
+    case $a in
+      reset) action=reset ;;
+      encoder|console|all) target=$a ;;
+      *) die "usage: qc password [reset encoder|console|all]" ;;
+    esac
+  done
   mount=$(rd "$CONF" | sed -n 's/^path *= *"\([^"]*\)".*/\1/p' | head -n 1)
   user=$(rd "$CONF" | sed -n 's/^username *= *"\([^"]*\)".*/\1/p' | head -n 1)
-  if [ "${1:-}" = reset ]; then
-    yn "Replace the encoder password for ${mount:-the first mount}? Connected encoders will be refused. [y/N]" n || { say "Nothing changed."; return 0; }
+  if [ "$action" = reset ]; then
+    [ -n "$target" ] || die "say which one: qc password reset encoder | console | all"
+    note=
+    case $target in encoder) note="Connected encoders will be refused." ;; console) note="Console sign-ins end." ;; all) note="Encoders will be refused and console sign-ins end." ;; esac
+    yn "Replace the $target password? $note [y/N]" n || { say "Nothing changed."; return 0; }
     umask 077
-    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TMPD/pw"
-    put_secret "$TMPD/pw" "$file"
-    say "New password written to $file."
-    if svc_active; then sudo_if_needed systemctl reload "$SERVICE"; say "Reloaded. Update your encoder with the new password."; fi
-  elif [ -n "${1:-}" ]; then die "usage: qc password [reset]"; fi
-  say "Mount:    ${mount:-?}"
-  say "Username: ${user:-source}"
-  say "Password: $(rd "$file")"
+    if [ "$target" = encoder ] || [ "$target" = all ]; then
+      gen_pw > "$TMPD/pw"; put_secret "$TMPD/pw" "$(enc_file)"; say "New encoder password written."
+    fi
+    if [ "$target" = console ] || [ "$target" = all ]; then
+      cf_file=$(console_file) || die "the operator console is not enabled (qc console on)."
+      gen_pw > "$TMPD/pw"; put_secret "$TMPD/pw" "$cf_file"; say "New console password written."
+    fi
+    if svc_active; then sudo_if_needed systemctl reload "$SERVICE"; say "Reloaded. Update your encoder or sign in again with the new password."; fi
+  fi
+  say "Encoder    mount ${mount:-?}   user ${user:-source}   password $(rd "$(enc_file)")"
+  if cf_file=$(console_file 2>/dev/null); then
+    say "Console    user $(table_get "$(ui_table)" username)   password $(rd "$cf_file")"
+  fi
+}
+
+# --- Operator console ------------------------------------------------------------
+
+console_urls() {
+  cmode=$(table_get "$(ui_table)" mode); cmode=${cmode:-private}
+  say "  on this machine:  http://127.0.0.1:${ADMIN_PORT:-9090}/console"
+  addr=$(conf_get listen); addr=${addr:-127.0.0.1:8000}
+  if ! is_loopback "$addr"; then
+    has_table tls && sc=https || sc=http
+    cp=${addr##*:}
+    case "$sc:$cp" in https:443|http:80) cp= ;; *) cp=:$cp ;; esac
+    say "  from the internet: $sc://<your-server>$cp/console"
+  fi
+  say "  from your own computer without opening a port:  ssh -L 9090:127.0.0.1:${ADMIN_PORT:-9090} <you>@<your-server>  then  http://127.0.0.1:9090/console"
+  [ "$cmode" = private ] || say "  public status page at /"
+}
+
+cmd_console() {
+  need_conf
+  sub=${1:-status}; shift || true
+  case $sub in
+    status)
+      if [ "$(table_get "$(ui_table)" enabled)" = true ]; then
+        say "Operator console: on (mode $(table_get "$(ui_table)" mode), user $(table_get "$(ui_table)" username))"
+        ADMIN_PORT=$(conf_get admin_listen); ADMIN_PORT=${ADMIN_PORT##*:}
+        console_urls
+        say "Password: qc password"
+      else
+        say "Operator console: off. Turn it on with: qc console on"
+      fi ;;
+    on)
+      page=0
+      for a in "$@"; do case $a in --status-page) page=1 ;; *) die "unknown option: $a" ;; esac; done
+      rd "$CONF" > "$TMPD/c.toml"
+      set_table_key "$TMPD/c.toml" "$(ui_table)" enabled true
+      set_table_key "$TMPD/c.toml" "$(ui_table)" mode "\"$([ "$page" = 1 ] && printf both || printf private)\""
+      [ -n "$(table_get "$(ui_table)" username)" ] || set_table_key "$TMPD/c.toml" "$(ui_table)" username '"admin"'
+      if [ -z "$(table_get "$(ui_table)" password_file)" ]; then
+        set_table_key "$TMPD/c.toml" "$(ui_table)" password_file '"secrets/ui-password"'
+        pwf=$(secret_path secrets/ui-password)
+      else pwf=$(console_file); fi
+      if ! { [ -r "$pwf" ] || sudo_if_needed test -r "$pwf"; }; then
+        ( umask 077; gen_pw > "$TMPD/pw" ); put_secret "$TMPD/pw" "$pwf"
+      fi
+      if has_table tls; then set_table_key "$TMPD/c.toml" "$(ui_table)" secure_cookie true; else set_table_key "$TMPD/c.toml" "$(ui_table)" secure_cookie false; fi
+      if [ "$page" = 1 ]; then
+        m=$(rd "$CONF" | sed -n 's/^path *= *"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -z "$m" ] || set_table_key "$TMPD/c.toml" "$(ui_table)" public_mounts "[\"$m\"]"
+      fi
+      apply_conf "$TMPD/c.toml" || exit 1
+      say "Operator console is on."
+      ADMIN_PORT=$(conf_get admin_listen); ADMIN_PORT=${ADMIN_PORT##*:}
+      console_urls
+      say "Sign-in details: qc password"
+      if svc_active; then hint "Apply it with: qc reload"; fi ;;
+    off)
+      rd "$CONF" > "$TMPD/c.toml"
+      set_table_key "$TMPD/c.toml" "$(ui_table)" enabled false
+      apply_conf "$TMPD/c.toml" || exit 1
+      say "Operator console is off."
+      if svc_active; then hint "Apply it with: qc reload"; fi ;;
+    *) die "usage: qc console [on [--status-page] | off]" ;;
+  esac
 }
 
 cmd_config() {
@@ -410,6 +541,14 @@ cmd_doctor() {
     if rd "$CONF" | grep -q '^\[tls\]' && command -v openssl >/dev/null 2>&1 && [ -r "$CONF_DIR/secrets/tls/fullchain.pem" ]; then
       if openssl x509 -checkend 1209600 -noout -in "$CONF_DIR/secrets/tls/fullchain.pem" >/dev/null 2>&1; then ok "certificate is valid for more than 14 days"
       else warn "certificate expires within 14 days (or already has)"; fi
+    fi
+    if [ "$(table_get "$(ui_table)" enabled)" = true ]; then
+      ok "operator console is on (qc console)"
+      if ! is_loopback "$addr" && ! has_table tls; then
+        warn "the console is reachable over plain HTTP, so its password travels unencrypted. Use HTTPS (qc tls) or only the private address"
+      fi
+    else
+      warn "the operator console is off (qc console on)"
     fi
     if ! is_loopback "$addr"; then
       fw=0
@@ -477,9 +616,19 @@ cmd_setup() {
     5) ;;
     *) die "please choose 1 to 5." ;;
   esac
+  cchanged=0
+  if [ "$(table_get "$(ui_table)" enabled)" != true ]; then
+    say ""
+    if yn "Turn on the operator console (web dashboard: sources, listeners, test player)? [Y/n]" y; then
+      if yn "Also publish a small public status page at /? [y/N]" n; then cmd_console on --status-page; else cmd_console on; fi
+      cchanged=1
+    fi
+  fi
   if svc_active; then
     if [ "$changed" = 1 ] && yn "Restart the service now to apply this? It disconnects current listeners. [Y/n]" y; then
       sudo_if_needed systemctl restart "$SERVICE"
+    elif [ "$cchanged" = 1 ] && yn "Reload the service now to apply the console? [Y/n]" y; then
+      sudo_if_needed systemctl reload "$SERVICE"
     fi
   elif yn "Start the service now? [Y/n]" y; then
     sudo_if_needed systemctl enable --now "$SERVICE" >/dev/null 2>&1 || sudo_if_needed systemctl start "$SERVICE"
@@ -494,6 +643,7 @@ cmd_setup() {
   case "$scheme:$port" in https:443|http:80) p= ;; *) p=:$port ;; esac
   say "Listeners:  $scheme://$host$p${mount:-/radio.mp3}"
   say "Encoders:   same host and port, username and password from: qc password"
+  if [ "$(table_get "$(ui_table)" enabled)" = true ]; then say "Console:    $scheme://$host$p/console (sign-in details: qc password; more: qc console)"; fi
   say ""
   cmd_doctor || true
 }
@@ -531,6 +681,7 @@ case $cmd in
   listen) cmd_listen "$@" ;;
   tls) cmd_tls "$@" ;;
   password) cmd_password "$@" ;;
+  console) cmd_console "$@" ;;
   config) cmd_config ;;
   doctor) cmd_doctor ;;
   update|upgrade) cmd_update "$@" ;;

@@ -1,101 +1,21 @@
-# Quikcast example configuration. Copy beside a secrets/ directory.
-# Secret and list file paths resolve relative to this file.
-# Validate without starting: quikcast --config quikcast.toml --check
-#
-# SIGHUP applies policy, proxy, fallback, credential, relay and HLS CORS changes
-# atomically; a failed reload keeps the active configuration. Bindings, the mount
-# list, enabling TLS and all [limits] need a restart. Certificate files reload.
-# Every option is explained in docs/reference/configuration.md.
+# Quikcast starter configuration.
+# Secret file paths are relative to this file. Check it without starting:
+#   quikcast --config quikcast.toml --check
 
+# Where listeners and encoders connect. Use "0.0.0.0:8000" to accept outside connections
+# (or run: qc listen 0.0.0.0:8000). For HTTPS see: qc tls --domain radio.example.com
 listen = "127.0.0.1:8000"
-admin_listen = "127.0.0.1:9090" # Loopback unless [management] allow_remote = true: health, metrics, management.
-log_filter = "quikcast=info"
 
+# Health, metrics and the management API. Keep this private.
+admin_listen = "127.0.0.1:9090"
+
+# One stream. Encoders connect to /radio.mp3 with this username and password.
 [[mounts]]
 path = "/radio.mp3"
 username = "source"
-secret_file = "secrets/radio-source" # 16-512 byte high-entropy machine credential.
-# fallback = "/backup" # Must also be a configured mount; chains of up to eight.
-# listener_limit = 1000 # Omit to inherit limits.listeners_per_mount; 0 = unlimited.
-# [mounts.source_access] # IP-only encoder restriction; credentials still apply.
-# ip_allow = ["127.0.0.1", "::1"]
-# ip_deny_file = "lists/blocked.txt"
+secret_file = "secrets/radio-source"
 
-# --- Optional features (all disabled when omitted) -------------------------
-
-# Native HTTPS on the public listener. Skip when a proxy terminates TLS.
-# [tls]
-# cert_file = "secrets/tls/fullchain.pem"
-# key_file = "secrets/tls/privkey.pem"
-
-# Real client addresses behind infrastructure you control.
-# [trusted_proxies]
-# ips = ["10.0.0.0/8"]
-# providers = ["cloudflare"] # Direct Cloudflare peers.
-# proxy_protocol = true # Peers above must send PROXY protocol v1/v2 first.
-
-# Native management API (fail-closed without this secret).
-# [management]
-# token_file = "secrets/management-token"
-# allow_remote = true            # restart; lets admin_listen bind non-loopback (token >= 32 bytes,
-# allowed_ips = ["203.0.113.10"] # optional peer allow-list; add tls = true with [tls], or use a TLS proxy/VPN)
-
-# Embedded operator console.
-# [ui]
-# enabled = true
-# mode = "private" # "public": sanitized status page at /; "both": that plus the console at /console.
-# username = "admin"
-# password_file = "secrets/ui-password"
-# secure_cookie = true # Required behind HTTPS in production.
-# session_duration = 3600 # seconds a console sign-in lasts
-# public_mounts = ["/radio.mp3"]
-# public_url = "https://radio.example.com" # used for the console's copy-URL and test-play links
-
-# Listener restrictions; see the listener-access operator guide.
-# [access]
-# ip_deny = ["203.0.113.0/24"]
-# ip_deny_file = "lists/blocked.txt" # One IP/CIDR per line, # comments; up to 10000 rules.
-# user_agent_deny = ["exact:blocked-client"]
-# countries_allow = ["GH", "NG"] # Uses the embedded country database unless geoip_database is set.
-
-# Continuous relay: pulls an upstream into a configured mount (that mount is
-# then owned by the relay, not an encoder).
-# [[relays]]
-# mount = "/radio.mp3"
-# username = "remote-user" # Default credentials for upstreams below with none of their own.
-# secret_file = "secrets/upstream-password"
-# upstreams = [ # 1-8, tried in order; backups are sticky.
-#   { url = "https://primary.example/live" },
-#   { url = "https://backup.example/live", username = "other", secret_file = "secrets/backup-password" },
-# ]
-# max_redirects = 0 # 0: a 3xx fails the attempt; 1-8 follows, credentials never cross origins.
-# An upstream may also be an audio-only HLS playlist (.m3u8); see hls_variant in the reference.
-# Also available: connect_timeout_ms, header_timeout_ms, audio_timeout_ms,
-# initial_backoff_ms, max_backoff_ms, stable_connection_ms, jitter_percent, enabled.
-# (Single `url = "..."` or `urls = [...]` are still accepted instead of upstreams.)
-
-# Dynamic continuous sources.
-# [sources]
-# allow_dynamic_mounts = true
-# username = "source"
-# secret_file = "secrets/dynamic-source"
-
-# Independent MPEG-TS HLS ingest/serving. Use a DIFFERENT secret from sources.
-# [hls]
-# username = "hls"
-# secret_file = "secrets/hls-ingest"
-# cors_origin = "https://player.example" # Omit to disable CORS.
-# directory = "/var/lib/radio/hls"       # Serve HLS files written by another program.
-# directory_session_timeout_secs = 30    # Listener sessions in GET /api/hls/STREAM/listeners.
-
-# Capacity limits. These are the defaults; uncomment only what you change.
-# [limits]
-# max_connections = 12000
-# max_listeners = 10000
-# listeners_per_mount = 10000
-# retained_audio_budget = 2147483648 # Bytes of retained audio across all mounts.
-# ring_bytes = 4194304
-# header_timeout_ms = 5000
-# source_timeout_ms = 10000
-# write_timeout_ms = 10000
-# shutdown_timeout_ms = 10000
+# Everything else is optional and off until you add it: HTTPS, fallback streams,
+# relays, access limits, the operator console, the management API and HLS.
+# Every option, commented and ready to copy: config/quikcast.reference.toml in the
+# repository, or https://quikcastdocs.streamafrica.net/reference/configuration

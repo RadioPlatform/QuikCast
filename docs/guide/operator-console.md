@@ -1,8 +1,10 @@
 # Operator console
 
-A web console for watching your station and taking quick actions. It is built into the program, so turning it on is a config change. It is off by default.
+A web console for watching your station and taking quick actions. It is built into the program, so turning it on is a config change. It is off by default, except when you installed with the [install script](/guide/installation), which turns it on and generates the password.
 
 ## Turn it on
+
+With the install script, run `qc console on` (and `qc password` to see the sign-in). `qc console on --status-page` also publishes the small public status page. By hand, write this:
 
 ```toml
 [ui]

@@ -262,6 +262,22 @@ if [ "$WITH_SERVICE" = 1 ]; then
       as_root sh -c "printf '%s\n' '[[mounts]]' 'path = \"/radio.mp3\"' 'secret_file = \"secrets/radio-source\"' > '$CONF_DIR/quikcast.toml'"
     fi
     NEW_CONFIG=1
+    # The operator console is on from the start: a dashboard for sources and listeners.
+    # Its sign-in password is generated below; secure_cookie turns on with HTTPS (qc tls).
+    as_root sh -c "cat >> '$CONF_DIR/quikcast.toml'" <<'EOF'
+
+# Operator console (web dashboard). Sign in as admin with the password from: qc password
+# secure_cookie follows HTTPS: qc tls switches it to true.
+[console]
+enabled = true
+mode = "private"
+username = "admin"
+password_file = "secrets/ui-password"
+secure_cookie = false
+EOF
+    if [ ! -f "$CONF_DIR/secrets/ui-password" ]; then
+      as_root sh -c "umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > '$CONF_DIR/secrets/ui-password'"
+    fi
   else
     NEW_CONFIG=0
     say "Kept your existing $CONF_DIR/quikcast.toml."
@@ -330,7 +346,11 @@ EOF
     cat "$TMP/check.log" >&2
     say "The configuration did not pass --check, so the service was not started. Fix $CONF_DIR/quikcast.toml, then run: sudo systemctl enable --now quikcast"
   fi
-  say "Encoder password: $CONF_DIR/secrets/radio-source"
+  if [ "${NEW_CONFIG:-0}" = 1 ] && grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then
+    say ""
+    as_root "$PREFIX/qc" console || true
+  fi
+  say "Show the encoder and console passwords with: qc password"
 fi
 
 if [ "$RESTART" = 1 ]; then

@@ -21,7 +21,7 @@ curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh -s -- --se
 
 On a first install from a terminal, the script offers to run `qc setup`, a guided setup that asks who should reach your stream and sets up HTTPS if you want it. Scripts and CI never get a prompt.
 
-That creates a `quikcast` system user, a starter configuration in `/etc/quikcast/quikcast.toml` with a generated encoder password in `/etc/quikcast/secrets/radio-source`, and a systemd service, then starts it. An existing configuration is never overwritten. The server listens on `127.0.0.1:8000` until you change `listen`.
+That creates a `quikcast` system user, a starter configuration in `/etc/quikcast/quikcast.toml` with the [operator console](/guide/operator-console) already on, generated passwords for encoders and for the console in `/etc/quikcast/secrets/`, and a systemd service, then starts it. Show the passwords with `qc password`. An existing configuration is never overwritten. The server listens on `127.0.0.1:8000` until you change `listen`.
 
 | Option | What it does |
 |---|---|
@@ -51,11 +51,12 @@ Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. T
 | `qc tls --domain NAME [--domain NAME2]` | HTTPS on port 443 with one free Let's Encrypt certificate covering every name (needs `certbot`). Renewals are copied in and reloaded automatically. |
 | `qc tls --cert FILE --key FILE` | HTTPS with your own certificate. |
 | `qc tls off` | Serve plain HTTP again. |
-| `qc password [reset]` | Show or replace the encoder password. |
+| `qc console [on \| off]` | Show, enable or disable the web dashboard. `on --status-page` also publishes a small public status page. |
+| `qc password [reset encoder\|console\|all]` | Show or replace the encoder and console passwords. |
 | `qc config` | Edit the configuration; it is checked before it is saved. |
 | `qc doctor` | Check the install and explain what is wrong, such as an address that only accepts local connections or a blocked port. |
 
-Quikcast serves a single certificate, so several domains share one certificate that lists all of them. Every name must point at this server, and port 80 must be free while the certificate is requested. Changing the address or turning HTTPS on or off needs a restart: add `--restart` or run `qc restart`. Every change keeps the previous file as `quikcast.toml.bak`.
+Quikcast serves a single certificate, so several domains share one certificate that lists all of them. Every name must point at this server, and port 80 must be free while the certificate is requested. `qc tls` also keeps the console's cookie and public address in step with HTTPS. Changing the address or turning HTTPS on or off needs a restart: add `--restart` or run `qc restart`. Every change keeps the previous file as `quikcast.toml.bak`.
 
 Updating and running:
 
