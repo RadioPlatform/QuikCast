@@ -28,7 +28,7 @@ That creates a `quikcast` system user, a starter configuration in `/etc/quikcast
 | `--version X.Y.Z` | Install a specific version instead of the latest. |
 | `--service` | Set up the systemd service and starter configuration (needs systemd and root). |
 | `--listen ADDR` | Public address for a new configuration, such as `0.0.0.0:8000`. The default only accepts connections from the machine itself. |
-| `--domain NAME` | Serve HTTPS on port 443 with a free Let's Encrypt certificate for `NAME`. Needs `certbot`, DNS pointing at the server and port 80 free. Accepts the Let's Encrypt terms, renews automatically and reloads Quikcast. |
+| `--domain NAME` | Serve HTTPS on port 443 with a free Let's Encrypt certificate. Repeat it, or separate names with commas, for one certificate covering several names. Needs `certbot`, DNS pointing at the server and port 80 free. Accepts the Let's Encrypt terms, renews automatically and reloads Quikcast. |
 | `--email ADDR` | Contact address for Let's Encrypt, with `--domain`. |
 | `--tls-cert FILE`, `--tls-key FILE` | Serve HTTPS on port 443 with your own certificate and key. |
 | `--prefix DIR` | Install into `DIR` instead of `/usr/local/bin`. |
@@ -48,14 +48,14 @@ Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. T
 |---|---|
 | `qc setup` | Guided setup: service, public address and HTTPS. Safe to run again. |
 | `qc listen [ADDR]` | Show or change the public address, such as `0.0.0.0:8000`. |
-| `qc tls --domain NAME` | HTTPS on port 443 with a free Let's Encrypt certificate (needs `certbot`). Renewals are copied in and reloaded automatically. |
+| `qc tls --domain NAME [--domain NAME2]` | HTTPS on port 443 with one free Let's Encrypt certificate covering every name (needs `certbot`). Renewals are copied in and reloaded automatically. |
 | `qc tls --cert FILE --key FILE` | HTTPS with your own certificate. |
 | `qc tls off` | Serve plain HTTP again. |
 | `qc password [reset]` | Show or replace the encoder password. |
 | `qc config` | Edit the configuration; it is checked before it is saved. |
 | `qc doctor` | Check the install and explain what is wrong, such as an address that only accepts local connections or a blocked port. |
 
-Changing the address or turning HTTPS on or off needs a restart: add `--restart` or run `qc restart`. Every change keeps the previous file as `quikcast.toml.bak`.
+Quikcast serves a single certificate, so several domains share one certificate that lists all of them. Every name must point at this server, and port 80 must be free while the certificate is requested. Changing the address or turning HTTPS on or off needs a restart: add `--restart` or run `qc restart`. Every change keeps the previous file as `quikcast.toml.bak`.
 
 Updating and running:
 

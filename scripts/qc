@@ -15,6 +15,7 @@ CONF_DIR=$(dirname "$CONF")
 UNIT=${QUIKCAST_UNIT:-/etc/systemd/system/quikcast.service}
 TTY=${QUIKCAST_TTY:-/dev/tty}
 QUIET=${QC_QUIET:-0}
+LE_DIR=${QUIKCAST_LE_DIR:-/etc/letsencrypt}
 
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
@@ -146,7 +147,8 @@ Setup
   qc setup                                  Guided setup: service, address, HTTPS.
   qc listen [ADDR] [--restart]              Show or set the public address (0.0.0.0:8000).
   qc tls                                    Show HTTPS status.
-  qc tls --domain NAME [--email ADDR]       HTTPS with a free Let's Encrypt certificate.
+  qc tls --domain NAME [--domain NAME2 ...] [--email ADDR]
+                                            HTTPS with one free Let's Encrypt certificate for all names.
   qc tls --cert FILE --key FILE             HTTPS with your own certificate.
   qc tls off                                Serve plain HTTP again.
   qc password [reset]                       Show or replace the encoder password.
@@ -263,11 +265,11 @@ tls_status() {
 }
 
 cmd_tls() {
-  domain=; email=; cert=; key=; restart=0; off=0
+  domains=; email=; cert=; key=; restart=0; off=0
   while [ $# -gt 0 ]; do
     case $1 in
       off) off=1; shift ;;
-      --domain) [ $# -ge 2 ] || die "--domain needs a value"; domain=$2; shift 2 ;;
+      --domain) [ $# -ge 2 ] || die "--domain needs a value"; domains="$domains $(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
       --email) [ $# -ge 2 ] || die "--email needs a value"; email=$2; shift 2 ;;
       --cert) [ $# -ge 2 ] || die "--cert needs a value"; cert=$2; shift 2 ;;
       --key) [ $# -ge 2 ] || die "--key needs a value"; key=$2; shift 2 ;;
@@ -275,7 +277,7 @@ cmd_tls() {
       *) die "unknown option: $1" ;;
     esac
   done
-  if [ "$off" = 0 ] && [ -z "$domain$cert$key" ]; then tls_status; return 0; fi
+  if [ "$off" = 0 ] && [ -z "$domains$cert$key" ]; then tls_status; return 0; fi
   need_conf
   if [ "$off" = 1 ]; then
     rd "$CONF" > "$TMPD/c.toml"
@@ -285,27 +287,34 @@ cmd_tls() {
     after_restart_change "$restart"
     return 0
   fi
-  [ -z "$domain" ] || [ -z "$cert$key" ] || die "use either --domain or --cert/--key, not both."
-  if [ -n "$domain" ]; then
-    case $domain in *[!A-Za-z0-9.-]*|.*|*.) die "--domain must be a host name such as radio.example.com." ;; esac
+  [ -z "$domains" ] || [ -z "$cert$key" ] || die "use either --domain or --cert/--key, not both."
+  if [ -n "$domains" ]; then
+    # One certificate covering every name; the first name is the certificate's name.
+    first=
+    for d in $domains; do
+      case $d in *[!A-Za-z0-9.-]*|.*|*.) die "'$d' is not a host name such as radio.example.com." ;; esac
+      [ -n "$first" ] || first=$d
+    done
     command -v certbot >/dev/null 2>&1 || die "--domain needs certbot (for example: apt install certbot). Or use --cert and --key."
-    say "Requesting a certificate for $domain (DNS must point here and port 80 must be free)..."
-    if [ -n "$email" ]; then set -- -m "$email"; else set -- --register-unsafely-without-email; fi
-    sudo_if_needed certbot certonly --standalone -d "$domain" --non-interactive --agree-tos "$@" \
-      || die "certbot could not get a certificate. Check DNS and that port 80 is reachable, then try again."
-    cert=/etc/letsencrypt/live/$domain/fullchain.pem
-    key=/etc/letsencrypt/live/$domain/privkey.pem
+    say "Requesting one certificate for:$domains (DNS for every name must point here and port 80 must be free)..."
+    set -- certonly --standalone --cert-name "$first" --expand --non-interactive --agree-tos
+    for d in $domains; do set -- "$@" -d "$d"; done
+    if [ -n "$email" ]; then set -- "$@" -m "$email"; else set -- "$@" --register-unsafely-without-email; fi
+    sudo_if_needed certbot "$@" \
+      || die "certbot could not get a certificate. Check DNS for every name and that port 80 is reachable, then try again."
+    cert=$LE_DIR/live/$first/fullchain.pem
+    key=$LE_DIR/live/$first/privkey.pem
     # Copy renewed certificates where the quikcast user can read them, then reload.
-    sudo_if_needed mkdir -p /etc/letsencrypt/renewal-hooks/deploy
-    sudo_if_needed sh -c "cat > /etc/letsencrypt/renewal-hooks/deploy/quikcast.sh" <<EOF
+    sudo_if_needed mkdir -p $LE_DIR/renewal-hooks/deploy
+    sudo_if_needed sh -c "cat > $LE_DIR/renewal-hooks/deploy/quikcast.sh" <<EOF
 #!/bin/sh
 # quikcast-qc
-[ "\$RENEWED_LINEAGE" = "/etc/letsencrypt/live/$domain" ] || exit 0
+[ "\$RENEWED_LINEAGE" = "$LE_DIR/live/$first" ] || exit 0
 install -m 600 $(own_opts) "\$RENEWED_LINEAGE/fullchain.pem" "$CONF_DIR/secrets/tls/fullchain.pem"
 install -m 600 $(own_opts) "\$RENEWED_LINEAGE/privkey.pem" "$CONF_DIR/secrets/tls/privkey.pem"
 systemctl reload quikcast || true
 EOF
-    sudo_if_needed chmod 755 /etc/letsencrypt/renewal-hooks/deploy/quikcast.sh
+    sudo_if_needed chmod 755 $LE_DIR/renewal-hooks/deploy/quikcast.sh
   fi
   [ -n "$cert" ] && [ -n "$key" ] || die "--cert and --key go together."
   [ -r "$cert" ] || sudo_if_needed test -r "$cert" || die "cannot read $cert"
@@ -453,11 +462,13 @@ cmd_setup() {
     2) ask "Port [8000]:" 8000
        [ "$tls_on" = 0 ] || cmd_tls off
        cmd_listen "0.0.0.0:$REPLY"; changed=1 ;;
-    3) ask "Domain name (DNS must already point at this server):" ""
+    3) ask "Domain name(s), separated by spaces (DNS must already point at this server):" ""
        [ -n "$REPLY" ] || die "a domain is needed."
-       domain=$REPLY
+       domain=$(printf '%s' "$REPLY" | tr ',' ' ' | awk '{print $1}')
+       dargs=; for d in $(printf '%s' "$REPLY" | tr ',' ' '); do dargs="$dargs --domain $d"; done
        ask "Email for Let's Encrypt notices (optional):" ""
-       if [ -n "$REPLY" ]; then cmd_tls --domain "$domain" --email "$REPLY"; else cmd_tls --domain "$domain"; fi
+       # shellcheck disable=SC2086
+       if [ -n "$REPLY" ]; then cmd_tls $dargs --email "$REPLY"; else cmd_tls $dargs; fi
        ask "Port [443]:" 443; cmd_listen "0.0.0.0:$REPLY"; changed=1 ;;
     4) ask "Path to the certificate (PEM, full chain):" ""; c=$REPLY
        ask "Path to the private key (PEM):" ""; k=$REPLY

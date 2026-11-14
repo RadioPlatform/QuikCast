@@ -14,8 +14,9 @@
 #   --prefix DIR      Install into DIR instead of /usr/local/bin.
 #   --listen ADDR     Public listen address, such as
 #                     0.0.0.0:8000 (default 127.0.0.1:8000, this machine only).
-#   --domain NAME     Serve HTTPS on port 443 for NAME with a free Let's Encrypt
-#                     certificate (needs certbot, DNS pointing here and port 80 free).
+#   --domain NAME     Serve HTTPS on port 443 with a free Let's Encrypt certificate (needs
+#                     certbot, DNS pointing here and port 80 free). Repeat it, or list
+#                     names with commas, for one certificate covering several names.
 #                     Accepts the Let's Encrypt terms. Implies --service.
 #   --email ADDR      Contact address for Let's Encrypt (with --domain).
 #   --tls-cert FILE --tls-key FILE
@@ -62,8 +63,9 @@ Options:
   --prefix DIR      Install into DIR instead of /usr/local/bin.
   --listen ADDR     Public listen address, such as
                     0.0.0.0:8000 (default 127.0.0.1:8000, this machine only).
-  --domain NAME     Serve HTTPS on port 443 for NAME with a free Let's Encrypt
-                    certificate (needs certbot, DNS pointing here and port 80 free).
+  --domain NAME     Serve HTTPS on port 443 with a free Let's Encrypt certificate (needs
+                    certbot, DNS pointing here and port 80 free). Repeat it, or list
+                    names with commas, for one certificate covering several names.
                     Accepts the Let's Encrypt terms. Implies --service.
   --email ADDR      Contact address for Let's Encrypt (with --domain).
   --tls-cert FILE --tls-key FILE
@@ -86,7 +88,7 @@ while [ $# -gt 0 ]; do
     --service) WITH_SERVICE=1; shift ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift 2 ;;
     --listen) [ $# -ge 2 ] || die "--listen needs a value"; LISTEN=$2; shift 2 ;;
-    --domain) [ $# -ge 2 ] || die "--domain needs a value"; DOMAIN=$2; shift 2 ;;
+    --domain) [ $# -ge 2 ] || die "--domain needs a value"; DOMAIN="$DOMAIN $(printf '%s' "$2" | tr ',' ' ')"; DOMAIN=${DOMAIN# }; shift 2 ;;
     --email) [ $# -ge 2 ] || die "--email needs a value"; EMAIL=$2; shift 2 ;;
     --tls-cert) [ $# -ge 2 ] || die "--tls-cert needs a value"; TLS_CERT=$2; shift 2 ;;
     --tls-key) [ $# -ge 2 ] || die "--tls-key needs a value"; TLS_KEY=$2; shift 2 ;;
@@ -107,7 +109,9 @@ if [ -n "$TLS_CERT$TLS_KEY" ]; then
   [ -r "$TLS_KEY" ] || die "cannot read $TLS_KEY"
 fi
 if [ -n "$DOMAIN" ]; then
-  case $DOMAIN in *[!A-Za-z0-9.-]*|''|.*|*.) die "--domain must be a host name such as radio.example.com." ;; esac
+  for d in $DOMAIN; do
+    case $d in *[!A-Za-z0-9.-]*|.*|*.) die "'$d' is not a host name such as radio.example.com." ;; esac
+  done
   command -v certbot >/dev/null 2>&1 || die "--domain needs certbot (for example: apt install certbot). Or use --tls-cert and --tls-key with your own certificate."
 fi
 if [ -n "$LISTEN" ]; then
@@ -304,8 +308,10 @@ EOF
     grep -q "^$QC_MARK" "$QC" 2>/dev/null || die "--listen, --domain and --tls-* need the qc helper, but $QC is not the Quikcast one."
     if [ -n "$LISTEN" ]; then as_root env QC_QUIET=1 "$QC" listen "$LISTEN" || die "could not set the listen address."; fi
     if [ -n "$DOMAIN" ]; then
-      if [ -n "$EMAIL" ]; then as_root env QC_QUIET=1 "$QC" tls --domain "$DOMAIN" --email "$EMAIL" || die "HTTPS setup failed."
-      else as_root env QC_QUIET=1 "$QC" tls --domain "$DOMAIN" || die "HTTPS setup failed."; fi
+      dargs=; for d in $DOMAIN; do dargs="$dargs --domain $d"; done
+      # shellcheck disable=SC2086
+      if [ -n "$EMAIL" ]; then as_root env QC_QUIET=1 "$QC" tls $dargs --email "$EMAIL" || die "HTTPS setup failed."
+      else as_root env QC_QUIET=1 "$QC" tls $dargs || die "HTTPS setup failed."; fi
     elif [ -n "$TLS_CERT" ]; then
       as_root env QC_QUIET=1 "$QC" tls --cert "$TLS_CERT" --key "$TLS_KEY" || die "HTTPS setup failed."
     fi
