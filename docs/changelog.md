@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each release of Quikcast. Downloads and checksums are on the [releases page](https://github.com/RadioPlatform/QuikCast/releases).
+What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
 ## 0.3.0 (2026-11-13)
 

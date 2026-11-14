@@ -1,0 +1,152 @@
+#!/bin/sh
+# quikcast-qc
+# qc: a small helper for installing, updating and running Quikcast.
+# Installed next to quikcast by install.sh. Run `qc help`.
+set -eu
+
+BASE_URL=${QUIKCAST_BASE_URL:-https://rpstatic.streamafrica.net/quikcast}
+SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+BIN_DIR=$(dirname "$SELF")
+BIN="$BIN_DIR/quikcast"
+LIB_DIR=$(dirname "$BIN_DIR")/lib/quikcast
+SERVICE=quikcast
+CONF=/etc/quikcast/quikcast.toml
+UNIT=/etc/systemd/system/quikcast.service
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'qc: %s\n' "$*" >&2; exit 1; }
+
+sudo_if_needed() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"
+  elif command -v sudo >/dev/null 2>&1; then sudo "$@"
+  else die "root access is needed for: $*"; fi
+}
+
+# File operations need root only when the install directories are not writable by this user.
+fs() {
+  if [ -w "$BIN_DIR" ] && { [ ! -d "$LIB_DIR" ] || [ -w "$LIB_DIR" ]; }; then "$@"; else sudo_if_needed "$@"; fi
+}
+
+fetch() {
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 --connect-timeout 15 "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -q -T 15 -t 3 -O - "$1"
+  else die "curl or wget is required."; fi
+}
+
+installed_version() { "$BIN" --version 2>/dev/null | sed 's/^quikcast //' || true; }
+
+latest_version() {
+  fetch "$BASE_URL/latest/manifest.json" | tr -d '\n' | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p'
+}
+
+has_service() { command -v systemctl >/dev/null 2>&1 && [ -e "$UNIT" ]; }
+
+usage() {
+  cat <<'EOF'
+qc: install, update and run Quikcast
+
+Updating
+  qc update [--version X.Y.Z] [--restart]   Install the latest (or a chosen) version.
+  qc rollback [--restart]                   Go back to the previous version.
+  qc version                                Show installed and latest versions.
+
+Running (needs the systemd service: install with --service)
+  qc status | start | stop | restart        Control the service.
+  qc reload                                 Apply config changes without dropping listeners.
+  qc logs [-f]                              Show the service log.
+
+Other
+  qc check [CONFIG]                         Validate a configuration (default /etc/quikcast/quikcast.toml).
+  qc uninstall [--purge]                    Remove Quikcast. --purge also removes /etc/quikcast.
+  qc help                                   Show this help.
+EOF
+}
+
+cmd_version() {
+  v=$(installed_version)
+  say "installed: ${v:-not found}"
+  l=$(latest_version 2>/dev/null || true)
+  if [ -n "$l" ]; then
+    say "latest:    $l"
+    if [ -n "$v" ] && [ "$v" != "$l" ]; then say "Run: qc update"; fi
+  else
+    say "latest:    (could not check)"
+  fi
+}
+
+cmd_update() {
+  args="--prefix $BIN_DIR"
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --version) [ $# -ge 2 ] || die "--version needs a value"; args="$args --version $2"; shift 2 ;;
+      --restart) args="$args --restart"; shift ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  # The installer owns the download, checksum and swap logic; running the
+  # current one also refreshes qc itself.
+  # shellcheck disable=SC2086
+  fetch "$BASE_URL/install.sh" | sh -s -- $args
+}
+
+cmd_rollback() {
+  restart=0
+  [ "${1:-}" = "--restart" ] && restart=1
+  [ -f "$LIB_DIR/quikcast.prev" ] || die "no previous version is stored."
+  cur=$(installed_version)
+  tmp="$BIN_DIR/.quikcast.rollback"
+  fs cp -p "$BIN" "$LIB_DIR/quikcast.rollback-from"
+  fs cp -p "$LIB_DIR/quikcast.prev" "$tmp"
+  fs mv -f "$tmp" "$BIN"
+  fs mv -f "$LIB_DIR/quikcast.rollback-from" "$LIB_DIR/quikcast.prev"
+  say "Rolled back from ${cur:-?} to $(installed_version). Run qc rollback again to switch back."
+  if [ "$restart" = 1 ]; then sudo_if_needed systemctl restart "$SERVICE"; say "Restarted $SERVICE."
+  elif has_service && systemctl is-active --quiet "$SERVICE" 2>/dev/null; then say "Apply it with: qc restart"; fi
+}
+
+need_service() { has_service || die "the quikcast service is not installed. Install with: curl -fsSL $BASE_URL/install.sh | sh -s -- --service"; }
+
+cmd_check() {
+  cfg=${1:-$CONF}
+  [ -f "$cfg" ] || die "no configuration at $cfg"
+  "$BIN" --config "$cfg" --check
+}
+
+cmd_uninstall() {
+  purge=0
+  [ "${1:-}" = "--purge" ] && purge=1
+  say "This removes Quikcast from $BIN_DIR."
+  if has_service; then
+    sudo_if_needed systemctl disable --now "$SERVICE" 2>/dev/null || true
+    if grep -q '^# quikcast-qc' "$UNIT" 2>/dev/null; then
+      sudo_if_needed rm -f "$UNIT"
+      sudo_if_needed systemctl daemon-reload
+    fi
+  fi
+  fs rm -rf "$LIB_DIR"
+  fs rm -f "$BIN"
+  if [ "$purge" = 1 ]; then
+    sudo_if_needed rm -rf /etc/quikcast
+    say "Removed /etc/quikcast (configuration and passwords)."
+  else
+    say "Kept /etc/quikcast. Use --purge to remove the configuration and passwords."
+  fi
+  fs rm -f "$SELF"
+  say "Quikcast removed."
+}
+
+[ $# -ge 1 ] || { usage; exit 0; }
+cmd=$1; shift
+case $cmd in
+  update|upgrade) cmd_update "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  version|-v|--version) cmd_version ;;
+  status) need_service; systemctl status "$SERVICE" --no-pager ;;
+  start|stop|restart) need_service; sudo_if_needed systemctl "$cmd" "$SERVICE"; say "$cmd: ok" ;;
+  reload) need_service; cmd_check >/dev/null; sudo_if_needed systemctl reload "$SERVICE"; say "Reload sent. Check qc logs for the result." ;;
+  logs) need_service; if [ "${1:-}" = "-f" ]; then journalctl -u "$SERVICE" -f; else journalctl -u "$SERVICE" -n 100 --no-pager; fi ;;
+  check) cmd_check "$@" ;;
+  uninstall) cmd_uninstall "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

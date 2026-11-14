@@ -125,6 +125,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v5
         with:
           pattern: binary-*
@@ -168,6 +172,29 @@ jobs:
           aws s3 cp dist/ "s3://$R2_BUCKET/quikcast/releases/$VERSION/" \
             --recursive --exclude '*' --include '*.tar.gz' --include 'SHA256SUMS' --include 'manifest.json' \
             --endpoint-url "$R2_ENDPOINT"
+      - name: Upload installer and latest pointer to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          sh -n scripts/qc
+          # Pre-releases never become "latest", so the installer keeps serving the last stable build.
+          # This runs after the binaries above are uploaded, so latest never points at a missing file.
+          if [ "$PRERELEASE" != true ]; then
+            aws s3 cp dist/manifest.json "s3://$R2_BUCKET/quikcast/latest/manifest.json" \
+              --content-type application/json --cache-control 'no-cache' --endpoint-url "$R2_ENDPOINT"
+          fi
+          # install.sh and qc live beside the releases and are replaced on every release.
+          for f in install.sh qc; do
+            aws s3 cp "scripts/$f" "s3://$R2_BUCKET/quikcast/$f" \
+              --content-type 'text/plain; charset=utf-8' --cache-control 'no-cache' --endpoint-url "$R2_ENDPOINT"
+          done
       - name: Publish binaries
         env:
           GH_TOKEN: ${{ github.token }}

@@ -16,7 +16,7 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 
 ## Get started
 
-1. Download and extract the archive for your system from [GitHub Releases](https://github.com/RadioPlatform/QuikCast/releases). Binaries are available for Linux. You can also run the [Docker image](docs/guide/installation.md#docker).
+1. Install on Linux with `curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh`. It installs `quikcast` and the `qc` update helper into `/usr/local/bin` (see [Install](docs/guide/installation.md)). You can also run the [Docker image](docs/guide/installation.md#docker).
 2. Create a password file and a three-line `quikcast.toml`:
 
    ```toml
@@ -28,8 +28,8 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 3. Check and start it:
 
    ```sh
-   ./quikcast --config quikcast.toml --check
-   ./quikcast --config quikcast.toml
+   quikcast --config quikcast.toml --check
+   quikcast --config quikcast.toml
    ```
 
 4. Connect an encoder such as BUTT to port `8000`, mount `/radio.mp3`, username `source`, and open `http://localhost:8000/radio.mp3` in a player.

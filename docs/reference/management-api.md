@@ -1085,7 +1085,7 @@ See [the continuous relay contract](/guide/relays) for every snapshot field, ret
 
 Configured continuous mount snapshots include `fallback` (canonical target or null). Listener records add `requested_mount` and `serving_mount`. The existing `mount` field continues to mean the serving mount; listener pagination filters that mount's registry. Active counts and body bytes belong to the serving mount only. `/api/stats` and Prometheus expose the fixed unlabeled `fallback_listener_admissions_total`; `/api/server` includes capability `fallback-mounts`. See [Fallback mounts](/guide/fallback) for routing, metadata and restoration semantics.
 
-## Listener history {#listener-history}
+## Listener history
 
 `GET /api/history` reports volatile listener history for the whole server (including estimated directory HLS listeners); add `mount=/radio.mp3` for one mount (percent-encode nested paths) and `minutes=N` (1–1440, default 60) to limit the per-minute window. History is held in bounded memory, covers the last 24 hours, and resets on restart. A dynamic mount's history ends when the mount is cleaned up; the server-wide view is unaffected.
 

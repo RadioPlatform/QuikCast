@@ -2,19 +2,53 @@
 
 Two ways to get the same single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
 
-## Download a release (recommended)
+## Install script (recommended)
 
-1. Open the [releases page](https://github.com/RadioPlatform/QuikCast/releases) and download the archive for your system. Builds exist for Linux.
-2. Extract it. You get the `quikcast` program and an example configuration in `config/`.
-3. Check that it runs:
+One command installs the `quikcast` program and the `qc` helper into `/usr/local/bin`, so you can run `quikcast` from anywhere:
 
 ```sh
-./quikcast --help
+curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh
+quikcast --version
 ```
 
+The script checks that your system is supported, verifies the download against its published SHA-256 checksum, and refuses to install if it does not match. Run it again at any time to update.
+
+To also run Quikcast as a background service that starts on boot, add `--service`:
+
+```sh
+curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh -s -- --service
+```
+
+That creates a `quikcast` system user, a starter configuration in `/etc/quikcast/quikcast.toml` with a generated encoder password in `/etc/quikcast/secrets/radio-source`, and a systemd service, then starts it. An existing configuration is never overwritten. The server listens on `127.0.0.1:8000` until you change `listen`.
+
+| Option | What it does |
+|---|---|
+| `--version X.Y.Z` | Install a specific version instead of the latest. |
+| `--service` | Set up the systemd service and starter configuration (needs systemd and root). |
+| `--prefix DIR` | Install into `DIR` instead of `/usr/local/bin`. |
+| `--restart` | Restart the service after installing. |
+
 ::: tip Linux requirements
-Linux builds need a distribution with glibc 2.35 or newer, such as Ubuntu 22.04 or later.
+Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. The script needs `curl` (or `wget`) and `tar`, and uses `sudo` when it must write to a protected folder.
 :::
+
+## Keep it up to date with `qc`
+
+`qc` is installed next to `quikcast`:
+
+| Command | What it does |
+|---|---|
+| `qc update` | Install the latest version. Your running station keeps playing until you restart it. |
+| `qc update --restart` | Update and restart the service. |
+| `qc rollback` | Go back to the previous version. |
+| `qc version` | Show the installed and the latest version. |
+| `qc check [CONFIG]` | Validate a configuration (default `/etc/quikcast/quikcast.toml`). |
+| `qc status`, `start`, `stop`, `restart` | Control the service. |
+| `qc reload` | Apply configuration changes without dropping listeners. |
+| `qc logs [-f]` | Show the service log. |
+| `qc uninstall [--purge]` | Remove Quikcast. `--purge` also deletes `/etc/quikcast`. |
+
+An update replaces the program file but does not restart a running server, because a restart disconnects listeners. Apply it with `qc restart` when you are ready, or [drain first](/guide/production#restarting-without-dropping-listeners).
 
 ## Docker
 
