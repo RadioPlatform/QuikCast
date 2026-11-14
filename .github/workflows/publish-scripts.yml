@@ -1,0 +1,51 @@
+name: Publish install scripts
+
+# Updates install.sh and qc on Cloudflare R2 without cutting a release.
+# Runs when either script changes on main, or by hand from the Actions tab.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/install.sh
+      - scripts/qc
+      - .github/workflows/publish-scripts.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Share the release lock so a script upload never interleaves with a release upload.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Upload to R2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Check syntax
+        run: |
+          set -eu
+          sh -n scripts/install.sh
+          sh -n scripts/qc
+          grep -q '^# quikcast-qc' scripts/qc
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          for f in install.sh qc; do
+            aws s3 cp "scripts/$f" "s3://$R2_BUCKET/quikcast/$f" \
+              --content-type 'text/plain; charset=utf-8' --cache-control 'no-cache' --endpoint-url "$R2_ENDPOINT"
+          done
