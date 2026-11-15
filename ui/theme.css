@@ -494,10 +494,32 @@ html[data-theme="dark"] {
     color: var(--danger-fg);
     background: var(--bad-bg);
   }
+  /* Indeterminate progress bar shown until the first server state arrives. */
   .loading {
-    padding: 64px 0;
-    color: var(--muted);
-    font-size: 13px;
+    position: relative;
+    width: min(320px, 100%);
+    height: 4px;
+    margin: 64px 0;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--line-strong);
+  }
+  .loading-bar {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 40%;
+    border-radius: inherit;
+    background: var(--signal);
+    animation: loading-slide 1.2s ease-in-out infinite;
+  }
+  @keyframes loading-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
   }
   /* ---- status ---- */
   .service-status {
@@ -1595,6 +1617,11 @@ html[data-theme="dark"] {
   }
   .public-header .theme-select .select {
     width: 120px;
+  }
+  .public-header .select-trigger,
+  .public-header .select-option,
+  .public-header .select-option[aria-selected="true"] {
+    color: var(--ink);
   }
   .sr-only {
     position: absolute;

@@ -184,7 +184,13 @@
         </header>
         <div id="error" role="alert"></div>
         <div id="content" aria-live="off" aria-busy="true">
-          <p class="loading" role="status">Loading server state…</p>
+          <div
+            class="loading"
+            role="progressbar"
+            aria-label="Loading server state"
+          >
+            <span class="loading-bar"></span>
+          </div>
         </div>
       </main>
       <div
