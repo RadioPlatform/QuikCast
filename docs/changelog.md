@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Next release
+
+- **The public status page shows every mount by default, including encoder-created ones.** `[ui] public_mounts` now accepts `["*"]`, and when it is left out a `mode` of `"public"` or `"both"` behaves the same way, so streams that encoders create with `allow_dynamic_mounts` appear on the page while they are live. Before, only mounts named in `public_mounts` were shown and encoder-created mounts could not be named at all. A list of paths still limits the page, and `public_mounts = []` shows nothing. With `mode = "private"` nothing is shown unless you write `public_mounts` down. **If you run a public page with `public_mounts` omitted, it now lists all of your mounts; add `public_mounts = []` or a list to keep the old behaviour.**
+
 ## 0.3.0 (2026-11-13)
 
 - **HE-AAC and HE-AACv2 are accepted.** HLS ingest takes `mp4a.40.5` and `mp4a.40.29` as well as `mp4a.40.2`, including fragmented MP4 whose sample entry shows the doubled SBR output rate, and HLS relays unwrap fragmented MP4 that declares HE-AAC or HE-AACv2. Encoder sources sending ADTS already passed through; the docs now say so. Checked with FDK-AAC streams.

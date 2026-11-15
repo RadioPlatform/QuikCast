@@ -305,7 +305,7 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
         let server = Server::new(config(UiConfig {
             enabled,
             mode: UiMode::Public,
-            public_mounts: vec!["/radio".into()],
+            public_mounts: Some(vec!["/radio".into()]),
             ..UiConfig::default()
         }))?
         .bind()
@@ -435,7 +435,7 @@ async fn both_mode_serves_the_status_page_and_the_console_together() -> Result {
         mode: UiMode::Both,
         username: "admin".into(),
         password_file: Some(file.0.clone()),
-        public_mounts: vec!["/radio".into()],
+        public_mounts: Some(vec!["/radio".into()]),
         ..UiConfig::default()
     }))?
     .bind()

@@ -38,7 +38,7 @@ log_filter = "quikcast=info"
 # mode = "private"
 # username = "admin"
 # password_file = "secrets/ui-password"
-# public_mounts = ["/radio.mp3"]
+# public_mounts = ["*"]  # omit: every mount on a public page; or list configured paths
 
 [[mounts]]
 path = "/radio.mp3"

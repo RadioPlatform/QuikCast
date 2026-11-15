@@ -876,8 +876,10 @@ pub struct UiConfig {
     pub secure_cookie: bool,
     /// Seconds a console sign-in stays valid, measured from login.
     pub session_duration: u64,
-    /// Explicit disclosure consent for mount identifiers on the public status page.
-    pub public_mounts: Vec<String>,
+    /// Mounts the public status page may disclose: a list of configured mount paths, or
+    /// `["*"]` for every mount including encoder-created ones. When omitted, a mode with a
+    /// public page shows every mount and `private` shows none.
+    pub public_mounts: Option<Vec<String>>,
     /// Externally visible address of the streaming listener (for example
     /// `https://radio.example.com`), used for the console's copy and play links.
     pub public_url: Option<String>,
@@ -910,7 +912,7 @@ impl Default for UiConfig {
             password_file: None,
             secure_cookie: true,
             session_duration: 3600,
-            public_mounts: Vec::new(),
+            public_mounts: None,
             public_url: None,
         }
     }

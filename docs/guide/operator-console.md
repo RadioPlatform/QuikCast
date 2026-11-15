@@ -90,12 +90,11 @@ A small "is the station live?" page anyone can see, served at `/`:
 [ui]
 enabled = true
 mode = "public"
-public_mounts = ["/radio.mp3"]
 ```
 
 ![The public status page: each stream with its codec, bitrate and listeners, and a play button](/images/public-status.png)
 
-It lists only the mounts in `public_mounts`, so list only what you are happy to disclose. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening. An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
+It lists every mount by default, including streams that encoders create on the fly with [dynamic mounts](/reference/configuration#allow-dynamic-mounts). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening. An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
 Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from [`public_url`](/reference/configuration#public-url) when set.
 
@@ -111,7 +110,6 @@ enabled = true
 mode = "both"
 username = "admin"
 password_file = "secrets/ui-password"
-public_mounts = ["/radio.mp3"]
 ```
 
 The console used to be at `/ui`. That address, and everything under it, now redirects to `/console`, so old bookmarks and widgets keep working.

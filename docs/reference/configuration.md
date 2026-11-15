@@ -322,9 +322,15 @@ public_url = "https://radio.example.com"
 
 ### `public_mounts`
 
-> **Type** `array of strings` · **Default** `[]` · **Applies** reload
+> **Type** `array of strings` · **Default** every mount when `mode` is `"public"` or `"both"`, none when `"private"` · **Applies** reload
 
-The mount names the public status page may show. Each entry must be a configured mount. Listing a mount is your explicit consent to publish its availability, codec, content type and listener count. Leave the list empty to disclose no mount at all. Listing a mount here does not give anyone access to play it.
+The mounts the public status page may show, and the ones `/console/status` reports without a sign-in. It takes one of three forms:
+
+- **Omitted:** with `mode = "public"` or `"both"`, every mount is shown, including mounts that encoders create on the fly (see [`allow_dynamic_mounts`](#allow-dynamic-mounts)). With `mode = "private"`, none are.
+- **`["*"]`:** every mount, whatever the mode. It must be the only entry.
+- **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
+
+Showing a mount publishes its availability, codec, content type and listener count. It does not give anyone access to play it.
 
 ## `[limits]`
 

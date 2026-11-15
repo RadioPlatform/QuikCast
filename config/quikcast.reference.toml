@@ -65,7 +65,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # password_file = "secrets/ui-password"
 # secure_cookie = true          # keep true behind HTTPS
 # session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
-# public_mounts = ["/radio.mp3"] # mount names a public status page may disclose
+# public_mounts = ["*"]         # status page mounts: omit = all (public/both) or none (private); ["*"] = all incl. dynamic; or a list of configured paths
 # public_url = "https://radio.example.com" # address for the console's copy-URL and test-play links
 
 # ---------------------------------------------------------------------------

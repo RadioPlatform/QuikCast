@@ -126,7 +126,10 @@ pub(crate) struct Console {
     password: [u8; 32],
     secure: bool,
     ttl: Duration,
+    /// Configured mounts named for the public status page.
     public_mounts: Vec<String>,
+    /// Every mount, including encoder-created ones, is shown on the public status page.
+    public_all: bool,
     public_url: Option<String>,
     sessions: Mutex<Sessions>,
     login_throttle: Mutex<LoginThrottle>,
@@ -145,19 +148,29 @@ impl Console {
         if !config.enabled {
             return Ok(None);
         }
-        if config
-            .public_mounts
-            .iter()
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            != config.public_mounts.len()
-            || config.public_mounts.len() > mounts.len()
-            || config.public_mounts.iter().any(|p| !mounts.contains_key(p))
-        {
-            return Err(Error::Configuration(
-                "ui.public_mounts must name existing mounts",
-            ));
-        }
+        let (public_all, public_mounts) = match &config.public_mounts {
+            // Omitted: a mode with a public page shows every mount; private shows none.
+            None => (config.mode.has_public_page(), Vec::new()),
+            Some(list) if list.iter().any(|p| p == "*") => {
+                if list.len() != 1 {
+                    return Err(Error::Configuration(
+                        "ui.public_mounts: \"*\" cannot be combined with other entries",
+                    ));
+                }
+                (true, Vec::new())
+            }
+            Some(list) => {
+                if list.iter().collect::<std::collections::HashSet<_>>().len() != list.len()
+                    || list.len() > mounts.len()
+                    || list.iter().any(|p| !mounts.contains_key(p))
+                {
+                    return Err(Error::Configuration(
+                        "ui.public_mounts must name existing mounts",
+                    ));
+                }
+                (false, list.clone())
+            }
+        };
         if !(MIN_TTL_S..=MAX_TTL_S).contains(&config.session_duration) {
             return Err(Error::Configuration(
                 "ui.session_duration must be between 60 and 2592000 seconds",
@@ -193,7 +206,8 @@ impl Console {
             && bool::from(old.password.ct_eq(&password))
             && old.secure == config.secure_cookie
             && old.ttl == ttl
-            && old.public_mounts == config.public_mounts
+            && old.public_mounts == public_mounts
+            && old.public_all == public_all
             && old.public_url == public_url
         {
             return Ok(Some(old.clone()));
@@ -204,7 +218,8 @@ impl Console {
             password,
             secure: config.secure_cookie,
             ttl,
-            public_mounts: config.public_mounts.clone(),
+            public_mounts,
+            public_all,
             public_url,
             sessions: Mutex::new(Sessions {
                 entries: HashMap::new(),
@@ -420,15 +435,27 @@ fn status(
     config: &crate::reload::Snapshot,
 ) -> Result<Response<HttpBody>, Error> {
     use std::sync::atomic::Ordering::Relaxed;
-    let mut mounts = Vec::new();
-    for path in &ui.public_mounts {
-        let info = runtime
-            .mounts()
-            .get(path)
-            .ok_or(Error::StateUnavailable)?
-            .snapshot()?;
-        mounts.push(PublicMount {
-            mount: path.clone(),
+    let mut infos = Vec::new();
+    if ui.public_all {
+        // Configured and encoder-created mounts alike, in a stable order.
+        for mount in runtime.all_mounts()? {
+            infos.push(mount.snapshot()?);
+        }
+        infos.sort_by(|a, b| a.path.cmp(&b.path));
+    } else {
+        for path in &ui.public_mounts {
+            infos.push(
+                runtime
+                    .mounts()
+                    .get(path)
+                    .ok_or(Error::StateUnavailable)?
+                    .snapshot()?,
+            );
+        }
+    }
+    let mounts = infos
+        .into_iter()
+        .map(|info| PublicMount {
             available: info.source.as_ref().is_some_and(|s| s.state == "streaming"),
             codec: info.source.as_ref().and_then(|s| s.codec),
             content_type: info.source.as_ref().map(|s| s.content_type),
@@ -437,8 +464,9 @@ fn status(
                 .as_ref()
                 .and_then(|s| s.source_metadata.declared_bitrate_kbps),
             listeners: info.active_listeners,
-        });
-    }
+            mount: info.path,
+        })
+        .collect::<Vec<_>>();
     json(&PublicStatus {
         version: env!("CARGO_PKG_VERSION"),
         state: if runtime.shutdown.is_cancelled() {
@@ -822,6 +850,99 @@ mod tests {
         }
         assert_eq!(ui.establish(&head, "")?.status(), StatusCode::NO_CONTENT);
         assert_eq!(ui.sessions.lock().map_err(|_| "lock")?.entries.len(), 1);
+        Ok(())
+    }
+    async fn mount_paths(toml: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let config: Config = toml::from_str(toml)?;
+        let runtime = crate::server::Server::new(config)?.runtime;
+        // A live encoder-created mount next to the configured one.
+        let _lease = runtime.dynamic_mounts.claim(
+            "/guest",
+            crate::protocol::SourceMetadata::default(),
+            &runtime,
+        )?;
+        let config = runtime.config.load_full();
+        let ui = config.ui.as_ref().ok_or("ui")?;
+        let response = status(ui, &runtime, &config)?;
+        let data: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        Ok(data["mounts"]
+            .as_array()
+            .ok_or("mounts")?
+            .iter()
+            .filter_map(|m| m["mount"].as_str().map(str::to_owned))
+            .collect())
+    }
+    const BASE: &str = "[sources]\nallow_dynamic_mounts=true\nsecret='dynamic-secret-0123456789'\n[[mounts]]\npath='/radio'\nsecret='source-secret-0123456789'\n";
+    #[tokio::test]
+    async fn a_public_page_lists_every_mount_by_default_including_encoder_created_ones()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listed = mount_paths(&format!("{BASE}[ui]\nenabled=true\nmode='public'\n")).await?;
+        assert_eq!(listed, ["/guest", "/radio"]);
+        let listed = mount_paths(&format!(
+            "{BASE}[ui]\nenabled=true\nmode='public'\npublic_mounts=['*']\n"
+        ))
+        .await?;
+        assert_eq!(listed, ["/guest", "/radio"]);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn an_explicit_list_or_an_empty_list_limits_the_public_page()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let only = mount_paths(&format!(
+            "{BASE}[ui]\nenabled=true\nmode='public'\npublic_mounts=['/radio']\n"
+        ))
+        .await?;
+        assert_eq!(only, ["/radio"]);
+        let none = mount_paths(&format!(
+            "{BASE}[ui]\nenabled=true\nmode='public'\npublic_mounts=[]\n"
+        ))
+        .await?;
+        assert!(none.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn a_wildcard_stands_alone_and_private_mode_discloses_nothing_by_default()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let wildcard_with_others = UiConfig {
+            enabled: true,
+            mode: UiMode::Public,
+            public_mounts: Some(vec!["*".into(), "/radio".into()]),
+            ..UiConfig::default()
+        };
+        assert!(Console::prepare(&wildcard_with_others, &HashMap::new(), None).is_err());
+        let password =
+            std::env::temp_dir().join(format!("quikcast-ui-default-{}.pw", std::process::id()));
+        std::fs::write(&password, "a-long-unusual-console-password")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600))?;
+        }
+        let private_default = UiConfig {
+            enabled: true,
+            mode: UiMode::Private,
+            username: "admin".into(),
+            password_file: Some(password.clone()),
+            ..UiConfig::default()
+        };
+        // Private mode keeps nothing public unless "*" or a list is written down.
+        assert!(
+            !Console::prepare(&private_default, &HashMap::new(), None)?
+                .ok_or("ui")?
+                .public_all
+        );
+        std::fs::remove_file(&password)?;
+        let public_default = UiConfig {
+            enabled: true,
+            mode: UiMode::Public,
+            ..UiConfig::default()
+        };
+        assert!(
+            Console::prepare(&public_default, &HashMap::new(), None)?
+                .ok_or("ui")?
+                .public_all
+        );
         Ok(())
     }
     #[tokio::test]
