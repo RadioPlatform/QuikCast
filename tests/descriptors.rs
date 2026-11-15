@@ -121,6 +121,9 @@ impl Running {
             "{}",
             String::from_utf8_lossy(&response)
         );
+        // The server sends the 200 first and marks the mount as streaming a moment later, so a
+        // listener connecting straight away can still see "not found". Wait for the mount.
+        until(|| metric(&self.metrics, "active_sources") >= 1).await?;
         Ok(socket)
     }
     async fn listener(&self) -> TestResult<TcpStream> {
@@ -128,7 +131,12 @@ impl Running {
         socket
             .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: x\r\n\r\n")
             .await?;
-        assert!(head(&mut socket).await?.starts_with(b"HTTP/1.0 200"));
+        let response = head(&mut socket).await?;
+        assert!(
+            response.starts_with(b"HTTP/1.0 200"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
         Ok(socket)
     }
     async fn stop(self) -> TestResult {
