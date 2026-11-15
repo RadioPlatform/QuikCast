@@ -42,8 +42,39 @@ EMAIL=
 TLS_CERT=
 TLS_KEY=
 
+# Colours only on a terminal; NO_COLOR=1 turns them off. ASCII symbols outside UTF-8.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+  ESC=$(printf '\033'); R="${ESC}[0m"; B="${ESC}[1m"; D="${ESC}[2m"
+  RED="${ESC}[31m"; GRN="${ESC}[32m"; YLW="${ESC}[33m"; BLU="${ESC}[34m"; CYN="${ESC}[36m"
+else
+  R=; B=; D=; RED=; GRN=; YLW=; BLU=; CYN=
+fi
+case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+  *UTF-8*|*utf-8*|*UTF8*|*utf8*) S_OK='✔'; S_INFO='•'; S_WARN='!' ;;
+  *) S_OK='+'; S_INFO='*'; S_WARN='!' ;;
+esac
 say() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+ok() { printf '  %s%s%s %s\n' "$GRN" "$S_OK" "$R" "$*"; }
+info() { printf '  %s%s%s %s\n' "$CYN" "$S_INFO" "$R" "$*"; }
+warn() { printf '  %s%s%s %s\n' "$YLW$B" "$S_WARN" "$R" "$*"; }
+die() { printf '%serror:%s %s\n' "$RED$B" "$R" "$*" >&2; exit 1; }
+
+banner() {
+  i=0
+  printf '\n'
+  while IFS= read -r l; do
+    case $i in 0|1) col=$BLU$B ;; *) col=$CYN$B ;; esac
+    printf '  %s%s%s\n' "$col" "$l" "$R"
+    i=$((i + 1))
+  done <<'ART'
+  ___          _  _      ____              _
+ / _ \  _   _ (_)| | __ / ___|  __ _  ___ | |_
+| | | || | | || || |/ /| |     / _` |/ __|| __|
+| |_| || |_| || ||   < | |___ | (_| |\__ \| |_
+ \__\_\ \__,_||_||_|\_\ \____| \__,_||___/ \__|
+ART
+  printf '  %sfast, small audio streaming%s\n\n' "$D" "$R"
+}
 
 usage() {
   cat <<'USAGE'
@@ -97,6 +128,8 @@ while [ $# -gt 0 ]; do
     *) die "unknown option: $1 (try --help)" ;;
   esac
 done
+
+banner
 
 # --- Option checks -----------------------------------------------------------
 
@@ -164,7 +197,7 @@ mkdir -p "$PREFIX" 2>/dev/null || true
 if [ "$need_root" = 1 ] && [ "$(id -u)" -ne 0 ]; then
   command -v sudo >/dev/null 2>&1 || die "root access is needed. Run as root, or choose a writable directory with --prefix \$HOME/.local/bin."
   SUDO=sudo
-  say "Administrator access is needed to write to $PREFIX$([ "$WITH_SERVICE" = 1 ] && printf ' and set up the service')."
+  info "Administrator access is needed to write to $PREFIX$([ "$WITH_SERVICE" = 1 ] && printf ' and set up the service')."
 fi
 if [ "$WITH_SERVICE" = 1 ]; then
   command -v systemctl >/dev/null 2>&1 || die "--service needs systemd (systemctl was not found)."
@@ -199,13 +232,13 @@ if [ -x "$PREFIX/quikcast" ]; then
 fi
 
 if [ "$INSTALLED" = "$VERSION" ] && [ "$WITH_SERVICE" = 0 ]; then
-  say "Quikcast $VERSION is already installed."
+  ok "Quikcast $VERSION is already installed."
 else
-  say "Downloading Quikcast $VERSION ($PLATFORM)..."
+  info "Downloading Quikcast $VERSION ($PLATFORM)..."
   fetch "$BASE_URL/releases/$VERSION/$ARCHIVE" "$TMP/$ARCHIVE" || die "download failed."
   ACTUAL=$(sha256 "$TMP/$ARCHIVE")
   [ "$ACTUAL" = "$EXPECTED" ] || die "checksum mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL). Nothing was installed."
-  say "Checksum verified."
+  ok "Checksum verified."
 
   tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
   PKG="$TMP/${ARCHIVE%.tar.gz}"
@@ -225,21 +258,21 @@ else
   if [ -f "$PKG/config/quikcast.example.toml" ]; then
     as_root cp "$PKG/config/quikcast.example.toml" "$LIB_DIR/quikcast.example.toml"
   fi
-  say "Installed quikcast $VERSION to $PREFIX/quikcast"
+  ok "Installed quikcast $VERSION to $PREFIX/quikcast"
 fi
 
 # --- The qc helper -----------------------------------------------------------
 
 QC_MARK="# quikcast-qc"
 if [ -e "$PREFIX/qc" ] && ! grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then
-  say "Skipped qc: $PREFIX/qc exists and is not the Quikcast helper."
+  warn "Skipped qc: $PREFIX/qc exists and is not the Quikcast helper."
 else
   if fetch "$BASE_URL/qc" "$TMP/qc" && grep -q "^$QC_MARK" "$TMP/qc"; then
     as_root install -m 0755 "$TMP/qc" "$PREFIX/.qc.new"
     as_root mv -f "$PREFIX/.qc.new" "$PREFIX/qc"
-    say "Installed qc to $PREFIX/qc"
+    ok "Installed qc to $PREFIX/qc"
   else
-    say "Could not download qc; quikcast itself is installed."
+    warn "Could not download qc; quikcast itself is installed."
   fi
 fi
 
@@ -249,7 +282,7 @@ UNIT=/etc/systemd/system/quikcast.service
 CONF_DIR=/etc/quikcast
 
 if [ "$WITH_SERVICE" = 1 ]; then
-  say "Setting up the quikcast service..."
+  info "Setting up the quikcast service..."
   if ! id quikcast >/dev/null 2>&1; then
     as_root useradd --system --no-create-home --shell /usr/sbin/nologin quikcast
   fi
@@ -280,7 +313,7 @@ EOF
     fi
   else
     NEW_CONFIG=0
-    say "Kept your existing $CONF_DIR/quikcast.toml."
+    info "Kept your existing $CONF_DIR/quikcast.toml."
   fi
   if [ ! -f "$CONF_DIR/secrets/radio-source" ]; then
     # Only the quikcast user (and root) may read the encoder password.
@@ -291,7 +324,7 @@ EOF
   as_root find "$CONF_DIR/secrets" -type f -exec chmod 600 {} +
 
   if [ -e "$UNIT" ] && ! grep -q "^$QC_MARK" "$UNIT" 2>/dev/null; then
-    say "Kept your existing $UNIT."
+    info "Kept your existing $UNIT."
   else
     as_root sh -c "cat > '$UNIT'" <<EOF
 $QC_MARK
@@ -338,38 +371,38 @@ EOF
     as_root systemctl enable quikcast >/dev/null 2>&1 || true
     if [ "${NEW_CONFIG:-0}" = 1 ] || [ -n "$LISTEN$DOMAIN$TLS_CERT" ] || ! as_root systemctl is-active --quiet quikcast; then
       as_root systemctl restart quikcast
-      say "Service started."
+      ok "Service started."
       sleep 1
       if grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then as_root "$PREFIX/qc" doctor || true; fi
     fi
   else
     cat "$TMP/check.log" >&2
-    say "The configuration did not pass --check, so the service was not started. Fix $CONF_DIR/quikcast.toml, then run: sudo systemctl enable --now quikcast"
+    warn "The configuration did not pass --check, so the service was not started. Fix $CONF_DIR/quikcast.toml, then run: sudo systemctl enable --now quikcast"
   fi
   if [ "${NEW_CONFIG:-0}" = 1 ] && grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then
     say ""
     as_root "$PREFIX/qc" console || true
   fi
-  say "Show the encoder and console passwords with: qc password"
+  info "Show the encoder and console passwords with: ${CYN}qc password${R}"
 fi
 
 if [ "$RESTART" = 1 ]; then
   as_root systemctl restart quikcast
-  say "Restarted quikcast."
+  ok "Restarted quikcast."
 elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet quikcast 2>/dev/null && [ "$WITH_SERVICE" = 0 ]; then
-  say "The quikcast service is running the old version. Apply the update with: sudo systemctl restart quikcast (this disconnects listeners)."
+  warn "The quikcast service is running the old version. Apply the update with: sudo systemctl restart quikcast (this disconnects listeners)."
 fi
 
 say ""
-say "Done. Try:  quikcast --version   |   qc help"
+ok "${B}All done.${R} Try:  ${CYN}quikcast --version${R}   ${CYN}qc help${R}   ${CYN}qc menu${R}"
 # A plain first install on a terminal: offer the guided setup. Scripted installs
 # (any option, or no terminal) never prompt.
 if [ "$NARGS" -eq 0 ] && [ -z "$INSTALLED" ] && [ -x "$PREFIX/qc" ] && [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
   say ""
-  printf 'Run the guided setup now (service, address, HTTPS)? [Y/n] ' >&2
+  printf '  %s?%s Run the guided setup now (service, address, HTTPS)? %s(Y/n)%s ' "$CYN$B" "$R" "$D" "$R" >&2
   read -r ans </dev/tty || ans=n
   case ${ans:-y} in
     [Yy]*) "$PREFIX/qc" setup ;;
-    *) say "Run  qc setup  whenever you are ready." ;;
+    *) info "Run  ${CYN}qc setup${R}  whenever you are ready." ;;
   esac
 fi

@@ -51,6 +51,9 @@ Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. T
 | `qc tls --domain NAME [--domain NAME2]` | HTTPS on port 443 with one free Let's Encrypt certificate covering every name (needs `certbot`). Renewals are copied in and reloaded automatically. |
 | `qc tls --cert FILE --key FILE` | HTTPS with your own certificate. |
 | `qc tls off` | Serve plain HTTP again. |
+| `qc menu` | A guided menu for everything below. |
+| `qc info` | One-screen summary of this server. |
+| `qc management [on \| off]` | Set up the management API for panels and scripts. Asks who may connect (this machine, specific IPs, or anyone), whether to use HTTPS, and generates its own token. |
 | `qc console [on \| off]` | Show, enable or disable the web dashboard. `on --status-page` also publishes a small public status page. |
 | `qc password [reset encoder\|console\|all]` | Show or replace the encoder and console passwords. |
 | `qc config` | Edit the configuration; it is checked before it is saved. |
