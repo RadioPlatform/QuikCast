@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build",
+    "build": "node scripts/build-ai-md.mjs && vitepress build",
     "preview": "vitepress preview",
-    "deploy": "vitepress build && wrangler deploy",
-    "preview:worker": "vitepress build && wrangler dev"
+    "deploy": "node scripts/build-ai-md.mjs && vitepress build && wrangler deploy",
+    "preview:worker": "node scripts/build-ai-md.mjs && vitepress build && wrangler dev",
+    "ai": "node scripts/build-ai-md.mjs",
+    "ai:check": "node scripts/build-ai-md.mjs --check"
   },
   "devDependencies": {
     "mermaid": "^11.17.2",

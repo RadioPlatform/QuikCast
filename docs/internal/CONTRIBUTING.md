@@ -32,4 +32,4 @@ Search the docs for the topic first, for example `grep -rn "ICY 200" docs --incl
 
 After editing, run `npm run build` in `docs/`. It fails on dead page links. Section anchors (`#heading`) are not checked, so click through the ones you changed.
 
-`public/ai.md` is a generated copy of these pages and may lag behind.
+`public/ai.md` is generated from these pages by `scripts/build-ai-md.mjs`, and `npm run build` regenerates it. Its hand-written intro is `internal/ai-intro.md`: update it when a core fact changes. A new page must also be added to `PARTS` in the script, or the build stops and says so.
