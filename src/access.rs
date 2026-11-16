@@ -26,8 +26,16 @@ pub struct AccessPolicyConfig {
     pub user_agent_deny: Vec<String>,
     pub countries_allow: Vec<String>,
     pub countries_deny: Vec<String>,
+    /// Autonomous system numbers to admit or refuse. Uses `[access] asn_database`, or the bundled database.
+    pub asns_allow: Vec<u32>,
+    pub asns_deny: Vec<u32>,
+    /// Most simultaneous listeners one address may hold; 0 means no limit.
+    pub listeners_per_ip: usize,
 }
 impl AccessPolicyConfig {
+    fn has_asn_rules(&self) -> bool {
+        !self.asns_allow.is_empty() || !self.asns_deny.is_empty()
+    }
     pub(crate) fn resolve(&mut self, parent: &std::path::Path) {
         for file in [&mut self.ip_allow_file, &mut self.ip_deny_file]
             .into_iter()
@@ -41,6 +49,8 @@ impl AccessPolicyConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct AccessConfig {
     pub geoip_database: Option<PathBuf>,
+    /// MaxMind-format ASN database (for example GeoLite2-ASN) used by `asns_allow` and `asns_deny`.
+    pub asn_database: Option<PathBuf>,
     #[serde(flatten)]
     pub policy: AccessPolicyConfig,
 }
@@ -52,6 +62,9 @@ pub(crate) struct Policy {
     ua_deny: Vec<UaRule>,
     country_allow: Vec<[u8; 2]>,
     country_deny: Vec<[u8; 2]>,
+    asn_allow: Vec<u32>,
+    asn_deny: Vec<u32>,
+    listeners_per_ip: usize,
 }
 #[derive(PartialEq, Eq)]
 enum UaRule {
@@ -78,6 +91,18 @@ pub(crate) enum Denial {
     CountryLookupError,
     UserAgentDenied,
     UserAgentNotAllowed,
+    AsnDenied,
+    AsnNotAllowed,
+    AsnLookupError,
+    /// Refused by a temporary runtime ban rather than by configuration.
+    IpBanned,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asn {
+    Found(u32),
+    Unknown,
+    Local,
+    LookupError,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Country {
@@ -94,6 +119,9 @@ pub(crate) struct PolicyInfo {
     user_agent_deny_rules: usize,
     countries_allow: Vec<String>,
     countries_deny: Vec<String>,
+    asns_allow: Vec<u32>,
+    asns_deny: Vec<u32>,
+    listeners_per_ip: usize,
 }
 fn invalid(field: &str, detail: &str) -> Error {
     Error::AccessConfiguration(format!("{field}: {detail}"))
@@ -129,6 +157,23 @@ impl Policy {
             if values.len() > max {
                 return Err(invalid(&format!("{scope}.{field}"), "list bound exceeded"));
             }
+        }
+        for (field, values) in [("asns_allow", &c.asns_allow), ("asns_deny", &c.asns_deny)] {
+            if values.len() > MAX_RULES {
+                return Err(invalid(&format!("{scope}.{field}"), "list bound exceeded"));
+            }
+            if values.contains(&0) {
+                return Err(invalid(
+                    &format!("{scope}.{field}"),
+                    "AS number 0 is reserved",
+                ));
+            }
+        }
+        if c.listeners_per_ip > 1_000_000 {
+            return Err(invalid(
+                &format!("{scope}.listeners_per_ip"),
+                "must be 0..=1000000",
+            ));
         }
         let uas = |values: &[String], field: &str| {
             unique(values.iter().enumerate().map(|(index, v)| {
@@ -178,7 +223,39 @@ impl Policy {
             ua_deny: uas(&c.user_agent_deny, "user_agent_deny")?,
             country_allow: countries(&c.countries_allow, "countries_allow")?,
             country_deny: countries(&c.countries_deny, "countries_deny")?,
+            asn_allow: unique(c.asns_allow.iter().map(|v| Ok(*v)))?,
+            asn_deny: unique(c.asns_deny.iter().map(|v| Ok(*v)))?,
+            listeners_per_ip: c.listeners_per_ip,
         })
+    }
+    pub(crate) fn listeners_per_ip(&self) -> usize {
+        self.listeners_per_ip
+    }
+    fn needs_asn(&self) -> bool {
+        !self.asn_allow.is_empty() || !self.asn_deny.is_empty()
+    }
+    fn evaluate_asn(&self, lookup: &mut impl FnMut() -> Asn) -> Result<(), Denial> {
+        if !self.needs_asn() {
+            return Ok(());
+        }
+        match lookup() {
+            Asn::Found(number) => {
+                if self.asn_deny.contains(&number) {
+                    return Err(Denial::AsnDenied);
+                }
+                if !self.asn_allow.is_empty() && !self.asn_allow.contains(&number) {
+                    return Err(Denial::AsnNotAllowed);
+                }
+            }
+            // A corrupt database fails closed even for a deny-only policy.
+            Asn::LookupError => return Err(Denial::AsnLookupError),
+            Asn::Unknown | Asn::Local => {
+                if !self.asn_allow.is_empty() {
+                    return Err(Denial::AsnNotAllowed);
+                }
+            }
+        }
+        Ok(())
     }
     pub(crate) fn enabled(&self) -> bool {
         !self.ip_allow.is_empty()
@@ -186,6 +263,7 @@ impl Policy {
             || !self.ua_allow.is_empty()
             || !self.ua_deny.is_empty()
             || self.needs_country()
+            || self.needs_asn()
     }
     fn needs_country(&self) -> bool {
         !self.country_allow.is_empty() || !self.country_deny.is_empty()
@@ -204,6 +282,9 @@ impl Policy {
             user_agent_deny_rules: self.ua_deny.len(),
             countries_allow: codes(&self.country_allow),
             countries_deny: codes(&self.country_deny),
+            asns_allow: self.asn_allow.clone(),
+            asns_deny: self.asn_deny.clone(),
+            listeners_per_ip: self.listeners_per_ip,
         }
     }
     fn evaluate(
@@ -250,6 +331,7 @@ impl Policy {
 }
 type CountryReader = maxminddb::Reader<Vec<u8>>;
 static BUNDLED_READER: OnceLock<Result<Arc<CountryReader>, String>> = OnceLock::new();
+static BUNDLED_ASN_READER: OnceLock<Result<Arc<CountryReader>, String>> = OnceLock::new();
 
 // MaxMind uses country.iso_code; ip-location-db uses country_code, and newer
 // ip-location-db files carry both. Legacy codes are normalized whichever field
@@ -326,6 +408,58 @@ fn validate_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
 pub(crate) struct Access {
     pub(crate) global: Policy,
     reader: Arc<CountryReader>,
+    asn_reader: Option<Arc<CountryReader>>,
+}
+fn read_database(path: &std::path::Path, field: &str) -> Result<Vec<u8>, Error> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+        .map_err(|e| {
+            Error::caused(
+                format!("access.{field}: failed to read {}", path.display()),
+                e,
+            )
+        })?;
+    if bytes.len() > 128 * 1024 * 1024 {
+        return Err(invalid(
+            &format!("access.{field}"),
+            "database exceeds 128 MiB",
+        ));
+    }
+    Ok(bytes)
+}
+fn asn_number(
+    record: &maxminddb::LookupResult<'_, Vec<u8>>,
+) -> Result<Option<u32>, maxminddb::MaxMindDbError> {
+    record.decode_path::<u32>(&maxminddb::path!["autonomous_system_number"])
+}
+fn validate_asn_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
+    let reader = maxminddb::Reader::from_source(bytes)
+        .map_err(|e| Error::caused("invalid MMDB database", e))?;
+    reader
+        .verify()
+        .map_err(|e| Error::caused("invalid MMDB database", e))?;
+    for (index, record) in reader
+        .networks(Default::default())
+        .map_err(|e| Error::caused("invalid MMDB database", e))?
+        .enumerate()
+    {
+        if index >= 2_000_000 {
+            break;
+        }
+        let record = record.map_err(|e| Error::caused("invalid MMDB database", e))?;
+        if asn_number(&record)
+            .map_err(|e| Error::caused("invalid MMDB database", e))?
+            .is_some()
+        {
+            return Ok(reader);
+        }
+    }
+    Err(invalid(
+        "access.asn_database",
+        "database has no autonomous_system_number records",
+    ))
 }
 impl Access {
     pub(crate) fn build(config: &Config) -> Result<Self, Error> {
@@ -366,7 +500,69 @@ impl Access {
                 .map_err(|e| invalid("access.geoip_database", e))?
                 .clone()
         };
-        Ok(Self { global, reader })
+        let wants_asn = config
+            .access
+            .as_ref()
+            .is_some_and(|a| a.policy.has_asn_rules())
+            || config
+                .mounts
+                .iter()
+                .any(|m| m.access.as_ref().is_some_and(|a| a.has_asn_rules()));
+        let asn_path = config.access.as_ref().and_then(|a| a.asn_database.as_ref());
+        let asn_reader = match asn_path {
+            Some(path) => Some(Arc::new(
+                validate_asn_database(read_database(path, "asn_database")?)
+                    .map_err(|e| e.context(format!("access.asn_database: {}", path.display())))?,
+            )),
+            // Without an explicit file, a combined country + ASN `geoip_database`
+            // serves both; otherwise the embedded snapshot is used.
+            None if wants_asn => {
+                let combined = config
+                    .access
+                    .as_ref()
+                    .and_then(|a| a.geoip_database.as_ref())
+                    .and_then(|path| {
+                        read_database(path, "geoip_database")
+                            .and_then(validate_asn_database)
+                            .ok()
+                    });
+                match combined {
+                    Some(reader) => Some(Arc::new(reader)),
+                    None => Some(
+                        BUNDLED_ASN_READER
+                            .get_or_init(|| {
+                                validate_asn_database(
+                                    include_bytes!("../assets/geoip/origin-asn.mmdb").to_vec(),
+                                )
+                                .map(Arc::new)
+                                .map_err(|e| e.to_string())
+                            })
+                            .as_ref()
+                            .map_err(|e| invalid("access.asn_database", e))?
+                            .clone(),
+                    ),
+                }
+            }
+            None => None,
+        };
+        Ok(Self {
+            global,
+            reader,
+            asn_reader,
+        })
+    }
+    fn lookup_asn(&self, ip: IpAddr) -> Asn {
+        let Some(reader) = &self.asn_reader else {
+            return Asn::LookupError;
+        };
+        if local(ip) {
+            return Asn::Local;
+        }
+        match reader.lookup(ip).and_then(|r| asn_number(&r)) {
+            Ok(Some(number)) => Asn::Found(number),
+            Ok(None) => Asn::Unknown,
+            Err(_) => Asn::LookupError,
+        }
     }
     pub(crate) fn geoip_loaded(&self) -> bool {
         true
@@ -411,6 +607,12 @@ impl Access {
         self.global.evaluate(ip, ua, &mut lookup)?;
         if let Some(mount) = mount {
             mount.evaluate(ip, ua, &mut lookup)?;
+        }
+        let mut asn = None;
+        let mut lookup_asn = || *asn.get_or_insert_with(|| self.lookup_asn(ip));
+        self.global.evaluate_asn(&mut lookup_asn)?;
+        if let Some(mount) = mount {
+            mount.evaluate_asn(&mut lookup_asn)?;
         }
         Ok(())
     }
@@ -490,6 +692,7 @@ mod tests {
                 "/fixtures/geoip/GeoIP2-Country-Test.mmdb"
             ))),
             policy: toml::from_str(text)?,
+            ..Default::default()
         };
         Ok(Config {
             access: Some(access),
@@ -1148,6 +1351,165 @@ mod tests {
             .is_err()
         );
         assert!(Access::build(&Config::default())?.geoip_loaded());
+        Ok(())
+    }
+
+    /// A hand-built IPv4-only MMDB: 8.0.0.0/8 is AS64500 and 9.0.0.0/8 is AS64501.
+    fn asn_database() -> Vec<u8> {
+        const NODES: u32 = 8;
+        let record = |value: u32| [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+        let empty = NODES;
+        let mut tree = Vec::new();
+        for node in 0..NODES {
+            // 8 = 00001000 and 9 = 00001001 share their first seven bits, so the path
+            // is a chain of nodes whose off-path side is empty; the last node splits.
+            let (zero, one) = if node < 7 {
+                let next = node + 1;
+                if node < 4 {
+                    (next, empty)
+                } else if node == 4 {
+                    (empty, next)
+                } else {
+                    (next, empty)
+                }
+            } else {
+                (NODES + 16, NODES + 16 + 29)
+            };
+            tree.extend(record(zero));
+            tree.extend(record(one));
+        }
+        let key = b"autonomous_system_number";
+        let entry = |number: u16| {
+            let mut bytes = vec![0xE1, 0x40 | key.len() as u8];
+            bytes.extend(key);
+            bytes.extend([0xC2, (number >> 8) as u8, number as u8]);
+            bytes
+        };
+        let (first, second) = (entry(64500), entry(64501));
+        assert_eq!(first.len(), 29);
+        let string = |text: &str| {
+            let mut bytes = vec![0x40 | text.len() as u8];
+            bytes.extend(text.as_bytes());
+            bytes
+        };
+        let u16v = |v: u16| vec![0xA2, (v >> 8) as u8, v as u8];
+        let u32v = |v: u32| {
+            vec![
+                0xC4,
+                (v >> 24) as u8,
+                (v >> 16) as u8,
+                (v >> 8) as u8,
+                v as u8,
+            ]
+        };
+        let mut meta = vec![0xE9];
+        for (name, value) in [
+            ("binary_format_major_version", u16v(2)),
+            ("binary_format_minor_version", u16v(0)),
+            ("build_epoch", vec![0x08, 0x02, 0, 0, 0, 0, 0, 0, 0, 1]),
+            ("database_type", string("Test-ASN")),
+            (
+                "description",
+                [vec![0xE1], string("en"), string("Test")].concat(),
+            ),
+            ("ip_version", u16v(4)),
+            ("languages", [vec![0x01, 0x04], string("en")].concat()),
+            ("node_count", u32v(NODES)),
+            ("record_size", u16v(24)),
+        ] {
+            meta.extend(string(name));
+            meta.extend(value);
+        }
+        let mut out = tree;
+        out.extend([0; 16]);
+        out.extend(first);
+        out.extend(second);
+        out.extend(b"\xAB\xCD\xEFMaxMind.com");
+        out.extend(meta);
+        out
+    }
+    fn asn_config(rules: &str, database: Option<PathBuf>) -> Result<Config, Error> {
+        Ok(Config {
+            access: Some(AccessConfig {
+                asn_database: database,
+                policy: toml::from_str(rules)?,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+    #[test]
+    fn asn_rules_use_a_database_and_fail_closed_without_one() -> TestResult {
+        let dir = temp_dir("asn")?;
+        let path = dir.join("asn.mmdb");
+        std::fs::write(&path, asn_database())?;
+        let deny = Access::build(&asn_config("asns_deny=[64500]", Some(path.clone()))?)?;
+        assert_eq!(
+            deny.evaluate("8.1.1.1".parse()?, None, None),
+            Err(Denial::AsnDenied)
+        );
+        assert_eq!(deny.evaluate("9.1.1.1".parse()?, None, None), Ok(()));
+        // An address the database does not know passes a deny list...
+        assert_eq!(deny.evaluate("1.1.1.1".parse()?, None, None), Ok(()));
+        let allow = Access::build(&asn_config("asns_allow=[64501]", Some(path.clone()))?)?;
+        assert_eq!(allow.evaluate("9.1.1.1".parse()?, None, None), Ok(()));
+        assert_eq!(
+            allow.evaluate("8.1.1.1".parse()?, None, None),
+            Err(Denial::AsnNotAllowed)
+        );
+        // ...but fails an allow list, as do private addresses.
+        assert_eq!(
+            allow.evaluate("1.1.1.1".parse()?, None, None),
+            Err(Denial::AsnNotAllowed)
+        );
+        assert_eq!(
+            allow.evaluate("10.0.0.1".parse()?, None, None),
+            Err(Denial::AsnNotAllowed)
+        );
+        // A mount adds to the global rules.
+        let mount = policy("asns_deny=[64501]")?;
+        let open = Access::build(&asn_config("", Some(path.clone()))?)?;
+        assert_eq!(
+            open.evaluate("9.1.1.1".parse()?, None, Some(&mount)),
+            Err(Denial::AsnDenied)
+        );
+        assert_eq!(
+            open.evaluate("8.1.1.1".parse()?, None, Some(&mount)),
+            Ok(())
+        );
+        // The bundled database is used when no file is configured.
+        assert!(Access::build(&asn_config("", None)?).is_ok());
+        let bundled = Access::build(&asn_config("asns_deny=[15169]", None)?)?;
+        for ip in ["8.8.8.8", "2001:4860:4860::8888"] {
+            assert_eq!(
+                bundled.evaluate(ip.parse()?, None, None),
+                Err(Denial::AsnDenied)
+            );
+        }
+        assert_eq!(bundled.evaluate("1.1.1.1".parse()?, None, None), Ok(()));
+        let mut config = asn_config("", None)?;
+        config.mounts.push(toml::from_str(
+            "path='/a'\nsecret='0123456789abcdef'\n[access]\nasns_deny=[1]",
+        )?);
+        assert!(Access::build(&config).is_ok());
+        for bad in [&b"not a database"[..], &[]] {
+            std::fs::write(&path, bad)?;
+            assert!(Access::build(&asn_config("asns_deny=[1]", Some(path.clone()))?).is_err());
+        }
+        assert!(Access::build(&asn_config("asns_deny=[1]", Some(dir.join("absent")))?).is_err());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[test]
+    fn asn_rule_and_per_address_limit_validation() -> TestResult {
+        assert!(policy("asns_deny=[0]").is_err());
+        assert!(policy("asns_allow=[0]").is_err());
+        assert!(policy("listeners_per_ip=1000001").is_err());
+        let info = policy("asns_deny=[64500,64500,64501]\nlisteners_per_ip=3")?;
+        assert_eq!(info.info().asns_deny, vec![64500, 64501]);
+        assert_eq!(info.listeners_per_ip(), 3);
+        assert!(info.enabled());
+        assert_eq!(policy("")?.listeners_per_ip(), 0);
         Ok(())
     }
 }

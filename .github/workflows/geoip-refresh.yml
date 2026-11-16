@@ -20,6 +20,8 @@ env:
   CARGO_TERM_COLOR: always
   SOURCE_URL: https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb
   CHECKSUM_URL: https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256
+  ASN_SOURCE_URL: https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb
+  ASN_CHECKSUM_URL: https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256
   BRANCH: automation/geoip-refresh
 
 jobs:
@@ -41,6 +43,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/geoip"
           curl -fsSL --retry 3 "$SOURCE_URL" -o "$RUNNER_TEMP/geoip/user-country.mmdb"
           curl -fsSL --retry 3 "$CHECKSUM_URL" -o "$RUNNER_TEMP/geoip/user-country.mmdb.sha256"
+          curl -fsSL --retry 3 "$ASN_SOURCE_URL" -o "$RUNNER_TEMP/geoip/origin-asn.mmdb"
+          curl -fsSL --retry 3 "$ASN_CHECKSUM_URL" -o "$RUNNER_TEMP/geoip/origin-asn.mmdb.sha256"
 
       - name: Compare with the bundled snapshot
         id: compare
@@ -50,7 +54,11 @@ jobs:
           bundled=$(cut -d' ' -f1 assets/geoip/upstream.sha256 | head -n1)
           echo "latest upstream:  $latest"
           echo "bundled upstream: $bundled"
-          if [ "$latest" = "$bundled" ]; then
+          asn_latest=$(cut -d' ' -f1 "$RUNNER_TEMP/geoip/origin-asn.mmdb.sha256" | head -n1)
+          asn_bundled=$(cut -d' ' -f1 assets/geoip/origin-asn.mmdb.sha256 | head -n1)
+          echo "latest ASN:  $asn_latest"
+          echo "bundled ASN: $asn_bundled"
+          if [ "$latest" = "$bundled" ] && [ "$asn_latest" = "$asn_bundled" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "The bundled database is already current." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -62,9 +70,16 @@ jobs:
         run: |
           set -euo pipefail
           # Verifies the upstream SHA-256 before it writes anything.
-          python3 tools/bundle_geoip.py \
-            "$RUNNER_TEMP/geoip/user-country.mmdb" \
-            "$RUNNER_TEMP/geoip/user-country.mmdb.sha256"
+          if [ "$(cut -d' ' -f1 "$RUNNER_TEMP/geoip/user-country.mmdb.sha256" | head -n1)" != "$(cut -d' ' -f1 assets/geoip/upstream.sha256 | head -n1)" ]; then
+            python3 tools/bundle_geoip.py \
+              "$RUNNER_TEMP/geoip/user-country.mmdb" \
+              "$RUNNER_TEMP/geoip/user-country.mmdb.sha256"
+          fi
+          # The ASN file is stored unmodified once its checksum matches.
+          asn_expected=$(cut -d' ' -f1 "$RUNNER_TEMP/geoip/origin-asn.mmdb.sha256" | head -n1)
+          echo "$asn_expected  $RUNNER_TEMP/geoip/origin-asn.mmdb" | sha256sum -c -
+          cp "$RUNNER_TEMP/geoip/origin-asn.mmdb" assets/geoip/origin-asn.mmdb
+          echo "$asn_expected  origin-asn.mmdb" > assets/geoip/origin-asn.mmdb.sha256
           today=$(date -u +%F)
           sed -i -E "s/^[0-9]{4}-[0-9]{2}-[0-9]{2} from the \`latest\` release\./${today} from the \`latest\` release./" assets/geoip/README.md
           git diff --stat

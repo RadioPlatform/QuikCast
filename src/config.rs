@@ -326,6 +326,9 @@ impl Config {
         }
         if let (Some(parent), Some(access)) = (path.parent(), &mut config.access) {
             access.policy.resolve(parent);
+            if let Some(file) = &mut access.asn_database {
+                *file = parent.join(&*file);
+            }
             if let Some(file) = &mut access.geoip_database {
                 *file = parent.join(&*file);
             }

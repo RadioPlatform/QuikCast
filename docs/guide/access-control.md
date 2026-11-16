@@ -76,6 +76,35 @@ Rules start with how to match: `exact:`, `prefix:` or `substring:`, followed by 
 Use it to keep out known bad tools, not as security. Anyone can change what their player says it is.
 :::
 
+## Block whole networks
+
+Hosting providers and scrapers change addresses constantly but stay in one network. Block them by **ASN** (autonomous system number) using the ASN database built into Quikcast:
+
+```toml
+[access]
+asns_deny = [16509, 14061]
+```
+
+`asns_allow` works in reverse, and a mount can add its own lists. The built-in database is a snapshot refreshed with each release. For fresher data, or your own, point `asn_database` at a MaxMind-format file with `autonomous_system_number` records, such as GeoLite2-ASN; it replaces the built-in one. Unknown and private addresses pass a deny list and fail an allow list.
+
+## Limit connections per address
+
+One address can otherwise hold as many listener slots as it likes. Cap it:
+
+```toml
+[access]
+listeners_per_ip = 4        # across every mount
+
+[mounts.access]
+listeners_per_ip = 1        # on this mount
+```
+
+Extra connections get `429 Too Many Requests`. IPv6 addresses share one budget per /64. This needs correct [proxy settings](#behind-a-proxy-tell-quikcast) or every listener looks like the proxy. It applies to continuous streams, not HLS.
+
+## Ban an address while it is running
+
+For an abuser you want gone now, without editing a file or reloading, use the [management API](/reference/management-api#listener-bans-and-link-revocation): `POST /api/bans?ip=203.0.113.7&ttl_seconds=3600&kick=true` refuses the address and disconnects its listeners. Bans expire by themselves, are held in memory, and are lost on restart. For a permanent block use `ip_deny_file`.
+
 ## Different rules per stream
 
 Put the same fields under a mount:

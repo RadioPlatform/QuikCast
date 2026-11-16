@@ -160,7 +160,7 @@ impl Hls {
                 match config
                     .hls_listener_auth
                     .get(&identity)
-                    .map(|p| p.verify(&identity, &head.query))
+                    .map(|p| p.verify(&identity, &head.query, head.connection.client_ip))
                     .transpose()
                 {
                     Ok(grant) => grant.flatten(),

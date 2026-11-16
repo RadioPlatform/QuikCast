@@ -20,6 +20,10 @@ pub struct Metrics {
     pub(crate) hls_signed_auth_denied: AtomicU64,
     pub(crate) listener_access_denied_ip: AtomicU64,
     pub(crate) listener_access_denied_geo: AtomicU64,
+    pub(crate) listener_access_denied_asn: AtomicU64,
+    pub(crate) listener_banned: AtomicU64,
+    pub(crate) listener_per_ip_rejected: AtomicU64,
+    pub(crate) listener_link_revoked: AtomicU64,
     pub(crate) listener_access_denied_user_agent: AtomicU64,
     pub(crate) fallback_listener_admissions: AtomicU64,
     pub(crate) listeners_redirected: AtomicU64,
@@ -256,6 +260,26 @@ impl Metrics {
                 "counter",
             ),
             (
+                "listener_access_denied_asn_total",
+                get(&self.listener_access_denied_asn),
+                "counter",
+            ),
+            (
+                "listener_banned_total",
+                get(&self.listener_banned),
+                "counter",
+            ),
+            (
+                "listener_per_ip_rejected_total",
+                get(&self.listener_per_ip_rejected),
+                "counter",
+            ),
+            (
+                "listener_link_revoked_total",
+                get(&self.listener_link_revoked),
+                "counter",
+            ),
+            (
                 "listener_access_denied_user_agent_total",
                 get(&self.listener_access_denied_user_agent),
                 "counter",
@@ -457,7 +481,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            64
+            68
         );
     }
 }

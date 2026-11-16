@@ -59,6 +59,10 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_access_denied_ip_total` | counter | Listeners refused by an IP rule. |
 | `listener_access_denied_geo_total` | counter | Listeners refused by a country rule. |
 | `listener_access_denied_user_agent_total` | counter | Listeners refused by a User-Agent rule. |
+| `listener_access_denied_asn_total` | counter | Listeners refused by an ASN rule. |
+| `listener_banned_total` | counter | Listeners refused by a [runtime ban](/reference/management-api#listener-bans-and-link-revocation). |
+| `listener_per_ip_rejected_total` | counter | Listeners refused with `429` for holding too many connections from one address. |
+| `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired [signed link](/guide/signed-urls). |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
 

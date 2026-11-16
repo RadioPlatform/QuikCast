@@ -568,6 +568,31 @@ impl Mount {
         }
         Ok(false)
     }
+    /// Cancel every listener whose address is inside `network`; returns how many.
+    pub(crate) fn disconnect_listeners_from(&self, network: &crate::client::Network) -> usize {
+        let Ok(records) = self.records.lock() else {
+            return 0;
+        };
+        let mut count = 0;
+        for record in records.values() {
+            let ip = record
+                .connection
+                .client_ip
+                .or(record.connection.remote_address.map(|a| a.ip()));
+            if ip.is_some_and(|ip| network.contains(crate::client::canonical_ip(ip))) {
+                record.reason.store(
+                    DisconnectReason::AdministrativeDisconnect as u8,
+                    Ordering::Release,
+                );
+                record.cancelled.cancel();
+                count += 1;
+            }
+        }
+        if count > 0 {
+            tracing::info!(mount=%self.path,listeners=count,disconnect_reason="administrative_disconnect","listeners disconnected by address");
+        }
+        count
+    }
     #[cfg(test)]
     pub(crate) fn disconnect_listener(&self, id: &str) -> Result<bool, Error> {
         let records = self.records.lock().map_err(|_| Error::StateUnavailable)?;

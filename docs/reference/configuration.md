@@ -533,6 +533,8 @@ type = "signed_url"
 secret_file = "secrets/radio-signing-key"
 max_ttl_seconds = 86400
 clock_skew_seconds = 0
+previous_secret_files = []
+bind_ip = false
 ```
 
 | Key | Default | Range | Meaning |
@@ -541,10 +543,12 @@ clock_skew_seconds = 0
 | `secret_file` | none | 32–4,096 bytes | HMAC key shared with your application. Required for `signed_url`. |
 | `max_ttl_seconds` | `86400` | 1–604,800 | The furthest in the future a link may expire. Longer links are refused. |
 | `clock_skew_seconds` | `0` | 0–60 | Extra time after expiry a link is still accepted, to tolerate clock drift. |
+| `previous_secret_files` | `[]` | up to 4 files | Older keys that still verify links, so you can [rotate the key](/guide/signed-urls#rotate-the-key) without breaking links already issued. Same size rules as `secret_file`; each key must be different. |
+| `bind_ip` | `false` | `true`, `false` | Also sign the listener's IP address, so a link only works from the address it was made for. See [Bind links to an IP](/guide/signed-urls#bind-links-to-an-ip-address). |
 
 ### `[mounts.access]`
 
-Restrictions on who may **listen**. They are added to the global `[access]` rules: a listener must pass both. The fields are identical to [`[access]`](#access) except that `geoip_database` is only allowed in the global table.
+Restrictions on who may **listen**. They are added to the global `[access]` rules: a listener must pass both. The fields are identical to [`[access]`](#access) except that `geoip_database` and `asn_database` are only allowed in the global table.
 
 ```toml
 [mounts.access]
@@ -574,7 +578,7 @@ Up to 10,000 distinct rules per list, counting inline and file entries together.
 
 Global restrictions on who may **listen**, applied to every mount, in addition to each mount's own `[mounts.access]`. Omit it for open playback.
 
-A listener is allowed only if it passes every category you configure: IP, User-Agent and country. A deny rule always wins over an allow rule in the same category. Everything here applies on reload.
+A listener is allowed only if it passes every category you configure: IP, User-Agent, country and network (ASN). A deny rule always wins over an allow rule in the same category. Everything here applies on reload.
 
 ```toml
 [access]
@@ -642,6 +646,42 @@ Two-letter ISO 3166-1 country codes (and `XK` for Kosovo). Lowercase is accepted
 > **Type** `string` (path) · **Default** the built-in database · **Max size** 128 MiB
 
 Country lookups use a database embedded in Quikcast, so country rules work with no setup. Set this to use your own MaxMind-format country database instead, for example `"/etc/quikcast/GeoLite2-Country.mmdb"`. If you set it, it is opened and validated at startup even when no country rules are active, and re-opened on every reload. Quikcast never downloads or updates databases.
+
+### `asns_allow` and `asns_deny`
+
+> **Type** `array of integers` · **Default** `[]` · **Limit** 256 each · **Uses** the bundled ASN database or `asn_database`
+
+Autonomous system numbers, which identify the network an address belongs to. Use `asns_deny` to refuse hosting providers, proxies and scrapers by network instead of listing every range. `asns_deny` refuses listeners in those networks; `asns_allow`, when non-empty, admits only those. An address the database does not know, or a private one, passes a deny-only policy but fails an allow list. A damaged database refuses every listener rather than silently lifting the rule. With no `asn_database`, a `geoip_database` that also holds ASN records serves both; otherwise the bundled database is used. `0` is reserved and rejected.
+
+```toml
+[access]
+asn_database = "/etc/quikcast/GeoLite2-ASN.mmdb"  # optional; the bundled database is used if omitted
+asns_deny = [16509, 14061]
+```
+
+### `asn_database`
+
+> **Type** `string` (path) · **Default** bundled database · **Max size** 128 MiB · **Global table only**
+
+A MaxMind-format ASN database, such as GeoLite2-ASN, with `autonomous_system_number` records. When omitted, Quikcast uses the [ip-location-db](https://github.com/sapics/ip-location-db) `origin-asn` snapshot (PDDL 1.0) embedded in the binary, which covers IPv4 and IPv6 and is refreshed with each release. A file you set is opened and validated at startup and re-opened on every reload.
+
+### `listeners_per_ip`
+
+> **Type** `integer` · **Default** `0` (no limit) · **Range** 0–1,000,000
+
+The most simultaneous listeners one address may hold. Set in `[access]`, it counts across all mounts; set in `[mounts.access]`, it counts on that mount only, and both apply. A listener over the limit gets `429 Too Many Requests` and the `listener_per_ip_rejected_total` counter rises. IPv6 listeners share one budget per /64. The count follows the real listener address, so set [`trusted_proxies`](#trusted-proxies) behind a proxy or every listener will look like one address. The limit applies to continuous streams; HLS listeners are estimated, not connected, so it does not apply to them.
+
+```toml
+[access]
+listeners_per_ip = 4
+
+[[mounts]]
+path = "/members.mp3"
+secret_file = "secrets/members-source"
+
+[mounts.access]
+listeners_per_ip = 1
+```
 
 ## `[sources]`
 

@@ -50,6 +50,9 @@ pub(crate) struct Runtime {
     pub(crate) replica: crate::replica::State,
     pub(crate) peers: crate::replica::Peers,
     pub(crate) admin_failures: crate::management::AuthThrottle,
+    pub(crate) bans: crate::bans::Bans,
+    pub(crate) revocations: crate::bans::Revocations,
+    pub(crate) ip_limits: Arc<crate::bans::IpLimiter>,
 }
 impl Runtime {
     /// The HLS subsystem while it is enabled. A reload can switch it on or off.
@@ -123,6 +126,9 @@ impl Server {
             replica: Default::default(),
             peers: Default::default(),
             admin_failures: Default::default(),
+            bans: Default::default(),
+            revocations: Default::default(),
+            ip_limits: Default::default(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
@@ -665,12 +671,22 @@ fn access_response(
     config: &crate::reload::Snapshot,
 ) -> Option<Response<HttpBody>> {
     let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
+    let banned = head
+        .connection
+        .client_ip
+        .is_some_and(|ip| runtime.bans.is_banned(ip, std::time::Instant::now()));
     let reason = match head.connection.client_ip {
+        // A runtime ban refuses the address before any other rule is evaluated.
+        Some(_) if banned => crate::access::Denial::IpBanned,
         Some(ip) => config.access.evaluate(ip, ua, mount).err()?,
         None => crate::access::Denial::IpNotAllowed,
     };
     use crate::access::Denial;
     let counter = match reason {
+        Denial::IpBanned => &runtime.metrics.listener_banned,
+        Denial::AsnDenied | Denial::AsnNotAllowed | Denial::AsnLookupError => {
+            &runtime.metrics.listener_access_denied_asn
+        }
         Denial::IpDenied | Denial::IpNotAllowed => &runtime.metrics.listener_access_denied_ip,
         Denial::UserAgentDenied | Denial::UserAgentNotAllowed => {
             &runtime.metrics.listener_access_denied_user_agent
@@ -748,6 +764,14 @@ async fn route(
             && let Some(response) = access_response(&head, &runtime, None, &config)
         {
             return response;
+        }
+        if !admin
+            && head.path.starts_with("/hls/")
+            && matches!(head.method, Method::GET | Method::HEAD)
+            && hls_revoked(&head, &runtime, &config)
+        {
+            crate::observability::add(&runtime.metrics.hls_signed_auth_denied, 1);
+            return signed_auth_denied(&head);
         }
         let credential = config.hls_credential.clone();
 
@@ -833,9 +857,20 @@ async fn route(
     {
         return response;
     }
-    if requested.is_some_and(|s| s.listener_auth.verify(&head.path, &head.query).is_err()) {
-        crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
-        return signed_auth_denied(&head);
+    if let Some(settings) = requested {
+        match settings
+            .listener_auth
+            .verify(&head.path, &head.query, head.connection.client_ip)
+        {
+            Err(()) => {
+                crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
+                return signed_auth_denied(&head);
+            }
+            Ok(Some(grant)) if link_revoked(&runtime, &grant) => {
+                return signed_auth_denied(&head);
+            }
+            Ok(_) => {}
+        }
     }
     if head.method == Method::GET
         && requested.is_some()
@@ -856,6 +891,24 @@ async fn route(
             Err(error) => return error_response(&error, &runtime.metrics),
         }
     } else {
+        // One address may only hold so many listeners, in total and on this mount.
+        let ip_permit = match head.connection.client_ip {
+            Some(ip) => match runtime.ip_limits.acquire(
+                ip,
+                config.access.global.listeners_per_ip(),
+                requested.map(|s| (head.path.as_str(), s.access.listeners_per_ip())),
+            ) {
+                Ok(permit) => permit,
+                Err(()) => {
+                    crate::observability::add(&runtime.metrics.listener_per_ip_rejected, 1);
+                    return finite(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "Too many connections from your address\n",
+                    );
+                }
+            },
+            None => None,
+        };
         let admission = if let Some(mount) = &dynamic {
             mount.listener_with_context(
                 &runtime.listeners,
@@ -925,6 +978,7 @@ async fn route(
             progress.clone(),
             requested,
         )
+        .hold(ip_permit)
         .boxed_unsync();
         (body, headers)
     };
@@ -974,9 +1028,15 @@ fn playlist_response(
         return response;
     }
     // The signature covers the mount, so the same grant opens the playlist and the stream.
-    let grant = match settings.map(|s| s.listener_auth.verify(base, &head.query)) {
+    let grant = match settings.map(|s| {
+        s.listener_auth
+            .verify(base, &head.query, head.connection.client_ip)
+    }) {
         Some(Err(())) => {
             crate::observability::add(&runtime.metrics.listener_signed_auth_denied, 1);
+            return signed_auth_denied(head);
+        }
+        Some(Ok(Some(grant))) if link_revoked(runtime, &grant) => {
             return signed_auth_denied(head);
         }
         Some(Ok(Some(grant))) => grant.query,
@@ -1172,6 +1232,30 @@ async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result
 }
 
 /// Uniform rejection, including body-free HEAD; never includes submitted query fields.
+/// Whether a verified link has been revoked at runtime. Counts the refusal.
+fn link_revoked(runtime: &Runtime, grant: &crate::listener_auth::Grant) -> bool {
+    let revoked = runtime
+        .revocations
+        .is_revoked(&grant.signature, std::time::Instant::now());
+    if revoked {
+        crate::observability::add(&runtime.metrics.listener_link_revoked, 1);
+    }
+    revoked
+}
+/// Whether a request to a public HLS path carries a revoked link.
+fn hls_revoked(head: &Head, runtime: &Runtime, config: &crate::reload::Snapshot) -> bool {
+    let identity = head.path.split('/').take(3).collect::<Vec<_>>().join("/");
+    config
+        .hls_listener_auth
+        .get(&identity)
+        .and_then(|policy| {
+            policy
+                .verify(&identity, &head.query, head.connection.client_ip)
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|grant| link_revoked(runtime, &grant))
+}
 pub(crate) fn signed_auth_denied(head: &Head) -> Response<HttpBody> {
     let mut response = finite(
         StatusCode::FORBIDDEN,

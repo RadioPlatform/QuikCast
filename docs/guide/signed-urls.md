@@ -108,8 +108,64 @@ VFu-3J9JLyvyAbZwMz_upmhVy0BouocqUWFd4ADtedY
 - `expires` is a plain number: no sign, spaces or leading zeros. The parameter names are exactly `expires` and `sig`.
 - Any problem (bad signature, expired, too far in the future, duplicate parameters) gives the same `403 Forbidden`.
 - Other query parameters are ignored and are not signed.
+- With `previous_secret_files` or `bind_ip` the same `403` covers a retired key or the wrong address.
 - Your server's clock must be right. Quikcast compares against its own clock.
 - Don't log full URLs with their query strings in proxies or CDNs.
+
+## Rotate the key
+
+Swapping the key at once would break every link already issued. Roll it over instead:
+
+1. Create the new key and make it `secret_file`. List the old one under `previous_secret_files`.
+2. Reload (`kill -HUP`). Links signed with either key now work. Start signing new links with the new key.
+3. After the longest link you issued has expired (at most `max_ttl_seconds`), remove the old key and reload again.
+
+```toml
+[mounts.listener_auth]
+type = "signed_url"
+secret_file = "secrets/members-key-2026-11"
+previous_secret_files = ["secrets/members-key-2026-05"]
+```
+
+Up to four previous keys are accepted. A leaked key stays valid until you remove it, so do not leave old keys listed longer than needed.
+
+## Revoke a single link
+
+If one link leaks, you do not have to rotate the key and break everyone else's. Tell Quikcast to refuse that link, using its `sig` and `expires` values:
+
+```sh
+curl -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
+  "$QUIKCAST_ADMIN_URL/api/revocations?sig=VFu-3J9JLyvyAbZwMz_upmhVy0BouocqUWFd4ADtedY&expires=1791504000"
+```
+
+The link then gets the same `403` as any bad link, on the stream, its playlists and HLS. The entry removes itself when the link would have expired anyway. Revocations are kept in memory, so they reset on restart (a link's life is short, but re-apply them after a restart if one matters) and they do not reach other nodes. A listener already playing is not cut off; use [a ban with `kick`](/reference/management-api#post-api-bans-ip-address-or-cidr-ttl-seconds-n-reason-text-kick-true-false) to end the session.
+
+## Bind links to an IP address
+
+A signed link works for anyone who has it. To stop it being shared, add `bind_ip = true`. The link then only plays from the address it was signed for:
+
+```toml
+[mounts.listener_auth]
+type = "signed_url"
+secret_file = "secrets/members-key"
+bind_ip = true
+```
+
+Sign the listener's address as a third line:
+
+```text
+<path>\n<expires>\n<ip>
+```
+
+Use the address as text: dotted for IPv4 (`203.0.113.7`), compressed lowercase for IPv6 (`2001:db8::1`). An IPv4-mapped IPv6 address counts as its IPv4 address. With `bind_ip` on, links signed without an address are refused, and the reverse.
+
+::: warning Know your trade-offs
+Quikcast checks the address it sees, so behind a proxy configure [`trusted_proxies`](/guide/https-and-proxies#real-listener-addresses) first, or every link will be checked against the proxy. Listeners on mobile networks can change address mid-session and will need a fresh link; for that reason, keep `max_ttl_seconds` short. Listeners behind shared NAT share an address.
+:::
+
+```js [Node.js]
+const sig = createHmac('sha256', key).update(`${path}\n${expires}\n${listenerIp}`).digest('base64url')
+```
 
 ## HLS streams
 

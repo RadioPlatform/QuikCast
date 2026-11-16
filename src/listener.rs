@@ -91,8 +91,14 @@ pub(crate) struct AudioBody {
     intro: Bytes,
     intro_source: Option<Arc<crate::intro::Intro>>,
     limit: Option<Pin<Box<tokio::time::Sleep>>>,
+    /// Holds this listener's per-address slots until the body is dropped.
+    ip_permit: Option<crate::bans::IpPermit>,
 }
 impl AudioBody {
+    pub(crate) fn hold(mut self, permit: Option<crate::bans::IpPermit>) -> Self {
+        self.ip_permit = permit;
+        self
+    }
     pub(crate) fn new(
         lease: ListenerLease,
         gate: Arc<FlushGate>,
@@ -152,6 +158,7 @@ impl AudioBody {
             intro,
             intro_source,
             limit,
+            ip_permit: None,
         }
     }
 }

@@ -429,6 +429,12 @@ pub(crate) fn dispatch(
         runtime.lifecycle.drain();
         return server_endpoint(runtime, config);
     }
+    if head.path == "/api/bans" {
+        return ban_endpoint(head, runtime, &params);
+    }
+    if head.path == "/api/revocations" {
+        return revocation_endpoint(head, runtime, &params);
+    }
     if head.path == "/api/relays" || head.path.starts_with("/api/relays/") {
         return relay_endpoint(head, runtime, config, &params);
     }
@@ -511,6 +517,10 @@ fn server_endpoint(
         "atomic-config-reload",
         "listener-signed-url-auth",
         "listener-history",
+        "listener-bans",
+        "listener-link-revocation",
+        "listener-asn-access-control",
+        "listener-per-ip-limit",
     ];
     if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
@@ -871,6 +881,230 @@ fn listener_endpoint(
         return Ok(no_listener());
     }
     Ok(method("GET, DELETE"))
+}
+fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    params
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+fn invalid_field(code: &'static str, message: &'static str) -> Response<HttpBody> {
+    failure(StatusCode::BAD_REQUEST, code, message)
+}
+#[derive(Serialize)]
+struct BanList {
+    items: Vec<crate::bans::BanInfo>,
+}
+#[derive(Serialize)]
+struct BanCreated {
+    ip: String,
+    expires_in_seconds: u64,
+    kicked_listeners: usize,
+}
+/// `GET` lists active bans, `POST ?ip=&ttl_seconds=&reason=&kick=` adds one and
+/// `DELETE ?ip=` lifts it. `ip` is an address or CIDR range. Bans live in memory.
+fn ban_endpoint(
+    head: &Head,
+    runtime: &Runtime,
+    params: &[(String, String)],
+) -> Result<Response<HttpBody>, Error> {
+    let now = std::time::Instant::now();
+    let allowed: &[&str] = match head.method {
+        Method::GET => &[],
+        Method::POST => &["ip", "ttl_seconds", "reason", "kick"],
+        Method::DELETE => &["ip"],
+        _ => return Ok(method("GET, POST, DELETE")),
+    };
+    if params
+        .iter()
+        .any(|(key, _)| !allowed.contains(&key.as_str()))
+    {
+        return Ok(bad());
+    }
+    if head.method == Method::GET {
+        return Ok(json(
+            StatusCode::OK,
+            &BanList {
+                items: runtime.bans.list(now),
+            },
+        ));
+    }
+    let Some(ip) = param(params, "ip") else {
+        return Ok(invalid_field("invalid_ip", "ip is required"));
+    };
+    // Parse once so a malformed value is refused with a clear error.
+    let Ok(network) = crate::client::Network::parse(ip) else {
+        return Ok(invalid_field(
+            "invalid_ip",
+            "ip must be an address or CIDR range",
+        ));
+    };
+    if head.method == Method::DELETE {
+        return Ok(if runtime.bans.remove(ip, now) {
+            accepted_disconnect()
+        } else {
+            failure(StatusCode::NOT_FOUND, "ban_not_found", "Ban not found")
+        });
+    }
+    let ttl = match param(params, "ttl_seconds") {
+        None => crate::bans::DEFAULT_BAN_SECONDS,
+        Some(value) => match value.parse::<u64>() {
+            Ok(seconds) if (1..=crate::bans::MAX_BAN_SECONDS).contains(&seconds) => seconds,
+            _ => {
+                return Ok(invalid_field(
+                    "invalid_ttl",
+                    "ttl_seconds must be 1..=2592000",
+                ));
+            }
+        },
+    };
+    let reason = match param(params, "reason") {
+        None | Some("") => None,
+        Some(text)
+            if text.len() <= crate::bans::MAX_REASON_BYTES
+                && !text.chars().any(char::is_control) =>
+        {
+            Some(text.to_owned())
+        }
+        Some(_) => return Ok(invalid_field("invalid_reason", "reason is too long")),
+    };
+    let kick = match param(params, "kick") {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => return Ok(invalid_field("invalid_kick", "kick must be true or false")),
+    };
+    if let Err(error) =
+        runtime
+            .bans
+            .add(ip, std::time::Duration::from_secs(ttl), reason.clone(), now)
+    {
+        return Ok(match error {
+            Error::Configuration(_) => failure(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "ban_list_full",
+                "Ban list is full",
+            ),
+            other => return Err(other),
+        });
+    }
+    let mut kicked = 0;
+    if kick {
+        for mount in runtime.all_mounts()? {
+            kicked += mount.disconnect_listeners_from(&network);
+        }
+    }
+    tracing::info!(ban=%ip, ttl_seconds=ttl, reason=reason.as_deref().unwrap_or(""), kicked_listeners=kicked, "listener ban added");
+    Ok(json(
+        StatusCode::CREATED,
+        &BanCreated {
+            ip: ip.to_owned(),
+            expires_in_seconds: ttl,
+            kicked_listeners: kicked,
+        },
+    ))
+}
+#[derive(Serialize)]
+struct RevocationList {
+    items: Vec<crate::bans::RevocationInfo>,
+}
+fn decode_signature(text: &str) -> Option<[u8; 32]> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    if text.len() != 43 {
+        return None;
+    }
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+}
+/// Longest a revocation is kept: a link's furthest expiry plus the largest clock skew.
+const REVOCATION_SLACK_SECONDS: u64 = 60;
+/// `POST ?sig=&expires=` stops one signed link from working before it expires,
+/// without rotating the key. The entry disappears when the link would have expired.
+fn revocation_endpoint(
+    head: &Head,
+    runtime: &Runtime,
+    params: &[(String, String)],
+) -> Result<Response<HttpBody>, Error> {
+    let now = std::time::Instant::now();
+    let allowed: &[&str] = match head.method {
+        Method::GET => &[],
+        Method::POST => &["sig", "expires"],
+        Method::DELETE => &["sig"],
+        _ => return Ok(method("GET, POST, DELETE")),
+    };
+    if params
+        .iter()
+        .any(|(key, _)| !allowed.contains(&key.as_str()))
+    {
+        return Ok(bad());
+    }
+    if head.method == Method::GET {
+        return Ok(json(
+            StatusCode::OK,
+            &RevocationList {
+                items: runtime.revocations.list(now),
+            },
+        ));
+    }
+    let Some(text) = param(params, "sig") else {
+        return Ok(invalid_field("invalid_signature", "sig is required"));
+    };
+    let Some(signature) = decode_signature(text) else {
+        return Ok(invalid_field(
+            "invalid_signature",
+            "sig must be a 43-character base64url signature",
+        ));
+    };
+    if head.method == Method::DELETE {
+        return Ok(if runtime.revocations.remove(&signature) {
+            accepted_disconnect()
+        } else {
+            failure(
+                StatusCode::NOT_FOUND,
+                "revocation_not_found",
+                "Revocation not found",
+            )
+        });
+    }
+    let unix_now = unix_ms() / 1000;
+    let expires = param(params, "expires").and_then(|v| {
+        (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| v.parse::<u64>().ok())
+            .flatten()
+    });
+    let Some(expires) = expires else {
+        return Ok(invalid_field(
+            "invalid_expires",
+            "expires must be the link's Unix expiry in seconds",
+        ));
+    };
+    let keep_until = expires.saturating_add(REVOCATION_SLACK_SECONDS);
+    // A link that has already lapsed needs no entry; one far in the future is not a link this server accepts.
+    if keep_until <= unix_now || expires > unix_now + 604_800 {
+        return Ok(invalid_field(
+            "invalid_expires",
+            "expires must be in the future and within a week",
+        ));
+    }
+    let until = now + std::time::Duration::from_secs(keep_until - unix_now);
+    if let Err(error) = runtime
+        .revocations
+        .add(signature, text.to_owned(), until, now)
+    {
+        return Ok(match error {
+            Error::Configuration(_) => failure(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "revocation_list_full",
+                "Revocation list is full",
+            ),
+            other => return Err(other),
+        });
+    }
+    tracing::info!(expires, "signed link revoked");
+    Ok(json(
+        StatusCode::CREATED,
+        &RevocationList {
+            items: runtime.revocations.list(now),
+        },
+    ))
 }
 fn hls_endpoint(
     head: &Head,

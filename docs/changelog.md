@@ -2,6 +2,12 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **Listener bans.** New runtime controls for dealing with abuse without a reload: `POST /api/bans` refuses an address or range for a set time and can disconnect its listeners; `POST /api/revocations` kills one leaked signed link without rotating the key; `listeners_per_ip` limits how many listeners one address may hold (globally or per mount, answered with `429`); and `asns_allow` and `asns_deny` block whole networks using a bundled ASN database, or one you supply with `asn_database`. Bans and revocations are held in memory and expire on their own. See [Limit who can listen](/guide/access-control) and the [management API](/reference/management-api#listener-bans-and-link-revocation).
+
+- **Signed URLs can roll over keys and bind to an IP address.** `previous_secret_files` (up to four) keeps links signed with an older key working while you rotate, and `bind_ip = true` signs the listener's address too, so a shared link stops working elsewhere. Both are off by default and apply to mounts and HLS streams. See [Signed URLs](/guide/signed-urls#rotate-the-key).
+
 ## 0.3.1 (2026-11-15)
 
 - **The public status page shows every mount by default, including encoder-created ones.** `[ui] public_mounts` now accepts `["*"]`, and when it is left out a `mode` of `"public"` or `"both"` behaves the same way, so streams that encoders create with `allow_dynamic_mounts` appear on the page while they are live. Before, only mounts named in `public_mounts` were shown and encoder-created mounts could not be named at all. A list of paths still limits the page, and `public_mounts = []` shows nothing. With `mode = "private"` nothing is shown unless you write `public_mounts` down. **If you run a public page with `public_mounts` omitted, it now lists all of your mounts; add `public_mounts = []` or a list to keep the old behaviour.**

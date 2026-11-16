@@ -42,3 +42,19 @@ cargo test --lib access::tests
 ```
 
 Update the retrieval date above and commit the database and both checksum files.
+
+## Bundled ASN database
+
+`origin-asn.mmdb` is the combined IPv4/IPv6 **origin-asn** dataset from the same
+project (PDDL 1.0, no attribution required), retrieved 2026-11-16 from the
+`latest` release. Upstream compiles it from RIR delegated stats, Route Views and
+RIPE RIS BGP data, plus geofeeds. It is stored unmodified: its SHA-256 equals the
+upstream checksum in `origin-asn.mmdb.sha256`, and unlike the country file it
+needs no metadata fix.
+
+Source: https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb
+
+It is embedded, verified once per process the first time an ASN rule needs it,
+and shared across reloads. An explicit `access.asn_database` takes precedence, as
+does a `access.geoip_database` that itself holds ASN records. The refresh
+workflow updates it alongside the country file.

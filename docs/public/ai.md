@@ -1214,6 +1214,35 @@ Rules start with how to match: `exact:`, `prefix:` or `substring:`, followed by 
 >
 > Use it to keep out known bad tools, not as security. Anyone can change what their player says it is.
 
+### Block whole networks
+
+Hosting providers and scrapers change addresses constantly but stay in one network. Block them by **ASN** (autonomous system number) using the ASN database built into Quikcast:
+
+```toml
+[access]
+asns_deny = [16509, 14061]
+```
+
+`asns_allow` works in reverse, and a mount can add its own lists. The built-in database is a snapshot refreshed with each release. For fresher data, or your own, point `asn_database` at a MaxMind-format file with `autonomous_system_number` records, such as GeoLite2-ASN; it replaces the built-in one. Unknown and private addresses pass a deny list and fail an allow list.
+
+### Limit connections per address
+
+One address can otherwise hold as many listener slots as it likes. Cap it:
+
+```toml
+[access]
+listeners_per_ip = 4        # across every mount
+
+[mounts.access]
+listeners_per_ip = 1        # on this mount
+```
+
+Extra connections get `429 Too Many Requests`. IPv6 addresses share one budget per /64. This needs correct proxy settings or every listener looks like the proxy. It applies to continuous streams, not HLS.
+
+### Ban an address while it is running
+
+For an abuser you want gone now, without editing a file or reloading, use the "Management API": `POST /api/bans?ip=203.0.113.7&ttl_seconds=3600&kick=true` refuses the address and disconnects its listeners. Bans expire by themselves, are held in memory, and are lost on restart. For a permanent block use `ip_deny_file`.
+
 ### Different rules per stream
 
 Put the same fields under a mount:
@@ -1364,8 +1393,66 @@ VFu-3J9JLyvyAbZwMz_upmhVy0BouocqUWFd4ADtedY
 - `expires` is a plain number: no sign, spaces or leading zeros. The parameter names are exactly `expires` and `sig`.
 - Any problem (bad signature, expired, too far in the future, duplicate parameters) gives the same `403 Forbidden`.
 - Other query parameters are ignored and are not signed.
+- With `previous_secret_files` or `bind_ip` the same `403` covers a retired key or the wrong address.
 - Your server's clock must be right. Quikcast compares against its own clock.
 - Don't log full URLs with their query strings in proxies or CDNs.
+
+### Rotate the key
+
+Swapping the key at once would break every link already issued. Roll it over instead:
+
+1. Create the new key and make it `secret_file`. List the old one under `previous_secret_files`.
+2. Reload (`kill -HUP`). Links signed with either key now work. Start signing new links with the new key.
+3. After the longest link you issued has expired (at most `max_ttl_seconds`), remove the old key and reload again.
+
+```toml
+[mounts.listener_auth]
+type = "signed_url"
+secret_file = "secrets/members-key-2026-11"
+previous_secret_files = ["secrets/members-key-2026-05"]
+```
+
+Up to four previous keys are accepted. A leaked key stays valid until you remove it, so do not leave old keys listed longer than needed.
+
+### Revoke a single link
+
+If one link leaks, you do not have to rotate the key and break everyone else's. Tell Quikcast to refuse that link, using its `sig` and `expires` values:
+
+```sh
+curl -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
+  "$QUIKCAST_ADMIN_URL/api/revocations?sig=VFu-3J9JLyvyAbZwMz_upmhVy0BouocqUWFd4ADtedY&expires=1791504000"
+```
+
+The link then gets the same `403` as any bad link, on the stream, its playlists and HLS. The entry removes itself when the link would have expired anyway. Revocations are kept in memory, so they reset on restart (a link's life is short, but re-apply them after a restart if one matters) and they do not reach other nodes. A listener already playing is not cut off; use a ban with `kick` (see "Management API") to end the session.
+
+### Bind links to an IP address
+
+A signed link works for anyone who has it. To stop it being shared, add `bind_ip = true`. The link then only plays from the address it was signed for:
+
+```toml
+[mounts.listener_auth]
+type = "signed_url"
+secret_file = "secrets/members-key"
+bind_ip = true
+```
+
+Sign the listener's address as a third line:
+
+```text
+<path>\n<expires>\n<ip>
+```
+
+Use the address as text: dotted for IPv4 (`203.0.113.7`), compressed lowercase for IPv6 (`2001:db8::1`). An IPv4-mapped IPv6 address counts as its IPv4 address. With `bind_ip` on, links signed without an address are refused, and the reverse.
+
+> **Warning: Know your trade-offs**
+>
+> Quikcast checks the address it sees, so behind a proxy configure `trusted_proxies` (see "HTTPS and proxies") first, or every link will be checked against the proxy. Listeners on mobile networks can change address mid-session and will need a fresh link; for that reason, keep `max_ttl_seconds` short. Listeners behind shared NAT share an address.
+
+**Node.js**
+
+```js
+const sig = createHmac('sha256', key).update(`${path}\n${expires}\n${listenerIp}`).digest('base64url')
+```
 
 ### HLS streams
 
@@ -2654,6 +2741,8 @@ type = "signed_url"
 secret_file = "secrets/radio-signing-key"
 max_ttl_seconds = 86400
 clock_skew_seconds = 0
+previous_secret_files = []
+bind_ip = false
 ```
 
 | Key | Default | Range | Meaning |
@@ -2662,10 +2751,12 @@ clock_skew_seconds = 0
 | `secret_file` | none | 32–4,096 bytes | HMAC key shared with your application. Required for `signed_url`. |
 | `max_ttl_seconds` | `86400` | 1–604,800 | The furthest in the future a link may expire. Longer links are refused. |
 | `clock_skew_seconds` | `0` | 0–60 | Extra time after expiry a link is still accepted, to tolerate clock drift. |
+| `previous_secret_files` | `[]` | up to 4 files | Older keys that still verify links, so you can rotate the key (see "Signed, expiring links") without breaking links already issued. Same size rules as `secret_file`; each key must be different. |
+| `bind_ip` | `false` | `true`, `false` | Also sign the listener's IP address, so a link only works from the address it was made for. See "Signed, expiring links". |
 
 #### `[mounts.access]`
 
-Restrictions on who may **listen**. They are added to the global `[access]` rules: a listener must pass both. The fields are identical to `[access]` except that `geoip_database` is only allowed in the global table.
+Restrictions on who may **listen**. They are added to the global `[access]` rules: a listener must pass both. The fields are identical to `[access]` except that `geoip_database` and `asn_database` are only allowed in the global table.
 
 ```toml
 [mounts.access]
@@ -2695,7 +2786,7 @@ Up to 10,000 distinct rules per list, counting inline and file entries together.
 
 Global restrictions on who may **listen**, applied to every mount, in addition to each mount's own `[mounts.access]`. Omit it for open playback.
 
-A listener is allowed only if it passes every category you configure: IP, User-Agent and country. A deny rule always wins over an allow rule in the same category. Everything here applies on reload.
+A listener is allowed only if it passes every category you configure: IP, User-Agent, country and network (ASN). A deny rule always wins over an allow rule in the same category. Everything here applies on reload.
 
 ```toml
 [access]
@@ -2763,6 +2854,42 @@ Two-letter ISO 3166-1 country codes (and `XK` for Kosovo). Lowercase is accepted
 > **Type** `string` (path) · **Default** the built-in database · **Max size** 128 MiB
 
 Country lookups use a database embedded in Quikcast, so country rules work with no setup. Set this to use your own MaxMind-format country database instead, for example `"/etc/quikcast/GeoLite2-Country.mmdb"`. If you set it, it is opened and validated at startup even when no country rules are active, and re-opened on every reload. Quikcast never downloads or updates databases.
+
+#### `asns_allow` and `asns_deny`
+
+> **Type** `array of integers` · **Default** `[]` · **Limit** 256 each · **Uses** the bundled ASN database or `asn_database`
+
+Autonomous system numbers, which identify the network an address belongs to. Use `asns_deny` to refuse hosting providers, proxies and scrapers by network instead of listing every range. `asns_deny` refuses listeners in those networks; `asns_allow`, when non-empty, admits only those. An address the database does not know, or a private one, passes a deny-only policy but fails an allow list. A damaged database refuses every listener rather than silently lifting the rule. With no `asn_database`, a `geoip_database` that also holds ASN records serves both; otherwise the bundled database is used. `0` is reserved and rejected.
+
+```toml
+[access]
+asn_database = "/etc/quikcast/GeoLite2-ASN.mmdb"  # optional; the bundled database is used if omitted
+asns_deny = [16509, 14061]
+```
+
+#### `asn_database`
+
+> **Type** `string` (path) · **Default** bundled database · **Max size** 128 MiB · **Global table only**
+
+A MaxMind-format ASN database, such as GeoLite2-ASN, with `autonomous_system_number` records. When omitted, Quikcast uses the [ip-location-db](https://github.com/sapics/ip-location-db) `origin-asn` snapshot (PDDL 1.0) embedded in the binary, which covers IPv4 and IPv6 and is refreshed with each release. A file you set is opened and validated at startup and re-opened on every reload.
+
+#### `listeners_per_ip`
+
+> **Type** `integer` · **Default** `0` (no limit) · **Range** 0–1,000,000
+
+The most simultaneous listeners one address may hold. Set in `[access]`, it counts across all mounts; set in `[mounts.access]`, it counts on that mount only, and both apply. A listener over the limit gets `429 Too Many Requests` and the `listener_per_ip_rejected_total` counter rises. IPv6 listeners share one budget per /64. The count follows the real listener address, so set `trusted_proxies` behind a proxy or every listener will look like one address. The limit applies to continuous streams; HLS listeners are estimated, not connected, so it does not apply to them.
+
+```toml
+[access]
+listeners_per_ip = 4
+
+[[mounts]]
+path = "/members.mp3"
+secret_file = "secrets/members-source"
+
+[mounts.access]
+listeners_per_ip = 1
+```
 
 ### `[sources]`
 
@@ -4305,6 +4432,39 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 
 Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See "Limit who can listen" for policy, proxy resolution and protocol ordering.
 
+### Listener bans and link revocation
+
+Two groups of endpoints act on listeners at runtime. Both are kept **in memory**: they are lost on restart, every entry expires, and the lists are bounded. They are not shared between replicas (see "Primary and replica servers"), so send the call to each node. Requests take query parameters and no body. `/api/server` advertises `listener-bans` and `listener-link-revocation`.
+
+#### GET /api/bans
+
+Returns `{"items": [{"ip", "expires_in_seconds", "reason"}]}`: the active bans.
+
+#### POST /api/bans?ip={address or CIDR}&ttl_seconds={n}&reason={text}&kick={true|false}
+
+Refuses an address or range, on mounts and HLS, before any other access rule. `ip` is required. `ttl_seconds` is 1 to 2,592,000 and defaults to 3,600. `reason` is optional, up to 128 bytes, and is kept for the list and the log. With `kick=true` every connected listener in that range is disconnected too. Responds `201` with `{"ip", "expires_in_seconds", "kicked_listeners"}`. Banning the same `ip` text again replaces its entry. At most 1,024 bans are held (`507 ban_list_full`). A banned listener gets a plain `403`.
+
+#### DELETE /api/bans?ip={address or CIDR}
+
+Lifts a ban, using the same text it was created with. `204`, or `404 ban_not_found`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
+  "$QUIKCAST_ADMIN_URL/api/bans?ip=203.0.113.0%2F24&ttl_seconds=86400&kick=true&reason=scraper"
+```
+
+#### GET /api/revocations
+
+Returns `{"items": [{"signature", "expires_in_seconds"}]}`: the revoked signed links (see "Signed, expiring links").
+
+#### POST /api/revocations?sig={signature}&expires={unix seconds}
+
+Stops one signed link from working before it expires, without rotating the key. Pass the link's own `sig` and `expires`. `expires` must be in the future and within a week. The entry is dropped when the link would have expired anyway. Responds `201` with the list; `507 revocation_list_full` at 10,000 entries. Existing playback sessions are not interrupted; end them with a ban and `kick`, or `DELETE /api/listeners/{id}`.
+
+#### DELETE /api/revocations?sig={signature}
+
+Re-enables a link. `204`, or `404 revocation_not_found`.
+
 ### Signed listener URL authentication
 
 See "Signed, expiring links" for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.
@@ -4545,6 +4705,10 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_access_denied_ip_total` | counter | Listeners refused by an IP rule. |
 | `listener_access_denied_geo_total` | counter | Listeners refused by a country rule. |
 | `listener_access_denied_user_agent_total` | counter | Listeners refused by a User-Agent rule. |
+| `listener_access_denied_asn_total` | counter | Listeners refused by an ASN rule. |
+| `listener_banned_total` | counter | Listeners refused by a runtime ban (see "Management API"). |
+| `listener_per_ip_rejected_total` | counter | Listeners refused with `429` for holding too many connections from one address. |
+| `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired signed link (see "Signed, expiring links"). |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
 

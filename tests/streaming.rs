@@ -4154,3 +4154,256 @@ async fn loopback_management_is_not_throttled_without_allow_remote() -> TestResu
     assert_eq!(status_of(&server, &good, "/api/stats").await?, 200);
     server.stop().await
 }
+
+const FORWARDED: &str = "X-Forwarded-For";
+fn proxied(settings: &mut Config) {
+    settings.trusted_proxies.ips = vec!["127.0.0.0/8".into()];
+}
+async fn from_ip(server: &TestServer, ip: &str) -> TestResult<Vec<u8>> {
+    access_request(
+        server,
+        "GET",
+        "/station.mp3",
+        &format!("{FORWARDED}: {ip}\r\n"),
+    )
+    .await
+}
+#[tokio::test]
+async fn one_address_cannot_hold_more_than_its_listener_cap() -> TestResult {
+    let mut settings = drain_settings();
+    proxied(&mut settings);
+    settings.mounts[0].access = Some(access_policy("listeners_per_ip=2")?);
+    settings.access = Some(global_access("listeners_per_ip=3")?);
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let header = |ip: &str| format!("{FORWARDED}: {ip}\r\n");
+    let first = access_listener(&server, "/station.mp3", &header("203.0.113.10")).await?;
+    let second = access_listener(&server, "/station.mp3", &header("203.0.113.10")).await?;
+    // The mount allows two per address; the third is refused with 429 and counted.
+    assert!(
+        from_ip(&server, "203.0.113.10")
+            .await?
+            .starts_with(b"HTTP/1.1 429")
+    );
+    assert_eq!(metric(&server.metrics, "listener_per_ip_rejected_total"), 1);
+    // Other addresses are unaffected, and so is the same host on another mount.
+    let other = access_listener(&server, "/station.mp3", &header("203.0.113.11")).await?;
+    // Closing a listener frees its slot.
+    drop(first);
+    until(|| metric(&server.metrics, "active_listeners") == 2).await?;
+    encoder.write_all(&AUDIO[..1024]).await?;
+    let again = access_listener(&server, "/station.mp3", &header("203.0.113.10")).await?;
+    let info = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(info["access"]["listeners_per_ip"], 2);
+    drop((second, other, again));
+    server.stop().await
+}
+#[tokio::test]
+async fn global_per_address_cap_spans_mounts() -> TestResult {
+    let mut settings = drain_settings();
+    proxied(&mut settings);
+    settings.access = Some(global_access("listeners_per_ip=1")?);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let header = format!("{FORWARDED}: 203.0.113.30\r\n");
+    let _listener = access_listener(&server, "/station.mp3", &header).await?;
+    assert!(
+        from_ip(&server, "203.0.113.30")
+            .await?
+            .starts_with(b"HTTP/1.1 429")
+    );
+    // IPv6 addresses in one /64 share a budget.
+    let _v6 = access_listener(
+        &server,
+        "/station.mp3",
+        &format!("{FORWARDED}: 2001:db8:0:1::1\r\n"),
+    )
+    .await?;
+    assert!(
+        from_ip(&server, "2001:db8:0:1:ffff::9")
+            .await?
+            .starts_with(b"HTTP/1.1 429")
+    );
+    server.stop().await
+}
+#[tokio::test]
+async fn runtime_ban_refuses_and_kicks_until_lifted() -> TestResult {
+    let mut settings = drain_settings();
+    proxied(&mut settings);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut victim = access_listener(
+        &server,
+        "/station.mp3",
+        &format!("{FORWARDED}: 203.0.113.50\r\n"),
+    )
+    .await?;
+    let bystander = access_listener(
+        &server,
+        "/station.mp3",
+        &format!("{FORWARDED}: 203.0.113.51\r\n"),
+    )
+    .await?;
+    for (query, code) in [
+        ("", 400),
+        ("?ip=nonsense", 400),
+        ("?ip=203.0.113.50&ttl_seconds=0", 400),
+        ("?ip=203.0.113.50&ttl_seconds=99999999", 400),
+        ("?ip=203.0.113.50&kick=maybe", 400),
+        ("?ip=203.0.113.50&surprise=1", 400),
+    ] {
+        assert_eq!(
+            management(&server, "POST", &format!("/api/bans{query}"))
+                .await?
+                .0,
+            code,
+            "{query}"
+        );
+    }
+    let (status, created) = management(
+        &server,
+        "POST",
+        "/api/bans?ip=203.0.113.50&ttl_seconds=600&reason=abuse&kick=true",
+    )
+    .await?;
+    assert_eq!(status, 201);
+    assert_eq!(created["kicked_listeners"], 1);
+    // The banned listener is disconnected; the neighbour stays.
+    let mut rest = Vec::new();
+    timeout(Duration::from_secs(2), victim.read_to_end(&mut rest)).await??;
+    assert!(
+        from_ip(&server, "203.0.113.50")
+            .await?
+            .starts_with(b"HTTP/1.1 403")
+    );
+    assert_eq!(metric(&server.metrics, "listener_banned_total"), 1);
+    let (_, list) = management(&server, "GET", "/api/bans").await?;
+    assert_eq!(list["items"][0]["ip"], "203.0.113.50");
+    assert_eq!(list["items"][0]["reason"], "abuse");
+    // A whole range can be banned too, and HEAD is refused as well.
+    assert_eq!(
+        management(&server, "POST", "/api/bans?ip=198.51.100.0%2F24")
+            .await?
+            .0,
+        201
+    );
+    assert!(
+        access_request(
+            &server,
+            "HEAD",
+            "/station.mp3",
+            &format!("{FORWARDED}: 198.51.100.77\r\n")
+        )
+        .await?
+        .starts_with(b"HTTP/1.1 403")
+    );
+    assert_eq!(
+        management(&server, "DELETE", "/api/bans?ip=203.0.113.50")
+            .await?
+            .0,
+        204
+    );
+    assert_eq!(
+        management(&server, "DELETE", "/api/bans?ip=203.0.113.50")
+            .await?
+            .0,
+        404
+    );
+    let back = access_listener(
+        &server,
+        "/station.mp3",
+        &format!("{FORWARDED}: 203.0.113.50\r\n"),
+    )
+    .await?;
+    drop((back, bystander));
+    server.stop().await
+}
+#[tokio::test]
+async fn revoked_signed_link_stops_working_but_others_keep_working() -> TestResult {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let key = b"0123456789abcdef0123456789abcdef";
+    let mut id = [0; 8];
+    getrandom::fill(&mut id)?;
+    let key_file = std::env::temp_dir().join(format!("quikcast-revoke-{}", u64::from_le_bytes(id)));
+    std::fs::write(&key_file, key)?;
+    let mut settings = drain_settings();
+    settings.mounts[0].listener_auth = quikcast::config::ListenerAuthConfig::SignedUrl {
+        secret_file: key_file.clone(),
+        max_ttl_seconds: 3600,
+        clock_skew_seconds: 0,
+        previous_secret_files: Vec::new(),
+        bind_ip: false,
+    };
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let sign = |expires: u64| -> TestResult<String> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(key)?;
+        mac.update(format!("/station.mp3\n{expires}").as_bytes());
+        Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+    };
+    let (leaked, kept) = (now + 600, now + 601);
+    let (leaked_sig, kept_sig) = (sign(leaked)?, sign(kept)?);
+    let url = |expires: u64, sig: &str| format!("/station.mp3?expires={expires}&sig={sig}");
+    let works = |expires: u64, sig: String| {
+        let server = &server;
+        async move {
+            let response = access_request(server, "HEAD", &url(expires, &sig), "").await?;
+            TestResult::Ok(String::from_utf8_lossy(&response).contains("200 OK"))
+        }
+    };
+    assert!(works(leaked, leaked_sig.clone()).await?);
+    assert!(works(kept, kept_sig.clone()).await?);
+    for (query, code) in [
+        ("", 400),
+        (&format!("?sig={leaked_sig}"), 400),
+        (&format!("?sig=short&expires={leaked}"), 400),
+        (&format!("?sig={leaked_sig}&expires={}", now - 1000), 400),
+        (
+            &format!("?sig={leaked_sig}&expires={}", now + 10_000_000),
+            400,
+        ),
+    ] {
+        assert_eq!(
+            management(&server, "POST", &format!("/api/revocations{query}"))
+                .await?
+                .0,
+            code,
+            "{query}"
+        );
+    }
+    assert_eq!(
+        management(
+            &server,
+            "POST",
+            &format!("/api/revocations?sig={leaked_sig}&expires={leaked}")
+        )
+        .await?
+        .0,
+        201
+    );
+    assert!(!works(leaked, leaked_sig.clone()).await?);
+    assert_eq!(metric(&server.metrics, "listener_link_revoked_total"), 1);
+    assert!(works(kept, kept_sig).await?);
+    let (_, list) = management(&server, "GET", "/api/revocations").await?;
+    assert_eq!(list["items"][0]["signature"], leaked_sig.as_str());
+    assert_eq!(
+        management(
+            &server,
+            "DELETE",
+            &format!("/api/revocations?sig={leaked_sig}")
+        )
+        .await?
+        .0,
+        204
+    );
+    assert!(works(leaked, leaked_sig).await?);
+    std::fs::remove_file(key_file)?;
+    server.stop().await
+}

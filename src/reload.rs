@@ -1203,25 +1203,25 @@ mod tests {
         assert!(
             admitted.mounts["/a"]
                 .listener_auth
-                .verify("/a", &old_query)
+                .verify("/a", &old_query, None)
                 .is_ok()
         );
         assert!(
             current.mounts["/a"]
                 .listener_auth
-                .verify("/a", &old_query)
+                .verify("/a", &old_query, None)
                 .is_err()
         );
         assert!(
             current.mounts["/a"]
                 .listener_auth
-                .verify("/a", &sign(new_key, now + 50)?)
+                .verify("/a", &sign(new_key, now + 50)?, None)
                 .is_err()
         );
         assert!(
             current.mounts["/a"]
                 .listener_auth
-                .verify("/a", &sign(new_key, now + 1)?)
+                .verify("/a", &sign(new_key, now + 1)?, None)
                 .is_ok()
         );
         Ok(())

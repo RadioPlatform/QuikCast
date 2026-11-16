@@ -37,6 +37,8 @@ impl KeyFile {
             secret_file: self.0.clone(),
             max_ttl_seconds: 100,
             clock_skew_seconds: 0,
+            previous_secret_files: Vec::new(),
+            bind_ip: false,
         }
     }
 }

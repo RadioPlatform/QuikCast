@@ -1112,6 +1112,39 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 
 Mount snapshots include `source_access` with deduplicated `ip_allow_rules` and `ip_deny_rules` counts; omitted policy has zero counts. IP rules, credentials and secret-file paths are not exposed. Server capabilities include `source-ip-access-control`. Private `/metrics` exposes the fixed unlabeled `source_access_denied_ip_total` counter separately from authentication and source admission accounting. There are no source ACL mutation endpoints. See [Source ingest IP access control](/guide/access-control#limit-who-can-broadcast) for policy, proxy resolution and protocol ordering.
 
+## Listener bans and link revocation
+
+Two groups of endpoints act on listeners at runtime. Both are kept **in memory**: they are lost on restart, every entry expires, and the lists are bounded. They are not shared between [replicas](/guide/replicas), so send the call to each node. Requests take query parameters and no body. `/api/server` advertises `listener-bans` and `listener-link-revocation`.
+
+### GET /api/bans
+
+Returns `{"items": [{"ip", "expires_in_seconds", "reason"}]}`: the active bans.
+
+### POST /api/bans?ip={address or CIDR}&ttl_seconds={n}&reason={text}&kick={true|false}
+
+Refuses an address or range, on mounts and HLS, before any other access rule. `ip` is required. `ttl_seconds` is 1 to 2,592,000 and defaults to 3,600. `reason` is optional, up to 128 bytes, and is kept for the list and the log. With `kick=true` every connected listener in that range is disconnected too. Responds `201` with `{"ip", "expires_in_seconds", "kicked_listeners"}`. Banning the same `ip` text again replaces its entry. At most 1,024 bans are held (`507 ban_list_full`). A banned listener gets a plain `403`.
+
+### DELETE /api/bans?ip={address or CIDR}
+
+Lifts a ban, using the same text it was created with. `204`, or `404 ban_not_found`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
+  "$QUIKCAST_ADMIN_URL/api/bans?ip=203.0.113.0%2F24&ttl_seconds=86400&kick=true&reason=scraper"
+```
+
+### GET /api/revocations
+
+Returns `{"items": [{"signature", "expires_in_seconds"}]}`: the revoked [signed links](/guide/signed-urls#revoke-a-single-link).
+
+### POST /api/revocations?sig={signature}&expires={unix seconds}
+
+Stops one signed link from working before it expires, without rotating the key. Pass the link's own `sig` and `expires`. `expires` must be in the future and within a week. The entry is dropped when the link would have expired anyway. Responds `201` with the list; `507 revocation_list_full` at 10,000 entries. Existing playback sessions are not interrupted; end them with a ban and `kick`, or `DELETE /api/listeners/{id}`.
+
+### DELETE /api/revocations?sig={signature}
+
+Re-enables a link. `204`, or `404 revocation_not_found`.
+
 ## Signed listener URL authentication
 
 See [signed expiring listener URLs](/guide/signed-urls) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.

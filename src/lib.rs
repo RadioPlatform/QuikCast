@@ -28,6 +28,7 @@ mod lifecycle;
 mod relay;
 
 mod access;
+mod bans;
 
 mod history;
 
