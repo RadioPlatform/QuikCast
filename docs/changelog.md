@@ -2,7 +2,7 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
+## 0.3.2 (2026-11-17)
 
 - **Listener bans.** New runtime controls for dealing with abuse without a reload: `POST /api/bans` refuses an address or range for a set time and can disconnect its listeners; `POST /api/revocations` kills one leaked signed link without rotating the key; `listeners_per_ip` limits how many listeners one address may hold (globally or per mount, answered with `429`); and `asns_allow` and `asns_deny` block whole networks using a bundled ASN database, or one you supply with `asn_database`. Bans and revocations are held in memory and expire on their own. See [Limit who can listen](/guide/access-control) and the [management API](/reference/management-api#listener-bans-and-link-revocation).
 
