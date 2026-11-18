@@ -246,6 +246,27 @@ const toml = computed(() => {
   return L.join('\n') + '\n'
 })
 
+// Minimal TOML highlighter for the lines this generator emits.
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const tomlHtml = computed(() =>
+  toml.value
+    .split('\n')
+    .map((line) => {
+      const t = line.trim()
+      if (t.startsWith('#')) return `<span class="tk-c">${esc(line)}</span>`
+      if (/^\[\[?[^\]]+\]\]?$/.test(t)) return `<span class="tk-t">${esc(line)}</span>`
+      const m = line.match(/^(\s*)([A-Za-z0-9_.-]+)(\s*=\s*)(.*)$/)
+      if (!m) return esc(line)
+      const value = esc(m[4]).replace(
+        /("(?:[^"\\]|\\.)*")|\b(true|false)\b|\b(\d+)\b/g,
+        (_all, str, bool, num) =>
+          str ? `<span class="tk-s">${str}</span>` : bool ? `<span class="tk-b">${bool}</span>` : `<span class="tk-n">${num}</span>`,
+      )
+      return `${m[1]}<span class="tk-k">${m[2]}</span>${esc(m[3])}${value}`
+    })
+    .join('\n'),
+)
+
 const secretsScript = computed(() => {
   const gen = secrets.value.filter((x) => x.generate)
   const dirs = [...new Set(secrets.value.map((x) => x.path.split('/').slice(0, -1).join('/')))]
@@ -439,7 +460,7 @@ function download() {
             <button type="button" class="cg-btn" @click="download">Download</button>
           </span>
         </div>
-        <pre class="cg-pre" tabindex="0"><code>{{ toml }}</code></pre>
+        <pre class="cg-pre" tabindex="0"><code v-html="tomlHtml"></code></pre>
         <p v-if="hasErrors" class="cg-fix">Fix the errors above before using this file.</p>
 
         <div class="cg-out-head">
@@ -496,6 +517,16 @@ function download() {
 .cg-actions { display: flex; gap: 6px; }
 .cg-pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--vp-code-block-bg); overflow: auto; font-size: 12.5px; line-height: 1.6; max-height: 460px; }
 .cg-pre code { font-family: var(--vp-font-family-mono); white-space: pre; color: var(--vp-c-text-1); }
+.cg-pre :deep(.tk-c) { color: var(--vp-c-text-3); font-style: italic; }
+.cg-pre :deep(.tk-t) { color: var(--vp-c-brand-1); font-weight: 600; }
+.cg-pre :deep(.tk-k) { color: #0369a1; }
+.cg-pre :deep(.tk-s) { color: #15803d; }
+.cg-pre :deep(.tk-n) { color: #b45309; }
+.cg-pre :deep(.tk-b) { color: #7c3aed; }
+.dark .cg-pre :deep(.tk-k) { color: #7dd3fc; }
+.dark .cg-pre :deep(.tk-s) { color: #86efac; }
+.dark .cg-pre :deep(.tk-n) { color: #fcd34d; }
+.dark .cg-pre :deep(.tk-b) { color: #c4b5fd; }
 .cg-issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .cg-issues li { margin: 0; padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; border-left: 3px solid; }
 .cg-issues .error { background: var(--vp-c-danger-soft); border-color: var(--vp-c-danger-1); }
