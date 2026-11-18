@@ -75,6 +75,7 @@ export default withMermaid(defineConfig({
           text: 'Reference',
           items: [
             { text: 'Configuration', link: '/reference/configuration' },
+            { text: 'Config generator', link: '/reference/config-generator' },
             { text: 'Command line and signals', link: '/reference/cli' },
             { text: 'Management API', link: '/reference/management-api' },
             { text: 'HLS ingest API', link: '/reference/hls-ingest-api' },

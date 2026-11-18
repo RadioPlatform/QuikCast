@@ -30,11 +30,15 @@ const APPENDICES = [
   ["C", "config/quikcast.docker.toml", "container starting point"],
 ];
 
+// Pages that are an interactive tool, with nothing for an agent to read.
+const INTERACTIVE = new Set(["reference/config-generator"]);
+
 const read = (path) => readFileSync(path, "utf8");
 const listed = new Set(PARTS.flatMap(([, pages]) => pages));
 for (const dir of ["guide", "reference"]) {
   for (const file of readdirSync(join(docs, dir))) {
-    if (file.endsWith(".md") && !listed.has(`${dir}/${file.slice(0, -3)}`)) {
+    const page = `${dir}/${file.slice(0, -3)}`;
+    if (file.endsWith(".md") && !listed.has(page) && !INTERACTIVE.has(page)) {
       throw new Error(`docs/${dir}/${file} is not listed in PARTS in scripts/build-ai-md.mjs`);
     }
   }

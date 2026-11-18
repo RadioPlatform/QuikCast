@@ -2,6 +2,8 @@
 
 Every setting Quikcast accepts, in the order you will meet them in a real file. Each entry tells you what the setting does, its type, its default, the values it accepts, and whether a SIGHUP reload applies it or it needs a restart.
 
+Prefer a form to a text editor? The [config generator](/reference/config-generator) builds a file for the common setups.
+
 New to Quikcast? Start with the [quickstart](/guide/quickstart) for a working local setup, then come back here when you need to know exactly what a line does. A copy-ready file with every option commented lives at `config/quikcast.reference.toml` in the repository; `config/quikcast.example.toml` is the short starting point.
 
 ## How to read this page
