@@ -689,8 +689,12 @@ mod tests {
         };
         config.mounts = (0..65).map(template).collect();
         // The default of 64 still refuses a 65th mount, naming the setting to raise.
-        let refused = config.validate().expect_err("65 mounts exceed the default cap");
-        assert!(refused.to_string().contains("limits.max_mounts"));
+        assert!(
+            config
+                .validate()
+                .is_err_and(|e| e.to_string().contains("limits.max_mounts")),
+            "65 mounts exceed the default cap"
+        );
         // Raising the cap (and the memory budget it needs) admits them.
         config.limits.max_mounts = 128;
         config.limits.retained_audio_budget = 8 * 1024 * 1024 * 1024;
