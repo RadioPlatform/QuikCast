@@ -58,7 +58,7 @@ export default withMermaid(defineConfig({
             { text: 'Relay another station', link: '/guide/relays' },
             { text: 'Primary and replica', link: '/guide/replicas' },
             { text: 'HLS for browsers and apps', link: '/guide/hls' },
-            { text: 'Use with AzuraCast', link: '/guide/azuracast' },
+            { text: 'Icecast-compatible API', link: '/guide/icecast-api' },
           ],
         },
         {

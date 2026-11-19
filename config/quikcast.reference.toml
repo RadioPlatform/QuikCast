@@ -58,7 +58,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # ---------------------------------------------------------------------------
 # Icecast-compatible admin API                                          (reload)
 # ---------------------------------------------------------------------------
-# Lets AzuraCast and other Icecast panels poll Quikcast as a remote Icecast server:
+# Lets Icecast control panels and monitoring tools poll Quikcast as a remote Icecast server:
 # /admin/stats, /admin/listmounts, /admin/listclients (listener IPs) and /admin/killclient
 # on the public listener. Off unless this section exists. Do not expose it to the internet.
 # [icecast_admin]

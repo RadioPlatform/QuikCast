@@ -943,7 +943,7 @@ impl ManagementConfig {
 
 /// Icecast-compatible admin API (`/admin/stats`, `/admin/listclients`,
 /// `/admin/killclient`, `/admin/listmounts`) on the streaming listener, so panels such
-/// as AzuraCast can use Quikcast as a remote Icecast server. Off unless this section exists.
+/// as Icecast control panels can use Quikcast as a remote Icecast server. Off unless this section exists.
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IcecastAdminConfig {

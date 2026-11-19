@@ -1,5 +1,5 @@
 //! Icecast-compatible admin API on the streaming listener, so panels such as
-//! AzuraCast can treat Quikcast as a remote Icecast server: `/admin/stats`,
+//! Icecast control panels can treat Quikcast as a remote Icecast server: `/admin/stats`,
 //! `/admin/listmounts`, `/admin/listclients` and `/admin/killclient`. Disabled
 //! unless `[icecast_admin]` is configured. Authentication is HTTP Basic with the
 //! configured admin credential, throttled per client like the management API.
@@ -188,7 +188,7 @@ fn host_of(head: &Head) -> &str {
 }
 
 /// `/status-json.xsl`: public JSON like Icecast's. A single source is an object and several
-/// are an array, because that is what clients such as AzuraCast's parser expect. A mount that
+/// are an array, because that is what Icecast clients' parsers expect. A mount that
 /// sets `hide_listener_count` reports 0 listeners, and `?mount=` narrows the result.
 fn status_json(
     head: &Head,

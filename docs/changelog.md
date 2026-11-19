@@ -4,7 +4,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## Unreleased
 
-- **Icecast admin API for AzuraCast.** A new `[icecast_admin]` table serves `/admin/stats`, `/admin/listmounts`, `/admin/listclients` and `/admin/killclient` and a public `/status-json.xsl` on the streaming listener, so AzuraCast and other Icecast panels can use Quikcast as a remote Icecast server and still read listener counts, IPs and user agents. Off by default. See [Use Quikcast with AzuraCast](/guide/azuracast).
+- **Icecast-compatible admin API.** A new `[icecast_admin]` table serves `/admin/stats`, `/admin/listmounts`, `/admin/listclients` and `/admin/killclient` and a public `/status-json.xsl` on the streaming listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server and still read listener counts, IPs and user agents. Off by default. See [Icecast-compatible admin API](/guide/icecast-api).
 
 ## 0.3.3 (2026-11-19)
 

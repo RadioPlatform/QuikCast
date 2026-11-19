@@ -251,7 +251,7 @@ What it does not do:
 
 ## `[icecast_admin]`
 
-Serves Icecast's admin API on the public listener, so AzuraCast and other Icecast panels can use Quikcast as a remote Icecast server. It is off unless this table exists. See [Use Quikcast with AzuraCast](/guide/azuracast).
+Serves Icecast's admin API on the public listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server. It is off unless this table exists. See [Icecast-compatible admin API](/guide/icecast-api).
 
 ```toml
 [icecast_admin]
