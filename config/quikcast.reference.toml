@@ -56,6 +56,17 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 #                       # Without TLS the token travels in clear text: use a TLS proxy, VPN or firewall.
 
 # ---------------------------------------------------------------------------
+# Icecast-compatible admin API                                          (reload)
+# ---------------------------------------------------------------------------
+# Lets AzuraCast and other Icecast panels poll Quikcast as a remote Icecast server:
+# /admin/stats, /admin/listmounts, /admin/listclients (listener IPs) and /admin/killclient
+# on the public listener. Off unless this section exists. Do not expose it to the internet.
+# [icecast_admin]
+# username = "admin"                          # default "admin"
+# password_file = "secrets/icecast-admin"     # exactly ONE of password_file / password, 16..512 bytes
+# password = "inline-machine-secret"          # prefer password_file
+
+# ---------------------------------------------------------------------------
 # Operator console                                            (reload)
 # ---------------------------------------------------------------------------
 # [ui]                         # [console] is accepted as an alias

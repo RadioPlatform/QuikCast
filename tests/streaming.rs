@@ -4409,3 +4409,157 @@ async fn revoked_signed_link_stops_working_but_others_keep_working() -> TestResu
     std::fs::remove_file(key_file)?;
     server.stop().await
 }
+
+fn admin_auth() -> String {
+    STANDARD.encode("admin:icecast-admin-password")
+}
+async fn icecast_get(
+    server: &TestServer,
+    path_and_query: &str,
+    auth: Option<String>,
+) -> TestResult<String> {
+    let header = auth.map_or(String::new(), |a| format!("Authorization: Basic {a}\r\n"));
+    let raw = request(
+        server.address,
+        format!("GET {path_and_query} HTTP/1.1\r\nHost: radio.test:8000\r\n{header}\r\n")
+            .as_bytes(),
+    )
+    .await?;
+    Ok(String::from_utf8(raw)?)
+}
+
+#[tokio::test]
+async fn icecast_admin_api_serves_stats_listclients_and_killclient() -> TestResult {
+    let mut cfg = config();
+    cfg.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some("icecast-admin-password".into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(cfg).await?;
+    let encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let _one = listener(&server).await?;
+    let _two = listener(&server).await?;
+
+    // Authentication: anonymous and wrong credentials are refused; the source secret is not an admin secret.
+    let anonymous = icecast_get(&server, "/admin/stats", None).await?;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    assert!(anonymous.to_lowercase().contains("www-authenticate: basic"));
+    let source_secret = icecast_get(&server, "/admin/stats", Some(auth(SECRET))).await?;
+    assert!(source_secret.starts_with("HTTP/1.1 401"));
+
+    let stats = icecast_get(&server, "/admin/stats", Some(admin_auth())).await?;
+    assert!(stats.starts_with("HTTP/1.1 200"), "{stats}");
+    assert!(stats.contains("<source mount=\"/station.mp3\">"), "{stats}");
+    assert!(stats.contains("<listeners>2</listeners>"));
+    assert!(stats.contains("<server_name>Test Station</server_name>"));
+    assert!(stats.contains("<listenurl>http://radio.test:8000/station.mp3</listenurl>"));
+    assert!(
+        !stats.contains("/other.mp3"),
+        "mounts without a source are not listed"
+    );
+    let stats_xml = icecast_get(&server, "/admin/stats.xml", Some(admin_auth())).await?;
+    assert!(stats_xml.contains("<listeners>2</listeners>"));
+    let mounts = icecast_get(&server, "/admin/listmounts", Some(admin_auth())).await?;
+    assert!(mounts.contains("<source mount=\"/station.mp3\"><listeners>2</listeners></source>"));
+
+    let clients = icecast_get(
+        &server,
+        "/admin/listclients?mount=/station.mp3",
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(clients.contains("<Listeners>2</Listeners>"), "{clients}");
+    assert!(clients.contains("<IP>127.0.0.1</IP>"));
+    assert_eq!(clients.matches("<listener>").count(), 2);
+    let id = clients
+        .split("<ID>")
+        .nth(1)
+        .and_then(|s| s.split("</ID>").next())
+        .ok_or("no listener id")?
+        .to_owned();
+    assert!(id.parse::<u64>()? > 0);
+    let missing = icecast_get(
+        &server,
+        "/admin/listclients?mount=/nope.mp3",
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(missing.starts_with("HTTP/1.1 400") && missing.contains("<return>0</return>"));
+    let no_mount = icecast_get(&server, "/admin/listclients", Some(admin_auth())).await?;
+    assert!(no_mount.starts_with("HTTP/1.1 400"));
+
+    let killed = icecast_get(
+        &server,
+        &format!("/admin/killclient?mount=/station.mp3&id={id}"),
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(killed.contains("<return>1</return>"), "{killed}");
+    until_listeners(&server, 1).await?;
+    let again = icecast_get(
+        &server,
+        &format!("/admin/killclient?mount=/station.mp3&id={id}"),
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(again.contains("<return>0</return>"));
+
+    // Artist/title are split, and the public JSON status works without credentials.
+    let np = icecast_get(
+        &server,
+        "/admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Daft+Punk+-+One+More+Time",
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(np.contains("<return>1</return>"));
+    let stats = icecast_get(&server, "/admin/stats", Some(admin_auth())).await?;
+    assert!(
+        stats.contains("<artist>Daft Punk</artist><title>One More Time</title>"),
+        "{stats}"
+    );
+    let json = icecast_get(&server, "/status-json.xsl?mount=/station.mp3", None).await?;
+    assert!(
+        json.starts_with("HTTP/1.1 200") && json.contains("application/json"),
+        "{json}"
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(json.split("\r\n\r\n").nth(1).ok_or("no body")?)?;
+    let source = &body["icestats"]["source"];
+    assert_eq!(source["listeners"], 1);
+    assert_eq!(source["listenurl"], "http://radio.test:8000/station.mp3");
+    assert_eq!(source["server_type"], "audio/mpeg");
+    assert_eq!(source["artist"], "Daft Punk");
+    assert_eq!(source["title"], "One More Time");
+    let none = icecast_get(&server, "/status-json.xsl?mount=/other.mp3", None).await?;
+    assert!(!none.contains("\"source\""), "{none}");
+
+    // The admin credential may also push titles, like Icecast's admin user.
+    let title = icecast_get(
+        &server,
+        "/admin/metadata?mount=%2Fstation.mp3&mode=updinfo&song=Hi",
+        Some(admin_auth()),
+    )
+    .await?;
+    assert!(title.contains("<return>1</return>"), "{title}");
+    drop(encoder);
+    server.stop().await
+}
+
+async fn until_listeners(server: &TestServer, expected: usize) -> TestResult {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let clients = icecast_get(
+                server,
+                "/admin/listclients?mount=/station.mp3",
+                Some(admin_auth()),
+            )
+            .await?;
+            if clients.contains(&format!("<Listeners>{expected}</Listeners>")) {
+                return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}

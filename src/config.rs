@@ -32,6 +32,7 @@ pub struct Config {
     pub replica: Option<ReplicaConfig>,
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
+    pub icecast_admin: Option<IcecastAdminConfig>,
     #[serde(alias = "console")]
     pub ui: UiConfig,
     pub trusted_proxies: TrustedProxiesConfig,
@@ -53,6 +54,7 @@ impl Default for Config {
             replica: None,
             hls: None,
             management: None,
+            icecast_admin: None,
             ui: UiConfig::default(),
             trusted_proxies: TrustedProxiesConfig::default(),
             tls: None,
@@ -296,6 +298,11 @@ impl Config {
         {
             *file = parent.join(&*file);
         }
+        if let (Some(parent), Some(icecast)) = (path.parent(), &mut config.icecast_admin)
+            && let Some(file) = &mut icecast.password_file
+        {
+            *file = parent.join(&*file);
+        }
         if let (Some(parent), Some(file)) = (path.parent(), &mut config.ui.password_file) {
             *file = parent.join(&*file);
         }
@@ -380,6 +387,9 @@ impl Config {
         }
         if let Some(management) = &self.management {
             management.validate(self.tls.is_some())?;
+        }
+        if let Some(icecast) = &self.icecast_admin {
+            icecast.credential()?;
         }
         if self.listen == self.admin_listen && self.listen.port() != 0 {
             return Err(Error::Configuration(
@@ -928,6 +938,41 @@ impl ManagementConfig {
                 None => "token".into(),
             })
         })
+    }
+}
+
+/// Icecast-compatible admin API (`/admin/stats`, `/admin/listclients`,
+/// `/admin/killclient`, `/admin/listmounts`) on the streaming listener, so panels such
+/// as AzuraCast can use Quikcast as a remote Icecast server. Off unless this section exists.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IcecastAdminConfig {
+    pub username: String,
+    pub password: Option<String>,
+    pub password_file: Option<std::path::PathBuf>,
+}
+impl Default for IcecastAdminConfig {
+    fn default() -> Self {
+        Self {
+            username: "admin".into(),
+            password: None,
+            password_file: None,
+        }
+    }
+}
+impl IcecastAdminConfig {
+    pub(crate) fn credential(&self) -> Result<crate::auth::Credential, Error> {
+        let bytes = match (&self.password, &self.password_file) {
+            (Some(password), None) => password.as_bytes().to_vec(),
+            (None, Some(path)) => crate::secrets::read(path, "password_file", 512)?,
+            _ => {
+                return Err(Error::Configuration(
+                    "icecast_admin: specify exactly one of password or password_file",
+                ));
+            }
+        };
+        crate::auth::Credential::new(&self.username, &bytes)
+            .map_err(|e| e.context("icecast_admin (password must be 16..512 bytes)"))
     }
 }
 

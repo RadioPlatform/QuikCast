@@ -46,6 +46,8 @@ pub(crate) struct Snapshot {
     pub trusted_proxies: TrustedProxies,
     pub tls: Option<tokio_rustls::TlsAcceptor>,
     pub management: Option<Bearer>,
+    /// Icecast-compatible `/admin/*` credential on the streaming listener.
+    pub icecast_admin: Option<Credential>,
     /// Remote administration policy; `None` keeps the loopback-only behaviour.
     pub management_remote: Option<RemoteAdmin>,
     pub ui: Option<Arc<crate::ui::Console>>,
@@ -89,6 +91,7 @@ impl StaticConfig {
             replica: _,
             hls: _,
             management,
+            icecast_admin: _,
             ui: _,
             trusted_proxies: _,
             tls,
@@ -294,6 +297,11 @@ impl Snapshot {
             access,
             trusted_proxies: config.trusted_proxies.prepare()?,
             tls: config.tls.as_ref().map(|t| t.acceptor()).transpose()?,
+            icecast_admin: config
+                .icecast_admin
+                .as_ref()
+                .map(|c| c.credential())
+                .transpose()?,
             management: config
                 .management
                 .as_ref()

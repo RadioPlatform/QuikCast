@@ -745,6 +745,12 @@ async fn route(
         }
         return metadata_update(&head, &runtime, &config);
     }
+    if !admin
+        && config.icecast_admin.is_some()
+        && let Some(route) = crate::icecast_admin::route_for(&head.path)
+    {
+        return crate::icecast_admin::handle(route, &head, &runtime, &config);
+    }
     if !admin && head.path == "/api/streams" {
         if head.method != Method::GET {
             return method_not_allowed("GET");
@@ -1089,7 +1095,13 @@ fn metadata_update(
             .map(|s| &s.credential)
             .or(config.source_credential.as_ref())
             .ok_or(Error::Unauthorized)?;
-        if !credential.accepts(head.headers.get("authorization")) {
+        let authorization = head.headers.get("authorization");
+        if !credential.accepts(authorization)
+            && !config
+                .icecast_admin
+                .as_ref()
+                .is_some_and(|admin| admin.accepts(authorization))
+        {
             return Err(Error::Unauthorized);
         }
         mount.update_title(update.block)

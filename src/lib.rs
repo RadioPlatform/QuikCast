@@ -21,6 +21,7 @@ mod secrets;
 mod transport;
 
 mod client;
+mod icecast_admin;
 mod management;
 
 mod lifecycle;

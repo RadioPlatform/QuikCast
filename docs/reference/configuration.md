@@ -249,6 +249,44 @@ What it does not do:
 - Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
 
+## `[icecast_admin]`
+
+Serves Icecast's admin API on the public listener, so AzuraCast and other Icecast panels can use Quikcast as a remote Icecast server. It is off unless this table exists. See [Use Quikcast with AzuraCast](/guide/azuracast).
+
+```toml
+[icecast_admin]
+username = "admin"
+password_file = "secrets/icecast-admin"
+```
+
+| Path | Returns |
+|---|---|
+| `/admin/stats` | Server totals and one `<source>` per live mount: listeners, artist, title, content type, bitrate, listen URL |
+| `/admin/listmounts` | Live mounts with their listener counts |
+| `/admin/listclients?mount=/radio.mp3` | One `<listener>` per client with `IP`, `UserAgent`, `Connected` (seconds) and `ID` |
+| `/admin/killclient?mount=/radio.mp3&id=…` | Disconnects that listener |
+| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
+
+A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`.
+
+### `username`
+
+> **Type** `string` · **Default** `"admin"` · **Applies** reload
+
+The Basic-auth user name.
+
+### `password_file`
+
+> **Type** `string` (path) · **Default** none · **Applies** reload
+
+Path to a file holding the password, 16–512 bytes. Set exactly one of `password_file` and `password`.
+
+### `password`
+
+> **Type** `string` · **Default** none · **Applies** reload
+
+The password written directly in the config. Prefer `password_file`.
+
 ## `[ui]`
 
 The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. It is compiled into the binary, so there is nothing else to install. It is off by default.
