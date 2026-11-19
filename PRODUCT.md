@@ -27,7 +27,7 @@ Readers move between a guide (how and why) and a reference (exact keys). They pa
 ## Brand Commitments
 - The name is written "Quikcast" in prose and the logo files in `docs/public` (logo.svg, logo-light.svg, logo-dark.svg) stay as they are.
 - The brand blue (#2563eb) remains the accent colour.
-- Footer attribution: "A QuikCast, RadioPlatform project by Streamafrica."
+- Footer attribution: "Quikcast, A RadioPlatform Project."
 
 ## Evidence on Hand
 Six real console screenshots in `docs/public/images`. No customer quotes, benchmarks or testimonials exist; none may be invented.
