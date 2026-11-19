@@ -2,14 +2,11 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
-
-- **Icecast-compatible admin API.** A new `[icecast_admin]` table serves `/admin/stats`, `/admin/listmounts`, `/admin/listclients` and `/admin/killclient` and a public `/status-json.xsl` on the streaming listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server and still read listener counts, IPs and user agents. Off by default. See [Icecast-compatible admin API](/guide/icecast-api).
-
 ## 0.3.3 (2026-11-19)
 
 - **The mount limit is configurable.** `limits.max_mounts` replaces the fixed cap of 64 static mounts. The default stays 64 and it accepts up to 1,024; raise `retained_audio_budget` along with it. Replicas follow the same setting. See [Limits](/reference/limits).
 - **Mounts can hide their listener count.** `hide_listener_count = true` keeps a mount's listener count off the public status page. When any mount sets it, the server-wide total is left off too, because it would reveal the hidden count.
+- **Icecast-compatible admin API.** A new `[icecast_admin]` table serves `/admin/stats`, `/admin/listmounts`, `/admin/listclients` and `/admin/killclient` and a public `/status-json.xsl` on the streaming listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server and still read listener counts, IPs and user agents. Off by default. See [Icecast-compatible admin API](/guide/icecast-api).
 
 ## 0.3.2 (2026-11-17)
 
