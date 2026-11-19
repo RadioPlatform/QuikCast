@@ -17,7 +17,7 @@ secret_file = "secrets/talk-source"
 listener_limit = 100
 ```
 
-Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts.
+Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts by default; raise [`limits.max_mounts`](/reference/configuration#max-mounts) (and `retained_audio_budget`) for more.
 
 You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see [reload](/guide/production#change-settings-without-stopping)). New streams are available at once and others are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names it. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
 

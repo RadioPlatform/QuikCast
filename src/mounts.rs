@@ -1676,6 +1676,7 @@ mod fallback_race_tests {
                 source_access: None,
                 charset: None,
                 max_listener_duration: 0,
+                hide_listener_count: false,
                 fallback_when_full: false,
                 intro: None,
                 listener_auth: Default::default(),

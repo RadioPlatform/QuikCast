@@ -126,7 +126,7 @@ const issues = computed(() => {
     for (const c of [...list(m.countriesAllow), ...list(m.countriesDeny)])
       if (!/^[A-Za-z]{2}$/.test(c)) err(`Mount ${label}: "${c}" is not a two-letter country code.`)
   })
-  if (mounts.value.length > 64) err('At most 64 static mounts are allowed.')
+  if (mounts.value.length > 64) err('At most 64 static mounts are allowed here; raise limits.max_mounts in the generated file to go higher.')
   if (!/^\S+:\d+$/.test(s.listen)) err('Public address must look like host:port, e.g. 0.0.0.0:8000.')
   if (!/^\S+:\d+$/.test(s.adminListen)) err('Admin address must look like host:port, e.g. 127.0.0.1:9090.')
   const loopback = /^(127\.|\[?::1\]?|localhost)/.test(s.adminListen)

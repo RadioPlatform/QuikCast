@@ -81,6 +81,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # flac_frame_bytes = 1048576         # one unresolved native FLAC frame
 # max_connections = 12000            # public sockets (admin has its own reserve of 32)
 # max_handshakes = 128               # connections still sending request headers / TLS
+# max_mounts = 64                    # 1-1024 static mounts; raise retained_audio_budget with it
 # max_listeners = 10000              # all mounts together
 # listeners_per_mount = 10000        # default per mount (0 = up to max_listeners)
 # retained_audio_budget = 2147483648 # bytes of retained audio, all mounts
@@ -91,7 +92,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
-# Mounts (encoder-fed streams). 1-64 static mounts.           (add/remove and credentials reload)
+# Mounts (encoder-fed streams). 1 to limits.max_mounts (64).         (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
 path = "/radio.mp3"                  # canonical: leading "/", no trailing "/", no duplicates
@@ -102,6 +103,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # fallback_when_full = true          # at listener_limit, serve new listeners from the fallback (needs fallback)
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
+# hide_listener_count = true         # keep this mount's listener count off the public status page
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
 # intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
@@ -215,7 +217,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret_file = "secrets/primary-password" # or secret = "..."
 # refresh_secs = 30                  # 5-3600, how often the stream list is checked
 # on_demand = true                   # connect to the primary only while someone listens
-# max_streams = 16                   # 1-48, also bounded by 64 mounts/relays and limits.relay_allocation_budget
+# max_streams = 16                   # 1-48, also bounded by limits.max_mounts, 64 relays and limits.relay_allocation_budget
 # only = ["/radio.mp3"]              # omit: everything the primary lists
 # public_url = "https://eu.example.com"   # this replica's own address; lets the primary redirect listeners here
 

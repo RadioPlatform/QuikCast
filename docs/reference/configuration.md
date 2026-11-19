@@ -332,7 +332,7 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **`["*"]`:** every mount, whatever the mode. It must be the only entry.
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
-Showing a mount publishes its availability, codec, content type and listener count. It does not give anyone access to play it.
+Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets [`hide_listener_count`](#hide-listener-count)). It does not give anyone access to play it.
 
 ## `[limits]`
 
@@ -353,6 +353,7 @@ Startup checks that the memory you reserve fits `retained_audio_budget`. If it d
 | `join_bytes` | `65536` | 0 to `ring_bytes` |
 | `max_connections` | `12000` | 1–100,000 |
 | `max_handshakes` | `128` | 1 to `max_connections` |
+| `max_mounts` | `64` | 1–1,024 |
 | `max_listeners` | `10000` | 1 to `max_connections` |
 | `listeners_per_mount` | `10000` | 0 to `max_listeners` |
 | `retained_audio_budget` | `2147483648` | enough for the reservation formula |
@@ -384,6 +385,10 @@ The most simultaneous TCP connections on the **public** listener, counting encod
 
 The most connections that may be waiting to send their request headers (or finish a TLS handshake) at one time. This is the main defence against slow-connection attacks. The admin listener has a separate reserve of 16.
 
+### `max_mounts`
+
+The most static `[[mounts]]` you may configure. The default is 64 and the ceiling is 1,024. Idle mounts are cheap, but every mount reserves audio memory (about 5.4 MB with default ring settings), so startup checks the total against [`retained_audio_budget`](#retained-audio-budget) and refuses to start if it does not fit. Raise the budget when you raise this. Changing it needs a restart. Mounts that encoders create on demand through [`[sources]`](#sources) are not counted here.
+
 ### `max_listeners`
 
 The most simultaneous **audio listeners** across all mounts. HLS downloads are ordinary requests and do not count here. This value also sizes the memory reservation, even when individual mounts are capped lower.
@@ -394,7 +399,7 @@ The default listener cap for each mount. `0` means no per-mount cap beyond `max_
 
 ### `retained_audio_budget`
 
-The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 2 GiB, enough for the maximum of 64 mounts with default listener limits. It is a ceiling for these checks, not memory Quikcast allocates up front. The exact formula is in [Capacity and limits](/reference/limits).
+The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 2 GiB, enough for the default maximum of 64 mounts with default listener limits. If you raise `max_mounts`, raise this budget with it. It is a ceiling for these checks, not memory Quikcast allocates up front. The exact formula is in [Capacity and limits](/reference/limits).
 
 ### `relay_allocation_budget`
 
@@ -428,7 +433,7 @@ The most bytes allowed for a single unfinished native FLAC frame. This is a size
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
 
-Configure 1–64 mounts. Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
+Configure 1 to [`limits.max_mounts`](#max-mounts) mounts (64 by default). Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
 
 ```toml
 [[mounts]]
@@ -491,6 +496,12 @@ secret_file = "secrets/automation-source"
 > **Type** `boolean` · **Default** `false` · **Applies** reload · **Requires** `fallback`
 
 When this mount has reached its `listener_limit`, serve new listeners from its `fallback` instead of refusing them. See [overflow when a mount is full](/guide/fallback#overflow-when-a-mount-is-full). Each mount in a chain decides for itself. If every mount is full the listener is refused. Server-wide `limits.max_listeners` is not affected.
+
+### `hide_listener_count`
+
+> **Type** `boolean` · **Default** `false` · **Applies** reload
+
+Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected.
 
 ### `listener_limit`
 
@@ -930,7 +941,7 @@ Whether replicated relays connect to the primary only while someone is listening
 
 > **Type** `integer` · **Default** `16` · **Range** 1–48 · **Applies** reload
 
-The most streams to copy, before the global limits of 64 mounts and 64 relays and `limits.relay_allocation_budget`. Streams beyond the limit are skipped with a warning, in alphabetical order.
+The most streams to copy, before the global limits of `limits.max_mounts` mounts and 64 relays and `limits.relay_allocation_budget`. Streams beyond the limit are skipped with a warning, in alphabetical order.
 
 ### `only`
 

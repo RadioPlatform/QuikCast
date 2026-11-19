@@ -19,6 +19,7 @@ That is enough for roughly **200 MB of reserved memory** and keeps startup check
 | Limit | Protects against |
 |---|---|
 | `max_connections`, `max_handshakes` | Too many sockets, and slow clients that connect but never finish asking. |
+| `max_mounts` | Configuring more streams than you have memory for. |
 | `max_listeners`, `listeners_per_mount` | Too much outbound bandwidth and memory for audio listeners. |
 | `retained_audio_budget` | The total memory promised to audio buffers and listeners. |
 | `ring_bytes`, `ring_entries`, `join_bytes` | How much recent audio each stream remembers. |
@@ -44,7 +45,7 @@ required = 2 × mounts × generation + max_listeners × listener
 | 1 mount, 1,000 listeners | 115 MB |
 | 4 mounts, 2,000 listeners | 255 MB |
 | 10 mounts, 10,000 listeners | 1.16 GB |
-| 64 mounts (the maximum), 10,000 listeners | 1.74 GB |
+| 64 mounts (the default maximum), 10,000 listeners | 1.74 GB |
 
 The defaults (`max_listeners = 10000` and a 2 GiB budget) already hold the maximum of 64 mounts, so you only meet this check after raising limits, lowering the budget, or turning on dynamic mounts. If the sum is too big you will see something like:
 
@@ -93,8 +94,8 @@ Some limits are built in and have no setting:
 |---|---|
 | Request headers | 16 KiB and 64 fields |
 | Configuration file | 128 KiB |
-| Mounts | 64 configured, plus dynamic mounts within the memory budget |
-| Relays | 16, each with up to 8 upstreams |
+| Mounts | `limits.max_mounts` configured (64 by default, at most 1,024), plus dynamic mounts within the memory budget |
+| Relays | 64, each with up to 8 upstreams |
 | IP rule lists | 10,000 distinct entries each |
 | User-Agent rule lists | 256 rules of 1–256 bytes |
 | Country lists | 249 codes |

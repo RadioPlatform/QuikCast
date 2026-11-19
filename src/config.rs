@@ -61,6 +61,9 @@ impl Default for Config {
     }
 }
 
+/// Hard ceiling for `limits.max_mounts`.
+pub(crate) const MAX_MOUNTS_CEILING: usize = 1024;
+
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -71,6 +74,7 @@ pub struct Limits {
     pub flac_frame_bytes: usize,
     pub max_connections: usize,
     pub max_handshakes: usize,
+    pub max_mounts: usize,
     pub max_listeners: usize,
     pub listeners_per_mount: usize,
     pub retained_audio_budget: usize,
@@ -91,10 +95,11 @@ impl Default for Limits {
             flac_frame_bytes: 1024 * 1024,
             max_connections: 12000,
             max_handshakes: 128,
+            max_mounts: 64,
             max_listeners: 10000,
             listeners_per_mount: 10000,
             // A ceiling for startup arithmetic, not a preallocation. Large enough that the
-            // maximum of 64 mounts fits alongside the default 10,000 listeners.
+            // default of 64 mounts fits alongside the default 10,000 listeners.
             retained_audio_budget: 2 * 1024 * 1024 * 1024,
             relay_allocation_budget: 32 * 1024 * 1024,
             header_timeout_ms: 5000,
@@ -132,6 +137,9 @@ pub struct MountConfig {
     /// Seconds a listener may stay connected before being disconnected. Zero is unlimited.
     #[serde(default)]
     pub max_listener_duration: u64,
+    /// Leave this mount's listener count off the public status page.
+    #[serde(default)]
+    pub hide_listener_count: bool,
     /// Audio file played to each new listener before the live stream (MP3 or AAC).
     #[serde(default)]
     pub intro: Option<std::path::PathBuf>,
@@ -345,14 +353,23 @@ impl Config {
         if let Some(hls) = &self.hls {
             hls.validate().map_err(|e| e.context("hls"))?;
         }
-        if (self.mounts.is_empty()
+        if self.mounts.is_empty()
             && self.hls.is_none()
             && self.replica.is_none()
-            && source_credential.is_none())
-            || self.mounts.len() > 64
+            && source_credential.is_none()
         {
             return Err(Error::Configuration(
-                "mounts: configure up to 64 static mounts and at least one mount, HLS, a [replica], or global source credentials",
+                "mounts: configure at least one mount, HLS, a [replica], or global source credentials",
+            ));
+        }
+        if self.mounts.len() > self.limits.max_mounts {
+            return Err(Error::validation(
+                "mounts",
+                format!(
+                    "{} static mounts configured but limits.max_mounts is {}; raise limits.max_mounts (and limits.retained_audio_budget if startup then asks for it)",
+                    self.mounts.len(),
+                    self.limits.max_mounts,
+                ),
             ));
         }
         let remote = self.management.as_ref().is_some_and(|m| m.allow_remote);
@@ -404,6 +421,11 @@ impl Config {
                 l.max_handshakes == 0 || l.max_handshakes > l.max_connections,
                 "limits.max_handshakes",
                 "must be greater than zero and not exceed limits.max_connections",
+            ),
+            (
+                !(1..=MAX_MOUNTS_CEILING).contains(&l.max_mounts),
+                "limits.max_mounts",
+                "must be 1..=1024",
             ),
             (
                 l.max_listeners == 0 || l.max_listeners > l.max_connections,
@@ -573,6 +595,7 @@ mod tests {
                 source_access: None,
                 charset: None,
                 max_listener_duration: 0,
+                hide_listener_count: false,
                 fallback_when_full: false,
                 intro: None,
                 listener_auth: Default::default(),
@@ -594,6 +617,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
@@ -645,6 +669,40 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn max_mounts_caps_static_mounts_and_is_bounded() -> Result<(), Error> {
+        let mut config = configured();
+        let template = |i: usize| MountConfig {
+            path: format!("/m{i}"),
+            fallback: None,
+            username: "source".into(),
+            secret: Some("0123456789abcdef-secret".into()),
+            secret_file: None,
+            listener_limit: None,
+            access: None,
+            source_access: None,
+            charset: None,
+            max_listener_duration: 0,
+            hide_listener_count: false,
+            fallback_when_full: false,
+            intro: None,
+            listener_auth: Default::default(),
+        };
+        config.mounts = (0..65).map(template).collect();
+        // The default of 64 still refuses a 65th mount, naming the setting to raise.
+        let refused = config.validate().expect_err("65 mounts exceed the default cap");
+        assert!(refused.to_string().contains("limits.max_mounts"));
+        // Raising the cap (and the memory budget it needs) admits them.
+        config.limits.max_mounts = 128;
+        config.limits.retained_audio_budget = 8 * 1024 * 1024 * 1024;
+        config.validate()?;
+        // The setting itself is bounded.
+        config.limits.max_mounts = 0;
+        assert!(config.validate().is_err());
+        config.limits.max_mounts = MAX_MOUNTS_CEILING + 1;
+        assert!(config.validate().is_err());
+        Ok(())
+    }
+    #[test]
     fn validates_native_mount_limits_secrets_and_reserved_routes() -> Result<(), Error> {
         let mut config = configured();
         config.mounts[0].listener_limit = Some(0);
@@ -666,6 +724,7 @@ mod tests {
             source_access: None,
             charset: None,
             max_listener_duration: 0,
+            hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
             listener_auth: Default::default(),
@@ -982,7 +1041,7 @@ mod default_limit_tests {
     #[test]
     fn default_limits_hold_the_maximum_number_of_static_mounts() -> Result<(), Error> {
         let limits = Limits::default();
-        for mounts in [1, 2, 3, 8, 64] {
+        for mounts in [1, 2, 3, 8, limits.max_mounts] {
             limits.dynamic_capacity(mounts)?;
         }
         Ok(())

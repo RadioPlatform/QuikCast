@@ -108,7 +108,7 @@ What to know:
 | `max_streams` | `16` | The most streams to copy (1 to 48). |
 | `only` | all | Copy only these paths, for example `["/radio.mp3"]`. |
 
-Every copied stream is one mount and one relay on the replica, so the usual limits apply: at most 64 mounts and 64 relays in total, and [`limits.relay_allocation_budget`](/reference/configuration#relay-allocation-budget) must have room for the relays (2 MiB each, 32 MiB by default, which is enough for 16). If the primary has more streams than fit, the replica copies the first ones in alphabetical order and logs a warning. Raise `max_streams` and the budget together if you need more.
+Every copied stream is one mount and one relay on the replica, so the usual limits apply: at most `limits.max_mounts` (64 by default) mounts and 64 relays in total, and [`limits.relay_allocation_budget`](/reference/configuration#relay-allocation-budget) must have room for the relays (2 MiB each, 32 MiB by default, which is enough for 16). If the primary has more streams than fit, the replica copies the first ones in alphabetical order and logs a warning. Raise `max_streams` and the budget together if you need more.
 
 ## Security
 

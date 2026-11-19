@@ -1187,7 +1187,9 @@ async function render() {
       side.append(
         element(
           "span",
-          m.available ? m.listeners + " listening" : "",
+          m.available && m.listeners != null
+            ? m.listeners + " listening"
+            : "",
           "stream-count",
         ),
       );

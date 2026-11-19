@@ -413,7 +413,8 @@ struct PublicMount {
     content_type: Option<&'static str>,
     /// As announced by the encoder; absent when it does not say.
     bitrate_kbps: Option<u32>,
-    listeners: usize,
+    /// Absent when the operator keeps this mount's count private.
+    listeners: Option<usize>,
 }
 #[derive(serde::Serialize)]
 struct PublicStatus {
@@ -421,7 +422,8 @@ struct PublicStatus {
     state: &'static str,
     uptime_ms: u64,
     active_sources: u64,
-    listeners: u64,
+    /// Absent when any mount keeps its count private, since the total would reveal it.
+    listeners: Option<u64>,
     hls_available: bool,
     /// Where listeners reach the streams, so the status page can offer play buttons.
     public_url: Option<String>,
@@ -463,7 +465,11 @@ fn status(
                 .source
                 .as_ref()
                 .and_then(|s| s.source_metadata.declared_bitrate_kbps),
-            listeners: info.active_listeners,
+            listeners: (!config
+                .mounts
+                .get(&info.path)
+                .is_some_and(|m| m.hide_listener_count))
+            .then_some(info.active_listeners),
             mount: info.path,
         })
         .collect::<Vec<_>>();
@@ -478,7 +484,8 @@ fn status(
         },
         uptime_ms: runtime.started.elapsed().as_millis() as u64,
         active_sources: runtime.metrics.active_sources.load(Relaxed),
-        listeners: runtime.metrics.active_listeners.load(Relaxed),
+        listeners: (!config.mounts.values().any(|m| m.hide_listener_count))
+            .then(|| runtime.metrics.active_listeners.load(Relaxed)),
         hls_available: runtime
             .hls()
             .as_ref()
@@ -884,6 +891,38 @@ mod tests {
         ))
         .await?;
         assert_eq!(listed, ["/guest", "/radio"]);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn a_mount_can_keep_its_listener_count_off_the_public_page()
+    -> Result<(), Box<dyn std::error::Error>> {
+        async fn payload(toml: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+            let config: Config = toml::from_str(toml)?;
+            let runtime = crate::server::Server::new(config)?.runtime;
+            let config = runtime.config.load_full();
+            let ui = config.ui.as_ref().ok_or("ui")?;
+            let response = status(ui, &runtime, &config)?;
+            Ok(serde_json::from_slice(
+                &response.into_body().collect().await?.to_bytes(),
+            )?)
+        }
+        let mounts = "[[mounts]]\npath='/radio'\nsecret='source-secret-0123456789'\n[[mounts]]\npath='/talk'\nsecret='source-secret-0123456789'\n";
+        let ui = "[ui]\nenabled=true\nmode='public'\n";
+        // Default: every count and the total are shown.
+        let shown = payload(&format!("{mounts}{ui}")).await?;
+        assert!(shown["listeners"].is_number());
+        assert!(shown["mounts"][0]["listeners"].is_number());
+        assert!(shown["mounts"][1]["listeners"].is_number());
+        // One mount opts out: its count and the total (which would reveal it) are absent,
+        // while the other mount still shows its own.
+        let hidden = payload(&format!(
+            "[[mounts]]\npath='/radio'\nsecret='source-secret-0123456789'\n[[mounts]]\npath='/talk'\nsecret='source-secret-0123456789'\nhide_listener_count=true\n{ui}"
+        ))
+        .await?;
+        assert!(hidden["listeners"].is_null());
+        assert!(hidden["mounts"][0]["listeners"].is_number());
+        assert_eq!(hidden["mounts"][1]["mount"], "/talk");
+        assert!(hidden["mounts"][1]["listeners"].is_null());
         Ok(())
     }
     #[tokio::test]

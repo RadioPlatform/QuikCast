@@ -26,7 +26,6 @@ use std::{
 
 /// Most mounts a replica will create, before the global mount and relay limits.
 pub(crate) const MAX_STREAMS: usize = 48;
-const MAX_MOUNTS: usize = 64;
 const LIST_LIMIT: usize = 256 * 1024;
 /// Set on the audio requests a replica makes, so the primary never redirects them.
 const REPLICA_MARK: &str = "x-quikcast-replica";
@@ -291,7 +290,7 @@ impl State {
         let room = replica
             .max_streams
             .min(relay_room)
-            .min(MAX_MOUNTS.saturating_sub(config.mounts.len()));
+            .min(config.limits.max_mounts.saturating_sub(config.mounts.len()));
         let on_demand = replica.on_demand;
         let candidates: Vec<_> = streams
             .iter()
@@ -328,6 +327,7 @@ impl State {
                 source_access: None,
                 charset: None,
                 max_listener_duration: 0,
+                hide_listener_count: false,
                 fallback_when_full: false,
                 intro: None,
                 listener_auth: Default::default(),
@@ -611,7 +611,7 @@ pub(crate) async fn supervise(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Re
                                 .as_ref()
                                 .is_none_or(|only| only.contains(path))
                         })
-                        .take(MAX_MOUNTS)
+                        .take(runtime.limits.max_mounts)
                         .collect();
                     dirty |= runtime.replica.set(&wanted);
                 }

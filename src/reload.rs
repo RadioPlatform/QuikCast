@@ -29,6 +29,8 @@ pub(crate) struct MountSettings {
     pub intro: Option<Arc<crate::intro::Intro>>,
     /// Fixed for the life of a mount: changing it needs a restart.
     pub listener_limit: Option<usize>,
+    /// Keep the listener count off the public status page.
+    pub hide_listener_count: bool,
 }
 pub(crate) struct Snapshot {
     pub generation: u64,
@@ -201,6 +203,7 @@ impl Snapshot {
                             .transpose()
                             .map_err(|e| e.context(format!("mounts[{index}].intro")))?,
                         listener_limit: m.listener_limit,
+                        hide_listener_count: m.hide_listener_count,
                     },
                 ))
             })
@@ -370,6 +373,7 @@ pub(crate) fn mount_set(
                 fallback_when_full: _,
                 charset: _,
                 max_listener_duration: _,
+                hide_listener_count: _,
                 intro: _,
             } = mount;
             let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
