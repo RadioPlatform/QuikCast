@@ -521,6 +521,27 @@ html[data-theme="dark"] {
       transform: translateX(250%);
     }
   }
+  /* Public page: placeholder rows shown until the first server state arrives. */
+  .skeleton .bone {
+    display: block;
+    border-radius: 6px;
+    background: var(--neutral-bg);
+    animation: skeleton-pulse 1.4s ease-in-out infinite;
+  }
+  .skeleton .bone-name {
+    width: 120px;
+    height: 16px;
+  }
+  .skeleton .bone-play {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+  }
+  @keyframes skeleton-pulse {
+    50% {
+      opacity: 0.45;
+    }
+  }
   /* ---- status ---- */
   .service-status {
     display: flex;
