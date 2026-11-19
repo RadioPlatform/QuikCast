@@ -5,6 +5,7 @@ import '@fontsource-variable/geist-mono'
 import 'vitepress/dist/client/theme-default/styles/icons.css'
 import './styles/tokens.css'
 import './styles/doc.css'
+import './styles/search.css'
 import Layout from './Layout.vue'
 import ConfigGenerator from './components/ConfigGenerator.vue'
 

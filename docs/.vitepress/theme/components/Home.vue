@@ -3,12 +3,11 @@ import { computed } from 'vue'
 import { Content, useData, withBase } from 'vitepress'
 
 type Action = { theme?: 'brand' | 'alt'; text: string; link: string }
-type Topic = { title: string; details: string; link: string; linkText?: string }
+type Topic = { title: string; details: string; link: string }
 
 const { frontmatter } = useData()
 const hero = computed(() => frontmatter.value.hero as { text: string; tagline?: string; actions?: Action[] })
 const topics = computed(() => (frontmatter.value.features ?? []) as Topic[])
-const facts = computed(() => (frontmatter.value.facts ?? []) as { label: string; value: string }[])
 </script>
 
 <template>
@@ -17,9 +16,6 @@ const facts = computed(() => (frontmatter.value.facts ?? []) as { label: string;
       <div class="copy">
         <h1>{{ hero.text }}</h1>
         <p v-if="hero.tagline" class="tagline">{{ hero.tagline }}</p>
-        <dl v-if="facts.length" class="facts">
-          <div v-for="f in facts" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
-        </dl>
         <div class="actions">
           <a
             v-for="(a, i) in hero.actions ?? []"
@@ -40,7 +36,7 @@ const facts = computed(() => (frontmatter.value.facts ?? []) as { label: string;
           <a :href="withBase(t.link)">
             <span class="name">{{ t.title }}</span>
             <span class="desc">{{ t.details }}</span>
-            <span class="go">{{ t.linkText ?? 'Read' }}
+            <span class="go" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
             </span>
           </a>
@@ -71,14 +67,6 @@ h1 {
 .btn.plain:hover { border-color: var(--text-3); background: var(--bg-soft); }
 .btn.text { padding: 0 6px; color: var(--brand-text); }
 .btn.text:hover { text-decoration: underline; text-underline-offset: 3px; }
-.facts {
-  margin: 24px 0 0; padding: 4px 14px; max-width: 34em; border: 1px solid var(--line); border-radius: var(--radius-sm);
-  background: var(--bg-soft); font-size: 0.8125rem; line-height: 1.7;
-}
-.facts div { display: flex; gap: 12px; padding: 4px 0; }
-.facts div + div { border-top: 1px solid var(--line); }
-.facts dt { flex: none; width: 4.5rem; color: var(--text-3); }
-.facts dd { margin: 0; font-family: var(--font-mono); font-weight: 500; color: var(--text); }
 
 /* The right column is the real quickstart (the page's Markdown body). */
 .demo :deep(h2) { margin: 0 0 6px; padding: 0; border: 0; font-size: 1.0625rem; }

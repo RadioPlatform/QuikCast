@@ -3,57 +3,34 @@ layout: home
 
 hero:
   text: A high-performance audio streaming server.
-  tagline: Built in Rust for internet radio and live broadcasts. One binary, one config file, every major audio format.
+  tagline: For internet radio and live broadcasts. One binary, one config file, every major audio format.
   actions:
     - theme: brand
-      text: Get started in 5 minutes
+      text: Get started
       link: /guide/quickstart
     - theme: alt
       text: What is Quikcast?
       link: /guide/introduction
-    - theme: alt
-      text: Configuration reference
-      link: /reference/configuration
-
-facts:
-  - label: Formats
-    value: MP3, AAC, Opus, Vorbis, FLAC
-  - label: Delivery
-    value: Icecast-style streams, HLS
-  - label: Config
-    value: One TOML file, reloads on SIGHUP
 
 features:
-  - icon: 🎙️
-    title: Works with your encoder
-    details: BUTT, Liquidsoap, FFmpeg and anything that speaks Icecast. MP3, AAC, Opus, Vorbis and FLAC.
+  - title: Works with your encoder
+    details: BUTT, Liquidsoap, FFmpeg and anything that speaks Icecast.
     link: /guide/connect-encoder
-    linkText: Connect an encoder
-  - icon: 📻
-    title: Many streams, one server
-    details: Run as many streams as you like, add backups that take over when a source drops, or rebroadcast another station (Icecast and SHOUTcast; HLS is experimental).
+  - title: Many streams, one server
+    details: Backups that take over when a source drops, and relays of other stations.
     link: /guide/mounts
-    linkText: Streams and mounts
-  - icon: 🌐
-    title: HLS for browsers and apps
-    details: Serve HLS audio to phones and web players alongside your classic stream.
+  - title: HLS for browsers and apps
+    details: Serve HLS to phones and web players alongside your classic stream.
     link: /guide/hls
-    linkText: Set up HLS
-  - icon: 🔒
-    title: Secure by default
-    details: Native HTTPS, IP and country rules, expiring links, and an admin API that never leaves localhost.
+  - title: Secure by default
+    details: HTTPS, IP and country rules, expiring links, and an admin API that stays on localhost.
     link: /guide/access-control
-    linkText: Control access
-  - icon: 🖥️
-    title: Built-in console
-    details: A web console for live status and listener management ships inside the binary. Nothing else to install.
+  - title: Built-in console
+    details: Live status and listener management, inside the binary.
     link: /guide/operator-console
-    linkText: Open the console
-  - icon: 📈
-    title: Easy to run
-    details: Health checks, Prometheus metrics, zero-downtime config reloads and a Docker image.
+  - title: Easy to run
+    details: Health checks, Prometheus metrics, config reloads and a Docker image.
     link: /guide/production
-    linkText: Production checklist
 ---
 
 ## The whole thing in 60 seconds
@@ -74,7 +51,3 @@ secret_file = "secrets/radio-source"
 ```sh
 quikcast --config quikcast.toml
 ```
-
-Point your encoder at `http://127.0.0.1:8000/radio.mp3` with the username `source` and your password, then open the same address in any player. That's a working radio station.
-
-[Follow the full quickstart →](/guide/quickstart)
