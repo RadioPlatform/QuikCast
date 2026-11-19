@@ -2,7 +2,7 @@
 
 ## Usage
 
-```text
+```sh
 quikcast [--config PATH] [--check]
 ```
 

@@ -1,10 +1,15 @@
-import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/geist-mono'
+// Icon masks used by the (reused) local-search dialog. Nothing else from the default theme is loaded.
+import 'vitepress/dist/client/theme-default/styles/icons.css'
+import './styles/tokens.css'
+import './styles/doc.css'
+import Layout from './Layout.vue'
 import ConfigGenerator from './components/ConfigGenerator.vue'
-import './custom.css'
 
 export default {
-  extends: DefaultTheme,
+  Layout,
   enhanceApp({ app }) {
     app.component('ConfigGenerator', ConfigGenerator)
   },

@@ -1,0 +1,127 @@
+/* Quikcast docs: design tokens.
+   Cool, blue-tinted neutrals and one accent. Light is the default; .dark is set by VitePress. */
+
+:root {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --bg: #ffffff;
+  --bg-soft: #f6f7f9;
+  --bg-sunken: #eceff3;
+  --bg-elev: #ffffff;
+  --line: #e4e7ec;
+  --line-strong: #cfd4dd;
+
+  --text: #12151c;
+  --text-2: #444b5a;
+  --text-3: #5f6776;
+
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-text: #1d4ed8;
+  --brand-soft: rgba(37, 99, 235, 0.09);
+  --on-brand: #ffffff;
+
+  --tip-bg: #edf8f2;      --tip-line: #b9e1c9;    --tip-text: #146236;
+  --info-bg: #eef3ff;     --info-line: #c4d5fa;   --info-text: #1d3f9c;
+  --warn-bg: #fff6e6;     --warn-line: #efd79d;   --warn-text: #874900;
+  --danger-bg: #fdefef;   --danger-line: #f2c2c2; --danger-text: #a01c1c;
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --popover-shadow: 0 12px 32px -8px rgba(18, 21, 28, 0.18), 0 2px 6px rgba(18, 21, 28, 0.06);
+
+  --nav-h: 56px;
+  --sidebar-w: 264px;
+  --outline-w: 224px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  color-scheme: light;
+
+  /* Aliases read by the reused VitePress local-search dialog. */
+  --vp-c-brand-1: var(--brand-text);
+  --vp-c-divider: var(--line);
+  --vp-backdrop-bg-color: rgba(10, 12, 17, 0.5);
+  --vp-local-search-bg: var(--bg-elev);
+  --vp-local-search-result-bg: var(--bg-elev);
+  --vp-local-search-result-border: var(--line);
+  --vp-local-search-result-selected-bg: var(--bg-elev);
+  --vp-local-search-result-selected-border: var(--brand);
+  --vp-local-search-highlight-bg: var(--brand);
+  --vp-local-search-highlight-text: var(--on-brand);
+}
+
+:root.dark {
+  --bg: #0a0c11;
+  --bg-soft: #10131a;
+  --bg-sunken: #161a23;
+  --bg-elev: #131720;
+  --line: #20252f;
+  --line-strong: #323a49;
+
+  --text: #e7e9ee;
+  --text-2: #a8aebc;
+  --text-3: #8b93a3;
+
+  --brand: #2563eb;
+  --brand-hover: #3b73f0;
+  --brand-text: #7ba8ff;
+  --brand-soft: rgba(123, 168, 255, 0.13);
+
+  --tip-bg: #0e1e16;      --tip-line: #1c4430;    --tip-text: #6ee3a0;
+  --info-bg: #0e1a30;     --info-line: #1e3a6c;   --info-text: #8fb8ff;
+  --warn-bg: #221a0a;     --warn-line: #55410f;   --warn-text: #f4c552;
+  --danger-bg: #2a1213;   --danger-line: #66262a; --danger-text: #ff9090;
+
+  --popover-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { scroll-behavior: auto; -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.7;
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection { background: color-mix(in srgb, var(--brand) 30%, transparent); }
+
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px; }
+
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Resets the reused local-search dialog relies on (normally supplied by the default theme's base CSS). */
+.VPLocalSearchBox a { color: inherit; text-decoration: none; }
+.VPLocalSearchBox ul { list-style: none; margin: 0; padding: 0; }
+.VPLocalSearchBox li { margin: 0; }
+.VPLocalSearchBox input { font-family: inherit; }
+.VPLocalSearchBox .shell { border: 1px solid var(--line-strong); box-shadow: var(--popover-shadow); }
+.VPLocalSearchBox .titles { font-size: 0.8125rem; }
+.VPLocalSearchBox mark { color: var(--on-brand); border-radius: 3px; padding: 0 2px; }
+
+@media print {
+  .nav, .sidebar, .aside, .doc-foot .pager, .site-foot, .skip, .scrim { display: none !important; }
+  .frame, .docs { display: block !important; padding: 0 !important; max-width: none !important; }
+  body { background: #fff; color: #000; }
+  .doc-content a { color: inherit; text-decoration: underline; }
+  .doc-content div[class*='language-'] > button.copy, .doc-content div[class*='language-'] .lang { display: none; }
+}

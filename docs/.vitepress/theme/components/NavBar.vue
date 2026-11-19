@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { useData, withBase } from 'vitepress'
+import { isExternal, useNavActive, type NavItem } from '../composables'
+
+defineProps<{ menuOpen: boolean }>()
+defineEmits<{ (e: 'menu'): void }>()
+
+const { theme, isDark } = useData()
+const navActive = useNavActive()
+const links = computed(() => (theme.value.nav ?? []) as NavItem[])
+const logo = computed(() => theme.value.logo as { light: string; dark: string; alt?: string } | undefined)
+
+// The search dialog is VitePress's own local-search box, loaded only when first opened.
+const SearchBox = defineAsyncComponent(() => import('vitepress/dist/client/theme-default/components/VPLocalSearchBox.vue'))
+const searchOpen = ref(false)
+const openSearch = () => (searchOpen.value = true)
+const shortcut = ref('Ctrl K')
+
+const isTyping = (e: KeyboardEvent) => {
+  const el = e.target as HTMLElement
+  return el?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName)
+}
+const onKey = (e: KeyboardEvent) => {
+  if ((e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping(e))) {
+    e.preventDefault()
+    openSearch()
+  }
+}
+onMounted(() => {
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) shortcut.value = '⌘ K'
+  window.addEventListener('keydown', onKey)
+})
+onUnmounted(() => window.removeEventListener('keydown', onKey))
+</script>
+
+<template>
+  <header class="nav">
+    <div class="nav-inner">
+      <button type="button" class="icon-btn menu" :aria-expanded="menuOpen" aria-label="Menu" @click="$emit('menu')">
+        <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path v-if="!menuOpen" d="M3 6h14M3 10h14M3 14h14" />
+          <path v-else d="M5 5l10 10M15 5 5 15" />
+        </svg>
+      </button>
+
+      <a class="brand" :href="withBase('/')" aria-label="Quikcast home">
+        <img v-if="logo" class="logo logo-light" :src="withBase(logo.light)" :alt="logo.alt ?? 'Quikcast'" height="22" />
+        <img v-if="logo" class="logo logo-dark" :src="withBase(logo.dark)" alt="" height="22" />
+      </a>
+
+      <nav class="links" aria-label="Main">
+        <a
+          v-for="item in links"
+          :key="item.text"
+          :href="isExternal(item.link) ? item.link : withBase(item.link ?? '/')"
+          :class="{ active: navActive(item) }"
+          :aria-current="navActive(item) ? 'page' : undefined"
+          :target="item.target"
+          :rel="item.rel"
+        >
+          {{ item.text }}
+        </a>
+      </nav>
+
+      <div class="tools">
+        <button type="button" class="search" aria-label="Search the documentation" @click="openSearch">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="5.5" />
+            <path d="m13.2 13.2 3.3 3.3" />
+          </svg>
+          <span class="search-label">Search</span>
+          <kbd>{{ shortcut }}</kbd>
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          :aria-label="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+          @click="isDark = !isDark"
+        >
+          <svg v-if="isDark" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="3.4" />
+            <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
+          </svg>
+          <svg v-else viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16.5 11.6A6.6 6.6 0 0 1 8.4 3.5a6.6 6.6 0 1 0 8.1 8.1Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <SearchBox v-if="searchOpen" @close="searchOpen = false" />
+</template>
+
+<style scoped>
+.nav { position: sticky; top: 0; z-index: 40; height: var(--nav-h); background: var(--bg); border-bottom: 1px solid var(--line); }
+.nav-inner { max-width: 1400px; height: 100%; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 28px; }
+.brand { display: flex; align-items: center; flex: none; }
+.logo { display: block; height: 22px; width: auto; border: 0; margin: 0; box-shadow: none; border-radius: 0; }
+.logo-dark { display: none; }
+
+.links { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.links a {
+  padding: 6px 12px; border-radius: var(--radius-sm); font-size: 0.875rem; font-weight: 500;
+  color: var(--text-2); text-decoration: none; white-space: nowrap; transition: color 0.15s, background-color 0.15s;
+}
+.links a:hover { color: var(--text); background: var(--bg-soft); }
+.links a.active { color: var(--text); background: var(--bg-sunken); }
+.links a[target='_blank']::after { content: '↗'; margin-left: 4px; font-size: 0.8em; color: var(--text-3); }
+
+.tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.search {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; cursor: pointer;
+  background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  color: var(--text-3); font-size: 0.875rem; transition: border-color 0.15s, color 0.15s;
+}
+.search:hover { border-color: var(--line-strong); color: var(--text-2); }
+.search-label { min-width: 120px; text-align: left; }
+.search kbd { font-family: var(--font-mono); font-size: 0.6875rem; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); color: var(--text-3); }
+
+.icon-btn {
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; cursor: pointer;
+  background: none; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-2);
+  transition: background-color 0.15s, color 0.15s;
+}
+.icon-btn:hover { background: var(--bg-soft); color: var(--text); }
+.menu { display: none; margin-left: -8px; }
+
+@media (max-width: 959px) {
+  .menu { display: grid; }
+  .links { display: none; }
+  .nav-inner { gap: 12px; padding: 0 16px; }
+  .search { margin-left: auto; width: 34px; padding: 0; justify-content: center; background: none; border-color: transparent; color: var(--text-2); }
+  .search:hover { background: var(--bg-soft); color: var(--text); border-color: transparent; }
+  .search-label, .search kbd { display: none; }
+  .tools { margin-left: auto; }
+  .tools .search { margin-left: 0; }
+}
+</style>
+
+<style>
+html.dark .nav .logo-light { display: none; }
+html.dark .nav .logo-dark { display: block; }
+</style>

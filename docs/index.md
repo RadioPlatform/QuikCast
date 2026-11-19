@@ -15,6 +15,14 @@ hero:
       text: Configuration reference
       link: /reference/configuration
 
+facts:
+  - label: Formats
+    value: MP3, AAC, Opus, Vorbis, FLAC
+  - label: Delivery
+    value: Icecast-style streams, HLS
+  - label: Config
+    value: One TOML file, reloads on SIGHUP
+
 features:
   - icon: 🎙️
     title: Works with your encoder

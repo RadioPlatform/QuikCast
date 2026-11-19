@@ -3298,7 +3298,7 @@ A reload is all or nothing. Existing listeners and encoders stay connected, and 
 
 ### Usage
 
-```text
+```sh
 quikcast [--config PATH] [--check]
 ```
 

@@ -5,11 +5,17 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 const base = process.env.DOCS_BASE ?? '/'
 
 export default withMermaid(defineConfig({
+  // Diagrams use neutral greys in light mode; the plugin switches to its dark theme by itself.
+  mermaid: {
+    theme: 'neutral',
+    themeVariables: { fontFamily: "'Geist Variable', ui-sans-serif, system-ui, sans-serif", fontSize: '15px' },
+  },
   title: 'Quikcast',
   description: 'A small, fast audio streaming server for internet radio and live broadcasts.',
   base,
   cleanUrls: true,
   lastUpdated: true,
+  scrollOffset: 88,
   sitemap: { hostname: 'https://quikcastdocs.streamafrica.net/' },
   // public/ is copied verbatim; keep raw Markdown there (ai.md) out of page rendering.
   srcExclude: ['internal/**', 'node_modules/**', 'public/**'],
@@ -65,7 +71,6 @@ export default withMermaid(defineConfig({
             { text: 'Operator console', link: '/guide/operator-console' },
             { text: 'Monitoring', link: '/guide/monitoring' },
             { text: 'Production checklist', link: '/guide/production' },
-            { text: 'Deploy on Dokploy', link: '/guide/dokploy' },
             { text: 'Troubleshooting', link: '/guide/troubleshooting' },
           ],
         },
