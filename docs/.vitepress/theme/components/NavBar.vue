@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useData, withBase } from 'vitepress'
-import { isExternal, useNavActive, type NavItem } from '../composables'
+import { isExternal, useNavActive, useTheme, type NavItem } from '../composables'
 
 defineProps<{ menuOpen: boolean }>()
 defineEmits<{ (e: 'menu'): void }>()
 
-const { theme, isDark } = useData()
+const { theme } = useData()
+const { pref, set: setTheme } = useTheme()
+const modes = [
+  { id: 'light', label: 'Light theme' },
+  { id: 'system', label: 'System theme' },
+  { id: 'dark', label: 'Dark theme' },
+] as const
 const navActive = useNavActive()
 const links = computed(() => (theme.value.nav ?? []) as NavItem[])
 const logo = computed(() => theme.value.logo as { light: string; dark: string; alt?: string } | undefined)
@@ -72,20 +78,32 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           <span class="search-label">Search</span>
           <kbd>{{ shortcut }}</kbd>
         </button>
-        <button
-          type="button"
-          class="icon-btn"
-          :aria-label="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
-          @click="isDark = !isDark"
-        >
-          <svg v-if="isDark" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-            <circle cx="10" cy="10" r="3.4" />
-            <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
-          </svg>
-          <svg v-else viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M16.5 11.6A6.6 6.6 0 0 1 8.4 3.5a6.6 6.6 0 1 0 8.1 8.1Z" />
-          </svg>
-        </button>
+        <div class="theme" role="radiogroup" aria-label="Color theme">
+          <button
+            v-for="m in modes"
+            :key="m.id"
+            type="button"
+            role="radio"
+            class="theme-btn"
+            :data-mode="m.id"
+            :aria-checked="pref === m.id"
+            :aria-label="m.label"
+            :title="m.label"
+            @click="setTheme(m.id)"
+          >
+            <svg v-if="m.id === 'light'" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4" />
+              <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
+            </svg>
+            <svg v-else-if="m.id === 'system'" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="15" height="10" rx="1.8" />
+              <path d="M7 17h6M10 13.5V17" />
+            </svg>
+            <svg v-else viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 11.6A6.6 6.6 0 0 1 8.4 3.5a6.6 6.6 0 1 0 8.1 8.1Z" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -126,6 +144,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 }
 .icon-btn:hover { background: var(--bg-soft); color: var(--text); }
 .menu { display: none; margin-left: -8px; }
+
+.theme { display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); }
+.theme-btn {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; cursor: pointer;
+  background: none; border: 0; border-radius: 6px; color: var(--text-3); transition: background-color 0.15s, color 0.15s;
+}
+.theme-btn:hover { color: var(--text); }
+/* Active state follows the attribute set by the inline head script, so there is no flicker before hydration. */
+:global(html[data-theme='light']) .theme-btn[data-mode='light'],
+:global(html[data-theme='system']) .theme-btn[data-mode='system'],
+:global(html[data-theme='dark']) .theme-btn[data-mode='dark'] { background: var(--bg-elev); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
 
 @media (max-width: 959px) {
   .menu { display: grid; }

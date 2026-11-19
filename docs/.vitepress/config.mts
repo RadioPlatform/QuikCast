@@ -23,7 +23,10 @@ export default withMermaid(defineConfig({
     // Pre-bundle Mermaid's CommonJS dependencies so the dev server can load them.
     optimizeDeps: { include: ['mermaid'] },
   },
+  // Light / System / Dark is handled by the theme (composables.ts), not by VitePress's two-state toggle.
+  appearance: false,
   head: [
+    ['script', {}, `(()=>{try{var p=localStorage.getItem('quikcast-theme')||'system';var d=p==='dark'||(p==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);var h=document.documentElement;h.classList.toggle('dark',d);h.dataset.theme=p}catch(e){}})()`],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }],
     ['meta', { name: 'theme-color', content: '#2563eb' }],
   ],

@@ -134,3 +134,44 @@ export function useDocBehaviors() {
   onMounted(() => document.addEventListener('click', onClick))
   onUnmounted(() => document.removeEventListener('click', onClick))
 }
+
+export type ThemePref = 'light' | 'system' | 'dark'
+const KEY = 'quikcast-theme'
+const pref = ref<ThemePref>('system')
+
+/** Light / System / Dark. "system" follows the OS setting live. The inline head script applies it before first paint. */
+export function useTheme() {
+  let media: MediaQueryList | undefined
+
+  const apply = () => {
+    const dark = pref.value === 'dark' || (pref.value === 'system' && !!media?.matches)
+    const root = document.documentElement
+    root.classList.toggle('dark', dark)
+    root.dataset.theme = pref.value
+  }
+  const set = (next: ThemePref) => {
+    pref.value = next
+    try {
+      next === 'system' ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, next)
+    } catch {
+      /* storage blocked: the choice lasts for this page view */
+    }
+    apply()
+  }
+  const onSystemChange = () => pref.value === 'system' && apply()
+
+  onMounted(() => {
+    media = matchMedia('(prefers-color-scheme: dark)')
+    try {
+      const saved = localStorage.getItem(KEY)
+      pref.value = saved === 'light' || saved === 'dark' ? saved : 'system'
+    } catch {
+      pref.value = 'system'
+    }
+    media.addEventListener('change', onSystemChange)
+    apply()
+  })
+  onUnmounted(() => media?.removeEventListener('change', onSystemChange))
+
+  return { pref, set }
+}
