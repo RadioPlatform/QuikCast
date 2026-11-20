@@ -302,7 +302,10 @@ impl SourceMetadata {
             ("ice-public", "icy-pub"),
             ("ice-audio-info", "ice-audio-info"),
         ] {
-            if let Some(value) = source.get(input) {
+            // Encoders such as Liquidsoap send empty ice-* fields; echoing them adds nothing.
+            if let Some(value) = source.get(input)
+                && !value.as_bytes().trim_ascii().is_empty()
+            {
                 size += value.as_bytes().len();
                 headers.insert(HeaderName::from_static(output), value.clone());
             }
@@ -335,6 +338,23 @@ impl SourceMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_source_headers_are_not_echoed() -> Result<(), Error> {
+        let mut source = HeaderMap::new();
+        source.insert("ice-name", HeaderValue::from_static("Station"));
+        for empty in ["ice-description", "ice-genre", "ice-audio-info"] {
+            source.insert(empty, HeaderValue::from_static(" "));
+        }
+        let headers = SourceMetadata::from_headers(&source)?.headers;
+        assert_eq!(
+            headers.get("icy-name").map(|v| v.as_bytes()),
+            Some(&b"Station"[..])
+        );
+        assert!(headers.get("icy-description").is_none());
+        assert!(headers.get("icy-genre").is_none());
+        assert!(headers.get("ice-audio-info").is_none());
+        Ok(())
+    }
     #[test]
     fn form_queries_preserve_values_and_enforce_decoded_key_and_size_bounds() -> Result<(), Error> {
         assert!(form_query("", 4)?.is_empty());
