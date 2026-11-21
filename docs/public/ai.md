@@ -1225,7 +1225,7 @@ Blank lines and `#` comments are ignored. Edit the file, then send the server a 
 countries_allow = ["GH", "NG"]
 ```
 
-Use two-letter [ISO country codes](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2). `countries_deny` works the same way in reverse. A country database is built into Quikcast, so this works with no extra setup. Addresses whose country is unknown (for example private network addresses) fail an allow list but pass a deny list.
+Use two-letter ISO country codes. `countries_deny` works the same way in reverse. A country database is built into Quikcast, so this works with no extra setup. Addresses whose country is unknown (for example private network addresses) fail an allow list but pass a deny list.
 
 > **Tip: Testing from your own machine**
 >

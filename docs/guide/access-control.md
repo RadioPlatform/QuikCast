@@ -78,7 +78,7 @@ Use it to keep out known bad tools, not as security. Anyone can change what thei
 
 ## Block whole networks
 
-Hosting providers and scrapers change addresses constantly but stay in one network. Block them by **ASN** (autonomous system number) using the ASN database built into Quikcast:
+Hosting providers and scrapers change addresses constantly but stay in one network. Block them by **ASN** ([autonomous system](https://en.wikipedia.org/wiki/Autonomous_system_(Internet)) number) using the ASN database built into Quikcast:
 
 ```toml
 [access]

@@ -64,7 +64,9 @@ function resolvePage(href, from) {
 function convertLinks(line, from) {
   return line
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[((?:[^[\]\\]|\\.|\[[^\]]*\])+)\]\(([^)\s]+)\)/g, (all, text, href, offset, whole) => {
+    .replace(/\[((?:[^[\]\\]|\\.|\[[^\]]*\])+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (all, text, href, offset, whole) => {
+      // Wikipedia links are explainers for people; an agent already knows the term.
+      if (/^https?:\/\/[a-z.]*wikipedia\.org\//i.test(href)) return text;
       if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return all; // http(s), mailto
       const page = resolvePage(href, from);
       if (page === from || !titles.has(page)) return text;

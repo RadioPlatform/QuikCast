@@ -585,6 +585,7 @@ function download() {
       <section class="cg-card">
         <h3>Listener restrictions</h3>
         <label class="cg-check"><input v-model="s.access" type="checkbox" /> Apply to every mount</label>
+        <p v-if="s.access" class="cg-note">Countries use <a href="https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2" target="_blank" rel="noopener">two-letter ISO codes</a>; networks use <a href="https://en.wikipedia.org/wiki/Autonomous_system_(Internet)" target="_blank" rel="noopener">AS numbers</a>.</p>
         <div v-if="s.access" class="cg-grid">
           <label>Allowed countries <input v-model="s.accCountriesAllow" placeholder="GH, NG" /></label>
           <label>Blocked countries <input v-model="s.accCountriesDeny" placeholder="XX" /></label>

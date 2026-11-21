@@ -610,7 +610,7 @@ No parameters. Lists the active listener sessions of a directory stream (see [`[
 
 HLS has no connection, so a session is one client address plus user agent. It is active if it fetched a playlist or segment within [`directory_session_timeout_secs`](/reference/configuration#directory-session-timeout-secs) (default 30). The client address honours `[trusted_proxies]` and `X-Forwarded-For`. At most 10,000 sessions are kept per stream; the least recently active are evicted first. Sessions reset on restart.
 
-`SessionInfo`: `id` (16 hex characters, a stable hash of client IP and user agent), `ip`, `user_agent` (up to 256 characters, or `null`), `country` (ISO 3166-1 alpha-2 from the `[access]` GeoIP database, or `null` for private or unknown addresses), `first_seen` and `last_seen` (Unix seconds), `duration_seconds` (`last_seen - first_seen`), `playlist_requests`, `segment_requests` (successful `GET`s, including initialization files) and `bytes_served` (response body bytes, `0` for `304`).
+`SessionInfo`: `id` (16 hex characters, a stable hash of client IP and user agent), `ip`, `user_agent` (up to 256 characters, or `null`), `country` ([ISO 3166-1 alpha-2](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2) from the `[access]` GeoIP database, or `null` for private or unknown addresses), `first_seen` and `last_seen` (Unix seconds), `duration_seconds` (`last_seen - first_seen`), `playlist_requests`, `segment_requests` (successful `GET`s, including initialization files) and `bytes_served` (response body bytes, `0` for `304`).
 
 **Example request**
 
