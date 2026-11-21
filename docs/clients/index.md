@@ -4,7 +4,7 @@ A client library wraps the [management API](/reference/management-api) so your o
 
 | Language | Package | Status |
 |---|---|---|
-| [PHP](/clients/php) | `quikcast/quikcast-php` | Covers the whole management API, source metadata updates, health and metrics |
+| [PHP](/clients/php) | `quikcast/quikcast` | Covers the whole management API, source metadata updates, health and metrics |
 
 More languages may follow. Until then, any language can call the [management API](/reference/management-api) directly: it is plain HTTP with a Bearer token and JSON responses.
 

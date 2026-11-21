@@ -5064,7 +5064,7 @@ A client library wraps the "Management API" so your own code can read stats, lis
 
 | Language | Package | Status |
 |---|---|---|
-| PHP (see "PHP client") | `quikcast/quikcast-php` | Covers the whole management API, source metadata updates, health and metrics |
+| PHP (see "PHP client") | `quikcast/quikcast` | Covers the whole management API, source metadata updates, health and metrics |
 
 More languages may follow. Until then, any language can call the "Management API" directly: it is plain HTTP with a Bearer token and JSON responses.
 
@@ -5100,7 +5100,7 @@ A client is released separately from the server and reads only the fields it kno
 
 ## PHP client
 
-`quikcast/quikcast-php` is a PHP library for the "Management API". It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
+`quikcast/quikcast` is a PHP library for the "Management API". It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
 
 Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/RadioPlatform/quikcastphp).
 
@@ -5109,7 +5109,7 @@ Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/Rad
 It needs PHP 8.4 or newer.
 
 ```sh
-composer require quikcast/quikcast-php
+composer require quikcast/quikcast
 ```
 
 ### Connect

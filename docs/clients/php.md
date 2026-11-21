@@ -1,6 +1,6 @@
 # PHP client
 
-`quikcast/quikcast-php` is a PHP library for the [management API](/reference/management-api). It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
+`quikcast/quikcast` is a PHP library for the [management API](/reference/management-api). It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
 
 Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/RadioPlatform/quikcastphp).
 
@@ -9,7 +9,7 @@ Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/Rad
 It needs PHP 8.4 or newer.
 
 ```sh
-composer require quikcast/quikcast-php
+composer require quikcast/quikcast
 ```
 
 ## Connect
