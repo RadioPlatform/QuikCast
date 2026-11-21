@@ -19,7 +19,7 @@ This file is the complete documentation for configuring **Quikcast**, a self-hos
 - **Use a distinct secret per scope** (each mount, the HLS ingest credential, the management token, signing keys). The HLS secret must differ from every mount secret.
 - **Usernames** are 1-64 ASCII graphic bytes, no whitespace or `:`. The default source username is `source`.
 - **Two listeners.** `listen` (default `127.0.0.1:8000`) is public: listeners, encoders, HLS. `admin_listen` (default `127.0.0.1:9090`) is private and **must be a loopback address** unless `[management] allow_remote = true` is set (which also needs a token; see Part 5): it serves `/health/live`, `/health/ready`, `/metrics`, the management API and the HLS ingest API. In Docker set `listen = "0.0.0.0:8000"` and keep `admin_listen` on loopback; never publish the admin port.
-- **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`, `/console`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1-64 static mounts.
+- **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`, `/console`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1 to `limits.max_mounts` static mounts (default 64, max 1024).
 - **Mounts need credentials** (`secret_file` or `secret`) unless `[sources]` supplies usable global source credentials.
 - **Playlist files.** Appending `.m3u`, `.pls` or `.xspf` to a mount path (for example `/stations/jazz.m3u`) returns a one-entry playlist pointing at the stream. See "Playlist files" in Part 2.
 - **Reloading.** `kill -HUP <pid>` reloads policy, proxy, credential, fallback, relay and HLS CORS/auth settings atomically; a failed reload keeps the old config. Adding or removing a `[[mounts]]` also reloads: a new stream appears without touching the others, and a removed one disconnects its encoder and listeners. Listening addresses, a mount's `listener_limit`, enabling/disabling `[tls]`, every `[limits]` value and HLS capacity settings need a **restart**. Full table: "What can be reloaded" in Part 5.
@@ -116,10 +116,11 @@ With `--service` the configuration is `/etc/quikcast/quikcast.toml` and secrets 
 ## Table of contents
 
 - Part 1: Getting started: What is Quikcast?, Install, Quickstart, Connect an encoder
-- Part 2: Streaming: Streams and mounts, Backup streams (fallback), Relay another station, Primary and replica servers, HLS for browsers and apps
+- Part 2: Streaming: Streams and mounts, Backup streams (fallback), Relay another station, Primary and replica servers, HLS for browsers and apps, Icecast-compatible admin API
 - Part 3: Security: Limit who can listen, Signed, expiring links, HTTPS and proxies
 - Part 4: Running it: Operator console, Monitoring, Production checklist, Deploy on Dokploy, Troubleshooting
 - Part 5: Reference: Configuration reference, Command line and signals, Management API, HLS ingest API, Metrics, Capacity and limits, Glossary
+- Part 6: Client libraries: Client libraries, PHP client
 - Appendix A: config/quikcast.reference.toml (every option, commented)
 - Appendix B: config/quikcast.example.toml (short starting point)
 - Appendix C: config/quikcast.docker.toml (container starting point)
@@ -186,7 +187,23 @@ If you use Liquidsoap, keep it. Liquidsoap decides what plays (playlists, a live
 
 ## Install
 
-Two ways to get the same single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
+The install script sets up the single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
+
+### Requirements
+
+Quikcast is one program with no database and no other runtime. It needs a Linux machine and a few free ports.
+
+| | Needed |
+|---|---|
+| **Operating system** | Linux, x86_64 or arm64, with glibc 2.35 or newer: Ubuntu 22.04 or later, Debian 12 or later, and similar. Alpine (musl) is not supported. Installing the service also needs systemd. |
+| **Tools for the install script** | `curl` (or `wget`), `tar`, and `sha256sum` (or `shasum`). The script uses `sudo` when it must write to a protected folder. |
+| **Memory and CPU** | Audio is passed through, not re-encoded, so CPU use is low and a small VPS is enough for a station. Memory grows with listeners: about 115 MB reserved for 1 mount and 1,000 listeners. See "Capacity and limits". |
+| **Bandwidth** | This is usually the real limit. Each listener downloads the stream's bitrate, so 1,000 listeners on a 128 kbps stream need about 128 Mbps of upload. |
+| **Ports** | `8000` for listeners and encoders (`listen`). `9090` for the admin address, which stays on the machine itself. With HTTPS, `443`. Getting a Let's Encrypt certificate also needs port `80` free. |
+| **Open files** | One per listener. For large audiences raise the limit, as in the "Production checklist". |
+| **For HTTPS with `--domain`** | `certbot`, and a DNS record pointing your name at the server. |
+
+The install script and `qc` run on Linux only.
 
 ### Install script (recommended)
 
@@ -221,10 +238,6 @@ That creates a `quikcast` system user, a starter configuration in `/etc/quikcast
 | `--restart` | Restart the service after installing. |
 
 `--listen`, `--domain` and `--tls-*` are applied with `qc listen` and `qc tls` (below). The previous configuration is kept as `quikcast.toml.bak`, and a change that fails the configuration check is not applied. The service may bind ports below 1024, so 443 works without root.
-
-> **Tip: Linux requirements**
->
-> Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. The script needs `curl` (or `wget`) and `tar`, and uses `sudo` when it must write to a protected folder.
 
 ### Manage Quikcast with `qc`
 
@@ -262,30 +275,6 @@ Updating and running:
 | `qc uninstall [--purge]` | Remove Quikcast. `--purge` also deletes `/etc/quikcast`. |
 
 An update replaces the program file but does not restart a running server, because a restart disconnects listeners. Apply it with `qc restart` when you are ready, or drain first (see "Production checklist").
-
-### Docker
-
-The repository includes a `Dockerfile` and a `docker-compose.yml` for local trials and for platforms such as Dokploy.
-
-```sh
-git clone https://github.com/RadioPlatform/QuikCast.git
-cd QuikCast
-
-# Create the encoder password the Docker config expects
-mkdir -p secrets.docker
-openssl rand -hex 16 | tr -d '\n' > secrets.docker/radio-source
-chmod 644 secrets.docker/radio-source
-
-docker compose up --build
-```
-
-The container runs as a non-root user, so the secret file must be readable by others (`chmod 644`). The streaming port `8000` is published. The admin port `9090` stays inside the container on purpose; check health from inside it:
-
-```sh
-docker compose exec quikcast curl -fsS http://127.0.0.1:9090/health/live
-```
-
-Inside Docker the config must set `listen = "0.0.0.0:8000"`, which `config/quikcast.docker.toml` already does. More on running containers in the "Production checklist".
 
 ### Check your install
 
@@ -506,7 +495,7 @@ secret_file = "secrets/talk-source"
 listener_limit = 100
 ```
 
-Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts.
+Listeners play `http://your-server:8000/main.mp3` and `http://your-server:8000/talk.mp3`. You can have up to 64 mounts by default; raise `limits.max_mounts` (see "Configuration reference") (and `retained_audio_budget`) for more.
 
 You can add or remove a `[[mounts]]` block while the server runs: edit the file and send `SIGHUP` (see "Production checklist"). New streams are available at once and others are not interrupted. Removing a block **disconnects that stream's encoder and listeners**, and the log names it. A reload is refused, and the old configuration kept, if the new path is already used by an encoder-created stream or the memory limits no longer fit.
 
@@ -950,7 +939,7 @@ What to know:
 | `max_streams` | `16` | The most streams to copy (1 to 48). |
 | `only` | all | Copy only these paths, for example `["/radio.mp3"]`. |
 
-Every copied stream is one mount and one relay on the replica, so the usual limits apply: at most 64 mounts and 64 relays in total, and `limits.relay_allocation_budget` (see "Configuration reference") must have room for the relays (2 MiB each, 32 MiB by default, which is enough for 16). If the primary has more streams than fit, the replica copies the first ones in alphabetical order and logs a warning. Raise `max_streams` and the budget together if you need more.
+Every copied stream is one mount and one relay on the replica, so the usual limits apply: at most `limits.max_mounts` (64 by default) mounts and 64 relays in total, and `limits.relay_allocation_budget` (see "Configuration reference") must have room for the relays (2 MiB each, 32 MiB by default, which is enough for 16). If the primary has more streams than fit, the replica copies the first ones in alphabetical order and logs a warning. Raise `max_streams` and the budget together if you need more.
 
 ### Security
 
@@ -1129,6 +1118,55 @@ Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and
 - **Public URLs are generated for you.** Players only need the master playlist address. Everything else comes from it.
 - **Protect a stream** with signed links (see "Signed, expiring links") if it should not be public.
 - **Caching is already tuned.** Playlists are `no-cache`; ingested segments are immutable and cached for a year, which is what CDNs want.
+
+## Icecast-compatible admin API
+
+Control panels and monitoring tools built for Icecast read listener counts and listener IPs from Icecast's admin API. Quikcast serves the same API, so it can take Icecast's place as a remote server without losing those numbers.
+
+### Turn it on
+
+Add a credential for the client. The password must be at least 16 characters.
+
+```toml
+[icecast_admin]
+username = "admin"
+password_file = "secrets/icecast-admin"
+```
+
+Reload the configuration (send `SIGHUP`, see the CLI reference (see "Command line and signals")) and check it:
+
+```sh
+curl -u "admin:$(cat secrets/icecast-admin)" \
+  "http://127.0.0.1:8000/admin/listclients?mount=/radio.mp3"
+```
+
+### What is served
+
+| Path | Use |
+|---|---|
+| `/admin/stats` | Totals and per-mount listeners, artist, title, bitrate, listen URL |
+| `/admin/listmounts` | Live mounts and listener counts |
+| `/admin/listclients?mount=…` | Each listener's IP, user agent, seconds connected and ID |
+| `/admin/killclient?mount=…&id=…` | Disconnects one listener |
+| `/status-json.xsl` | Public JSON status with no login. Clients use it as a fallback when `/admin/stats` fails |
+
+Listener IDs are numbers, as in Icecast. A title written "Artist - Title" is reported as separate artist and title. Behind a proxy, set up `[trusted_proxies]` (see "Configuration reference") so the IPs reported are the real listeners', not the proxy's.
+
+### Point a client at it
+
+Many Icecast clients log in as the user `admin` with no way to change it, so leave `username` at its default. The password a client sends must match the `[icecast_admin]` password. Because Quikcast requires at least 16 characters, an old short Icecast password will not work; set a new one in the client too.
+
+1. Create the mount in `quikcast.toml` with the source password your encoder or panel will use.
+2. In the client, add a remote Icecast server with Quikcast's host and port, the mount, and the admin user and password above.
+3. Check that listener counts and the listener list appear.
+
+### Security
+
+`/admin/listclients` exposes listener IP addresses, so treat the credential as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
+
+### Not supported
+
+`/admin/moveclients`, `/admin/fallbacks` and the per-mount web admin pages are not implemented. Manage mounts in the config file or the "Management API".
 
 ---
 
@@ -1682,7 +1720,7 @@ enabled = true
 mode = "public"
 ```
 
-It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening. An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
+It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference")). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
 Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set.
 
@@ -2457,6 +2495,44 @@ What it does not do:
 - Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
 
+### `[icecast_admin]`
+
+Serves Icecast's admin API on the public listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server. It is off unless this table exists. See "Icecast-compatible admin API".
+
+```toml
+[icecast_admin]
+username = "admin"
+password_file = "secrets/icecast-admin"
+```
+
+| Path | Returns |
+|---|---|
+| `/admin/stats` | Server totals and one `<source>` per live mount: listeners, artist, title, content type, bitrate, listen URL |
+| `/admin/listmounts` | Live mounts with their listener counts |
+| `/admin/listclients?mount=/radio.mp3` | One `<listener>` per client with `IP`, `UserAgent`, `Connected` (seconds) and `ID` |
+| `/admin/killclient?mount=/radio.mp3&id=…` | Disconnects that listener |
+| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
+
+A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`.
+
+#### `username`
+
+> **Type** `string` · **Default** `"admin"` · **Applies** reload
+
+The Basic-auth user name.
+
+#### `password_file`
+
+> **Type** `string` (path) · **Default** none · **Applies** reload
+
+Path to a file holding the password, 16–512 bytes. Set exactly one of `password_file` and `password`.
+
+#### `password`
+
+> **Type** `string` · **Default** none · **Applies** reload
+
+The password written directly in the config. Prefer `password_file`.
+
 ### `[ui]`
 
 The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. It is compiled into the binary, so there is nothing else to install. It is off by default.
@@ -2540,7 +2616,7 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **`["*"]`:** every mount, whatever the mode. It must be the only entry.
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
-Showing a mount publishes its availability, codec, content type and listener count. It does not give anyone access to play it.
+Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets `hide_listener_count`). It does not give anyone access to play it.
 
 ### `[limits]`
 
@@ -2561,6 +2637,7 @@ Startup checks that the memory you reserve fits `retained_audio_budget`. If it d
 | `join_bytes` | `65536` | 0 to `ring_bytes` |
 | `max_connections` | `12000` | 1–100,000 |
 | `max_handshakes` | `128` | 1 to `max_connections` |
+| `max_mounts` | `64` | 1–1,024 |
 | `max_listeners` | `10000` | 1 to `max_connections` |
 | `listeners_per_mount` | `10000` | 0 to `max_listeners` |
 | `retained_audio_budget` | `2147483648` | enough for the reservation formula |
@@ -2592,6 +2669,10 @@ The most simultaneous TCP connections on the **public** listener, counting encod
 
 The most connections that may be waiting to send their request headers (or finish a TLS handshake) at one time. This is the main defence against slow-connection attacks. The admin listener has a separate reserve of 16.
 
+#### `max_mounts`
+
+The most static `[[mounts]]` you may configure. The default is 64 and the ceiling is 1,024. Idle mounts are cheap, but every mount reserves audio memory (about 5.4 MB with default ring settings), so startup checks the total against `retained_audio_budget` and refuses to start if it does not fit. Raise the budget when you raise this. Changing it needs a restart. Mounts that encoders create on demand through `[sources]` are not counted here.
+
 #### `max_listeners`
 
 The most simultaneous **audio listeners** across all mounts. HLS downloads are ordinary requests and do not count here. This value also sizes the memory reservation, even when individual mounts are capped lower.
@@ -2602,7 +2683,7 @@ The default listener cap for each mount. `0` means no per-mount cap beyond `max_
 
 #### `retained_audio_budget`
 
-The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 2 GiB, enough for the maximum of 64 mounts with default listener limits. It is a ceiling for these checks, not memory Quikcast allocates up front. The exact formula is in "Capacity and limits".
+The total memory, in bytes, Quikcast promises it can use for audio rings, parser buffers and listener references. Startup calculates what your mounts and `max_listeners` require and refuses to start if that exceeds the budget. Default 2 GiB, enough for the default maximum of 64 mounts with default listener limits. If you raise `max_mounts`, raise this budget with it. It is a ceiling for these checks, not memory Quikcast allocates up front. The exact formula is in "Capacity and limits".
 
 #### `relay_allocation_budget`
 
@@ -2636,7 +2717,7 @@ The most bytes allowed for a single unfinished native FLAC frame. This is a size
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
 
-Configure 1–64 mounts. Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
+Configure 1 to `limits.max_mounts` mounts (64 by default). Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
 
 ```toml
 [[mounts]]
@@ -2699,6 +2780,12 @@ secret_file = "secrets/automation-source"
 > **Type** `boolean` · **Default** `false` · **Applies** reload · **Requires** `fallback`
 
 When this mount has reached its `listener_limit`, serve new listeners from its `fallback` instead of refusing them. See "Backup streams (fallback)". Each mount in a chain decides for itself. If every mount is full the listener is refused. Server-wide `limits.max_listeners` is not affected.
+
+#### `hide_listener_count`
+
+> **Type** `boolean` · **Default** `false` · **Applies** reload
+
+Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected.
 
 #### `listener_limit`
 
@@ -3138,7 +3225,7 @@ Whether replicated relays connect to the primary only while someone is listening
 
 > **Type** `integer` · **Default** `16` · **Range** 1–48 · **Applies** reload
 
-The most streams to copy, before the global limits of 64 mounts and 64 relays and `limits.relay_allocation_budget`. Streams beyond the limit are skipped with a warning, in alphabetical order.
+The most streams to copy, before the global limits of `limits.max_mounts` mounts and 64 relays and `limits.relay_allocation_budget`. Streams beyond the limit are skipped with a warning, in alphabetical order.
 
 #### `only`
 
@@ -4792,6 +4879,7 @@ That is enough for roughly **200 MB of reserved memory** and keeps startup check
 | Limit | Protects against |
 |---|---|
 | `max_connections`, `max_handshakes` | Too many sockets, and slow clients that connect but never finish asking. |
+| `max_mounts` | Configuring more streams than you have memory for. |
 | `max_listeners`, `listeners_per_mount` | Too much outbound bandwidth and memory for audio listeners. |
 | `retained_audio_budget` | The total memory promised to audio buffers and listeners. |
 | `ring_bytes`, `ring_entries`, `join_bytes` | How much recent audio each stream remembers. |
@@ -4817,7 +4905,7 @@ required = 2 × mounts × generation + max_listeners × listener
 | 1 mount, 1,000 listeners | 115 MB |
 | 4 mounts, 2,000 listeners | 255 MB |
 | 10 mounts, 10,000 listeners | 1.16 GB |
-| 64 mounts (the maximum), 10,000 listeners | 1.74 GB |
+| 64 mounts (the default maximum), 10,000 listeners | 1.74 GB |
 
 The defaults (`max_listeners = 10000` and a 2 GiB budget) already hold the maximum of 64 mounts, so you only meet this check after raising limits, lowering the budget, or turning on dynamic mounts. If the sum is too big you will see something like:
 
@@ -4866,8 +4954,8 @@ Some limits are built in and have no setting:
 |---|---|
 | Request headers | 16 KiB and 64 fields |
 | Configuration file | 128 KiB |
-| Mounts | 64 configured, plus dynamic mounts within the memory budget |
-| Relays | 16, each with up to 8 upstreams |
+| Mounts | `limits.max_mounts` configured (64 by default, at most 1,024), plus dynamic mounts within the memory budget |
+| Relays | 64, each with up to 8 upstreams |
 | IP rule lists | 10,000 distinct entries each |
 | User-Agent rule lists | 256 rules of 1–256 bytes |
 | Country lists | 249 codes |
@@ -4968,6 +5056,280 @@ A proxy or load balancer you control, whose claims about the real listener addre
 
 ---
 
+# Part 6: Client libraries
+
+## Client libraries
+
+A client library wraps the "Management API" so your own code can read stats, list listeners, disconnect a source, ban an address or update a track title without writing HTTP calls by hand. Each library returns typed objects and raises a typed error for every API error code.
+
+| Language | Package | Status |
+|---|---|---|
+| PHP (see "PHP client") | `quikcast/quikcast-php` | Covers the whole management API, source metadata updates, health and metrics |
+
+More languages may follow. Until then, any language can call the "Management API" directly: it is plain HTTP with a Bearer token and JSON responses.
+
+### What every client needs
+
+- **The admin address.** The management API listens on `admin_listen`, which is loopback by default. Run your code on the same host, or reach it through a private proxy, a VPN or an SSH tunnel. Allowing remote access is covered in Remote management (see "Configuration reference").
+- **A management token.** Enable `[management]` and read the token from the secret file. Keep it out of source code:
+
+  ```sh
+  export QUIKCAST_ADMIN_URL='http://127.0.0.1:9090'
+  export QUIKCAST_TOKEN="$(cat secrets/management-token)"
+  ```
+
+- **Source credentials, only for metadata updates.** Changing the "now playing" title is a source operation on the streaming port. It uses the mount's encoder username and password, not the management token.
+
+### What a client covers
+
+| Area | Operations |
+|---|---|
+| Server | Info, capabilities and limits, drain |
+| Stats and history | Counters, per-minute listener history |
+| Mounts and sources | List and inspect mounts, inspect or disconnect a source |
+| Listeners | Page through a mount's listeners, disconnect one |
+| Relays | List, inspect, restart, stop |
+| HLS | Streams, renditions, directory-stream listener sessions |
+| Bans and revocations | Ban an address or range, revoke one signed link |
+| Source metadata | Update artist and title |
+| Monitoring | Health probes and Prometheus text |
+
+### Versions
+
+A client is released separately from the server and reads only the fields it knows, so an older client keeps working against a newer server. A new server feature may need a newer client. Each library's changelog says which server version it was checked against.
+
+## PHP client
+
+`quikcast/quikcast-php` is a PHP library for the "Management API". It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
+
+Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/RadioPlatform/quikcastphp).
+
+### Install
+
+It needs PHP 8.4 or newer.
+
+```sh
+composer require quikcast/quikcast-php
+```
+
+### Connect
+
+Give the client the admin address and the management token. Read the token from the environment or a secret store, never from source code.
+
+```php
+use Quikcast\QuikcastClient;
+
+$client = QuikcastClient::create('http://127.0.0.1:9090', getenv('QUIKCAST_TOKEN'));
+
+$server = $client->server()->get();
+echo $server->state->value; // accepting | draining | shutting_down
+
+$stats = $client->stats()->get();
+printf("listeners=%d sources=%d\n", $stats->activeListeners, $stats->activeSources);
+
+foreach ($client->mounts()->list() as $mount) {
+    echo $mount->path.' '.($mount->source?->track->title ?? '(no source)').PHP_EOL;
+}
+```
+
+The management API is on `admin_listen`, which is loopback by default. See client libraries for how to reach it from another host.
+
+### Resources
+
+One method group per part of the API:
+
+| Call | What it does |
+|---|---|
+| `server()` | Server info, capabilities, limits, `drain()` |
+| `stats()` | Counters |
+| `mounts()` | List and inspect mounts |
+| `sources()` | Inspect or disconnect a mount's source |
+| `listeners()` | Page, iterate, get or disconnect listeners |
+| `relays()` | List, inspect, restart, stop |
+| `hls()` | Streams, renditions and directory-stream sessions |
+| `bans()` | List, create and lift bans |
+| `revocations()` | List, revoke and restore signed links |
+| `history()` | Listener history |
+| `metadata()` | Update the track title (source credentials) |
+| `metrics()` | Prometheus text |
+| `health()` | Liveness and readiness probes |
+
+### Listeners
+
+Listener lists are paged. Use one page, walk every page lazily, or collect them all.
+
+```php
+// One page.
+$page = $client->listeners()->page('/radio.mp3', limit: 100);
+
+// Every page, one at a time.
+foreach ($client->listeners()->paginate('/radio.mp3') as $page) {
+    foreach ($page->items as $listener) {
+        echo $listener->id.PHP_EOL;
+    }
+}
+
+// Everything at once. Mount registries are bounded, so this is fine for admin tools.
+$all = $client->listeners()->all('/radio.mp3');
+
+// Disconnect one listener.
+$client->listeners()->disconnect('0123456789abcdef0123456789abcdef');
+```
+
+### Sources
+
+```php
+// Null when the mount exists but nothing is connected.
+$source = $client->sources()->get('/radio.mp3');
+
+// Pass the generation so you never disconnect a newer source by mistake.
+if ($source !== null) {
+    $client->sources()->disconnect('/radio.mp3', $source->generation);
+}
+```
+
+### Relays
+
+Restart and stop return a snapshot straight away (HTTP 202). Pass the revision you read, and poll `get()` until the state settles.
+
+```php
+foreach ($client->relays()->list() as $relay) {
+    $updated = $client->relays()->restart($relay->mount, $relay->revision);
+    echo $updated->state->value.PHP_EOL;
+    // $client->relays()->stop($relay->mount, $relay->revision);
+}
+```
+
+### HLS
+
+```php
+foreach ($client->hls()->listStreams() as $stream) {
+    foreach ($client->hls()->listRenditions($stream->name) as $rendition) {
+        echo $rendition->name.' '.$rendition->format.PHP_EOL;
+    }
+}
+```
+
+A stream served from a directory (see "HLS for browsers and apps") has `$stream->isDirectory()` set, plus listener and request counters. List its sessions with `$client->hls()->listeners('radio')`.
+
+### Bans and link revocation
+
+Both are held in memory on the server: they are lost on restart and not shared between replicas (see "Primary and replica servers"), so call each node.
+
+```php
+$result = $client->bans()->create('203.0.113.0/24', ttlSeconds: 86400, reason: 'scraper', kick: true);
+echo $result->kickedListeners;
+
+foreach ($client->bans()->list() as $ban) {
+    echo $ban->ip.' '.$ban->expiresInSeconds.PHP_EOL;
+}
+$client->bans()->lift('203.0.113.0/24'); // the same text it was created with
+
+// Stop one signed link before it expires. The sig and expires come from the link itself.
+$client->revocations()->revoke($sig, $expires);
+$client->revocations()->restore($sig);
+```
+
+See "Signed, expiring links".
+
+### Listener history
+
+```php
+$history = $client->history()->get();                           // whole server, last 60 minutes
+$history = $client->history()->get('/radio.mp3', minutes: 180); // one mount, 1 to 1440 minutes
+
+echo $history->peakListeners24h;
+echo $history->uniqueListenersEstimate24h; // an estimate, about 3% error
+foreach ($history->minutes as $m) {
+    echo $m->startMs.' '.$m->peakListeners.PHP_EOL;
+}
+```
+
+History is kept in memory and resets on restart.
+
+### Policies and counters
+
+`MountInfo` and `ServerInfo` expose the access rules in effect (`access`, `sourceAccess`, `listenerAuth`, `hlsListenerAuth`), the fallback target, listener capacity, disconnect counters and an embedded relay snapshot. Rule contents and secret paths are never included. `ServerInfo::hasCapability()` checks the list of features the server advertises.
+
+### Drain
+
+```php
+$client->server()->drain(); // one way until restart; safe to repeat
+```
+
+### Update the track title
+
+This is not a management call. It runs on the streaming port with the mount's **encoder** username and password. Pass the listen address, not the admin address.
+
+```php
+$client->metadata()->updateSong(
+    'http://127.0.0.1:8000', // listen address
+    '/radio.mp3',
+    'source',                // the mount's encoder username
+    $sourceSecret,           // the mount's encoder password
+    'Artist - Title',
+);
+
+// Or artist and title separately:
+$client->metadata()->updateTrack('http://127.0.0.1:8000', '/radio.mp3', 'source', $sourceSecret, 'Title', 'Artist');
+```
+
+### Metrics and health
+
+Both are on the admin address and need no token.
+
+```php
+$text = $client->metrics()->text();   // Prometheus text
+
+$client->health()->live();   // true while serving
+$client->health()->ready();  // false while draining
+```
+
+### Errors
+
+Every API error maps to its own exception. They all extend `Quikcast\Exception\QuikcastException`, which carries `->statusCode`, `->errorCode` and, for a 405, `->allow`.
+
+| HTTP | Code | Exception |
+|---|---|---|
+| 401 | `unauthorized` | `UnauthorizedException` |
+| 400 | `invalid_request` | `InvalidRequestException` |
+| 400 | `invalid_pagination` | `InvalidPaginationException` |
+| 404 | `mount_not_found` | `MountNotFoundException` |
+| 404 | `listener_not_found` | `ListenerNotFoundException` |
+| 404 | `hls_not_found` | `HlsNotFoundException` |
+| 404 | `relay_not_found` | `RelayNotFoundException` |
+| 404 | `ban_not_found` | `BanNotFoundException` |
+| 404 | `revocation_not_found` | `RevocationNotFoundException` |
+| 404 | `endpoint_not_found` | `EndpointNotFoundException` |
+| 405 | `method_not_allowed` | `MethodNotAllowedException` |
+| 409 | `source_not_connected` | `SourceNotConnectedException` |
+| 409 | `conflict` | `ConflictException` (stale generation or revision) |
+| 507 | `ban_list_full` | `BanListFullException` |
+| 507 | `revocation_list_full` | `RevocationListFullException` |
+| 503 | `server_draining` | `ServerDrainingException` |
+| 500 | `internal_error` | `InternalErrorException` |
+
+```php
+use Quikcast\Exception\ConflictException;
+use Quikcast\Exception\MountNotFoundException;
+
+try {
+    $client->sources()->disconnect('/radio.mp3', $generation);
+} catch (ConflictException $e) {
+    // The source changed. Read it again and retry.
+} catch (MountNotFoundException $e) {
+    // Unknown mount.
+}
+```
+
+Network failures, timeouts and malformed JSON throw `TransportException`. Bad arguments (a `limit` outside 1 to 200, a malformed listener ID, an empty mount) throw `InvalidArgumentException` before anything is sent.
+
+### Mount paths
+
+Pass `/radio.mp3` or `radio.mp3` or `nested/radio.mp3`. The client adds the leading slash and encodes each segment, so nested mounts never collide with reserved paths.
+
+---
+
 # Appendix A: config/quikcast.reference.toml (every option, commented)
 
 ```toml
@@ -5029,6 +5391,17 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 #                       # Without TLS the token travels in clear text: use a TLS proxy, VPN or firewall.
 
 # ---------------------------------------------------------------------------
+# Icecast-compatible admin API                                          (reload)
+# ---------------------------------------------------------------------------
+# Lets Icecast control panels and monitoring tools poll Quikcast as a remote Icecast server:
+# /admin/stats, /admin/listmounts, /admin/listclients (listener IPs) and /admin/killclient
+# on the public listener. Off unless this section exists. Do not expose it to the internet.
+# [icecast_admin]
+# username = "admin"                          # default "admin"
+# password_file = "secrets/icecast-admin"     # exactly ONE of password_file / password, 16..512 bytes
+# password = "inline-machine-secret"          # prefer password_file
+
+# ---------------------------------------------------------------------------
 # Operator console                                            (reload)
 # ---------------------------------------------------------------------------
 # [ui]                         # [console] is accepted as an alias
@@ -5054,6 +5427,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # flac_frame_bytes = 1048576         # one unresolved native FLAC frame
 # max_connections = 12000            # public sockets (admin has its own reserve of 32)
 # max_handshakes = 128               # connections still sending request headers / TLS
+# max_mounts = 64                    # 1-1024 static mounts; raise retained_audio_budget with it
 # max_listeners = 10000              # all mounts together
 # listeners_per_mount = 10000        # default per mount (0 = up to max_listeners)
 # retained_audio_budget = 2147483648 # bytes of retained audio, all mounts
@@ -5064,7 +5438,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
-# Mounts (encoder-fed streams). 1-64 static mounts.           (add/remove and credentials reload)
+# Mounts (encoder-fed streams). 1 to limits.max_mounts (64).         (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
 path = "/radio.mp3"                  # canonical: leading "/", no trailing "/", no duplicates
@@ -5075,6 +5449,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # fallback_when_full = true          # at listener_limit, serve new listeners from the fallback (needs fallback)
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
+# hide_listener_count = true         # keep this mount's listener count off the public status page
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
 # intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
@@ -5188,7 +5563,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret_file = "secrets/primary-password" # or secret = "..."
 # refresh_secs = 30                  # 5-3600, how often the stream list is checked
 # on_demand = true                   # connect to the primary only while someone listens
-# max_streams = 16                   # 1-48, also bounded by 64 mounts/relays and limits.relay_allocation_budget
+# max_streams = 16                   # 1-48, also bounded by limits.max_mounts, 64 relays and limits.relay_allocation_budget
 # only = ["/radio.mp3"]              # omit: everything the primary lists
 # public_url = "https://eu.example.com"   # this replica's own address; lets the primary redirect listeners here
 

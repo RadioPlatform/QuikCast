@@ -36,6 +36,7 @@ export default withMermaid(defineConfig({
     nav: [
       { text: 'Guide', link: '/guide/introduction', activeMatch: '/guide/' },
       { text: 'Reference', link: '/reference/configuration', activeMatch: '/reference/' },
+      { text: 'Clients', link: '/clients/', activeMatch: '/clients/' },
       { text: 'Changelog', link: '/changelog', activeMatch: '/changelog' },
       { text: 'ai.md', link: 'https://quikcastdocs.streamafrica.net/ai.md', target: '_blank', rel: 'noopener' },
     ],
@@ -76,6 +77,15 @@ export default withMermaid(defineConfig({
             { text: 'Monitoring', link: '/guide/monitoring' },
             { text: 'Production checklist', link: '/guide/production' },
             { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+          ],
+        },
+      ],
+      '/clients/': [
+        {
+          text: 'Client libraries',
+          items: [
+            { text: 'Overview', link: '/clients/' },
+            { text: 'PHP', link: '/clients/php' },
           ],
         },
       ],

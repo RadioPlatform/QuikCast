@@ -1,6 +1,22 @@
 # Install
 
-Two ways to get the same single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
+The install script sets up the single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
+
+## Requirements
+
+Quikcast is one program with no database and no other runtime. It needs a Linux machine and a few free ports.
+
+| | Needed |
+|---|---|
+| **Operating system** | Linux, x86_64 or arm64, with glibc 2.35 or newer: Ubuntu 22.04 or later, Debian 12 or later, and similar. Alpine (musl) is not supported. Installing the service also needs systemd. |
+| **Tools for the install script** | `curl` (or `wget`), `tar`, and `sha256sum` (or `shasum`). The script uses `sudo` when it must write to a protected folder. |
+| **Memory and CPU** | Audio is passed through, not re-encoded, so CPU use is low and a small VPS is enough for a station. Memory grows with listeners: about 115 MB reserved for 1 mount and 1,000 listeners. See [Capacity and limits](/reference/limits). |
+| **Bandwidth** | This is usually the real limit. Each listener downloads the stream's bitrate, so 1,000 listeners on a 128 kbps stream need about 128 Mbps of upload. |
+| **Ports** | `8000` for listeners and encoders (`listen`). `9090` for the admin address, which stays on the machine itself. With HTTPS, `443`. Getting a Let's Encrypt certificate also needs port `80` free. |
+| **Open files** | One per listener. For large audiences raise the limit, as in the [production checklist](/guide/production). |
+| **For HTTPS with `--domain`** | `certbot`, and a DNS record pointing your name at the server. |
+
+The install script and `qc` run on Linux only.
 
 ## Install script (recommended)
 
@@ -35,10 +51,6 @@ That creates a `quikcast` system user, a starter configuration in `/etc/quikcast
 | `--restart` | Restart the service after installing. |
 
 `--listen`, `--domain` and `--tls-*` are applied with `qc listen` and `qc tls` (below). The previous configuration is kept as `quikcast.toml.bak`, and a change that fails the configuration check is not applied. The service may bind ports below 1024, so 443 works without root.
-
-::: tip Linux requirements
-Linux x86_64 or arm64 with glibc 2.35 or newer, such as Ubuntu 22.04 or later. The script needs `curl` (or `wget`) and `tar`, and uses `sudo` when it must write to a protected folder.
-:::
 
 ## Manage Quikcast with `qc`
 
@@ -76,30 +88,6 @@ Updating and running:
 | `qc uninstall [--purge]` | Remove Quikcast. `--purge` also deletes `/etc/quikcast`. |
 
 An update replaces the program file but does not restart a running server, because a restart disconnects listeners. Apply it with `qc restart` when you are ready, or [drain first](/guide/production#restarting-without-dropping-listeners).
-
-## Docker
-
-The repository includes a `Dockerfile` and a `docker-compose.yml` for local trials and for platforms such as Dokploy.
-
-```sh
-git clone https://github.com/RadioPlatform/QuikCast.git
-cd QuikCast
-
-# Create the encoder password the Docker config expects
-mkdir -p secrets.docker
-openssl rand -hex 16 | tr -d '\n' > secrets.docker/radio-source
-chmod 644 secrets.docker/radio-source
-
-docker compose up --build
-```
-
-The container runs as a non-root user, so the secret file must be readable by others (`chmod 644`). The streaming port `8000` is published. The admin port `9090` stays inside the container on purpose; check health from inside it:
-
-```sh
-docker compose exec quikcast curl -fsS http://127.0.0.1:9090/health/live
-```
-
-Inside Docker the config must set `listen = "0.0.0.0:8000"`, which `config/quikcast.docker.toml` already does. More on running containers in the [production checklist](/guide/production).
 
 ## Check your install
 

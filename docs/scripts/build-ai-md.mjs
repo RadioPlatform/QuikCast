@@ -19,10 +19,11 @@ const OUT = join(docs, "public", "ai.md");
 // listed here makes the build fail, so a new page cannot be forgotten.
 const PARTS = [
   ["Part 1: Getting started", ["guide/introduction", "guide/installation", "guide/quickstart", "guide/connect-encoder"]],
-  ["Part 2: Streaming", ["guide/mounts", "guide/fallback", "guide/relays", "guide/replicas", "guide/hls"]],
+  ["Part 2: Streaming", ["guide/mounts", "guide/fallback", "guide/relays", "guide/replicas", "guide/hls", "guide/icecast-api"]],
   ["Part 3: Security", ["guide/access-control", "guide/signed-urls", "guide/https-and-proxies"]],
   ["Part 4: Running it", ["guide/operator-console", "guide/monitoring", "guide/production", "guide/dokploy", "guide/troubleshooting"]],
   ["Part 5: Reference", ["reference/configuration", "reference/cli", "reference/management-api", "reference/hls-ingest-api", "reference/metrics", "reference/limits", "reference/glossary"]],
+  ["Part 6: Client libraries", ["clients/index", "clients/php"]],
 ];
 const APPENDICES = [
   ["A", "config/quikcast.reference.toml", "every option, commented"],
@@ -35,7 +36,7 @@ const INTERACTIVE = new Set(["reference/config-generator"]);
 
 const read = (path) => readFileSync(path, "utf8");
 const listed = new Set(PARTS.flatMap(([, pages]) => pages));
-for (const dir of ["guide", "reference"]) {
+for (const dir of ["guide", "clients", "reference"]) {
   for (const file of readdirSync(join(docs, dir))) {
     const page = `${dir}/${file.slice(0, -3)}`;
     if (file.endsWith(".md") && !listed.has(page) && !INTERACTIVE.has(page)) {
