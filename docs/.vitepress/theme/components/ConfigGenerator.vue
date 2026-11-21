@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 
 type Mount = {
   id: number
+  imported?: boolean
   path: string
   username: string
   fallback: string
@@ -23,7 +24,7 @@ const newMount = (path = '/radio.mp3'): Mount => ({
   signed: false, signedTtl: '86400', countriesAllow: '', countriesDeny: '', ipDeny: '', encoderIps: '',
 })
 
-const s = reactive({
+const defaults = () => ({
   listen: '127.0.0.1:8000',
   adminListen: '127.0.0.1:9090',
   logFilter: 'quikcast=info',
@@ -37,6 +38,8 @@ const s = reactive({
   mgmt: false,
   mgmtRemote: false,
   mgmtAllowedIps: '',
+  icecast: false,
+  icecastUser: 'admin',
   ui: false,
   uiMode: 'private',
   uiUser: 'admin',
@@ -53,7 +56,9 @@ const s = reactive({
   hls: false,
   hlsUser: 'hls',
   hlsCors: '',
+  maxListeners: '',
 })
+const s = reactive(defaults())
 const mounts = ref<Mount[]>([newMount()])
 const relays = ref<Relay[]>([])
 
@@ -66,6 +71,120 @@ const removeRelay = (id: number) => (relays.value = relays.value.filter((r) => r
 function applyPreset(kind: 'local' | 'docker') {
   s.listen = kind === 'docker' ? '0.0.0.0:8000' : '127.0.0.1:8000'
   s.adminListen = '127.0.0.1:9090'
+}
+
+// ---- Import from an Icecast icecast.xml ----------------------------------
+const importXml = ref('')
+const importNote = ref({ icecastAdmin: false, sources: false })
+const importReport = ref<{ level: 'ok' | 'warn' | 'error'; text: string }[]>([])
+
+function importIcecast() {
+  const rep: { level: 'ok' | 'warn' | 'error'; text: string }[] = []
+  const ok = (text: string) => rep.push({ level: 'ok', text })
+  const warn = (text: string) => rep.push({ level: 'warn', text })
+  const doc = new DOMParser().parseFromString(importXml.value.trim(), 'application/xml')
+  if (!importXml.value.trim() || doc.querySelector('parsererror') || doc.documentElement.nodeName !== 'icecast') {
+    importReport.value = [{ level: 'error', text: 'That does not look like an icecast.xml file. Paste the whole file, starting at <icecast>.' }]
+    return
+  }
+  const root = doc.documentElement
+  const kids = (el: Element | null, name: string) => (el ? Array.from(el.children).filter((c) => c.nodeName === name) : [])
+  const kid = (el: Element | null, name: string) => kids(el, name)[0] ?? null
+  const txt = (el: Element | null, name: string) => kid(el, name)?.textContent?.trim() ?? ''
+  const has = (el: Element | null, name: string) => kid(el, name) !== null
+
+  Object.assign(s, defaults())
+  mounts.value = []
+  relays.value = []
+  importNote.value = { icecastAdmin: false, sources: false }
+
+  // Listeners
+  const sockets = kids(root, 'listen-socket')
+  const plain = sockets.filter((x) => txt(x, 'ssl') !== '1' && !txt(x, 'shoutcast-mount'))
+  const tlsSock = sockets.find((x) => txt(x, 'ssl') === '1')
+  const main = plain[0] ?? tlsSock
+  if (main) {
+    const bind = txt(main, 'bind-address') || '0.0.0.0'
+    s.listen = `${bind.includes(':') ? `[${bind}]` : bind}:${txt(main, 'port') || '8000'}`
+    ok(`Public address ${s.listen}.`)
+  } else warn('No <listen-socket> found, so the public address is the default.')
+  if (plain.length > 1) warn('Quikcast has one public port. Only the first <listen-socket> was used.')
+  if (tlsSock) {
+    s.tls = true
+    const cert = txt(kid(root, 'paths'), 'ssl-certificate')
+    ok('HTTPS turned on.')
+    warn(`Icecast keeps the certificate and key in one PEM${cert ? ` (${cert})` : ''}. Quikcast wants them as two files: the chain and the private key. Split it or use your Let's Encrypt files.`)
+    if (plain.length && tlsSock !== main) warn('Quikcast serves HTTPS on its one public port, not alongside a plain HTTP port.')
+  }
+  if (sockets.some((x) => txt(x, 'shoutcast-mount'))) warn('Shoutcast-compatible sockets are not supported. Encoders must use the Icecast protocol.')
+
+  // Limits
+  const clients = txt(kid(root, 'limits'), 'clients')
+  if (/^\d+$/.test(clients)) { s.maxListeners = clients; ok(`Listener cap ${clients} (limits.max_listeners).`) }
+
+  // Authentication
+  const auth = kid(root, 'authentication')
+  if (txt(auth, 'source-password')) {
+    s.sources = true
+    importNote.value.sources = true
+    ok('Your global <source-password> let any encoder create any mount, so Dynamic mounts is on. Turn it off if you only want the mounts listed.')
+  }
+  if (txt(auth, 'admin-password')) {
+    s.icecast = true
+    s.icecastUser = txt(auth, 'admin-user') || 'admin'
+    importNote.value.icecastAdmin = true
+    ok('Admin user and password became the Icecast admin API, so panels that read Icecast keep working.')
+  }
+
+  // Mounts
+  for (const x of kids(root, 'mount')) {
+    const path = txt(x, 'mount-name')
+    if (!path) continue
+    if (/[*?]/.test(path)) { warn(`Mount pattern ${path} has no equivalent. Use Dynamic mounts or list the mounts you need.`); continue }
+    const m = newMount(path)
+    m.imported = true
+    m.username = txt(x, 'username') || 'source'
+    m.fallback = txt(x, 'fallback-mount')
+    const max = txt(x, 'max-listeners')
+    if (/^\d+$/.test(max)) m.listenerLimit = max
+    const dur = txt(x, 'max-listener-duration')
+    if (/^\d+$/.test(dur) && dur !== '0') m.maxDuration = dur
+    const a = kid(x, 'authentication')
+    if (a) warn(`Mount ${path}: listener authentication (${a.getAttribute('type') ?? 'unknown'}) is not carried over. Quikcast uses signed links instead (tick "Require signed links" if you need them).`)
+    for (const k of ['intro', 'on-connect', 'on-disconnect', 'dump-file', 'burst-size'])
+      if (has(x, k)) warn(`Mount ${path}: <${k}> is not supported and was dropped.`)
+    mounts.value.push(m)
+  }
+  if (mounts.value.length) ok(`${mounts.value.length} mount${mounts.value.length === 1 ? '' : 's'} imported.`)
+  const paths = mounts.value.map((m) => m.path)
+  for (const m of mounts.value)
+    if (m.fallback && !paths.includes(m.fallback)) {
+      warn(`Mount ${m.path}: fallback ${m.fallback} is not a mount in this file, so it was added as one.`)
+      const f = newMount(m.fallback); f.imported = true; mounts.value.push(f); paths.push(f.path)
+    }
+
+  // Relays
+  const rl = kids(root, 'relay')
+  if (rl.length) s.relays = true
+  for (const x of rl) {
+    const server = txt(x, 'server')
+    const remote = txt(x, 'mount') || '/'
+    const local = txt(x, 'local-mount') || remote
+    if (!server) continue
+    const port = txt(x, 'port') || '8000'
+    const https = txt(x, 'port') === '443'
+    if (!paths.includes(local)) { const m = newMount(local); m.imported = true; mounts.value.push(m); paths.push(local) }
+    relays.value.push({
+      id: nextId++, mount: local, url: `${https ? 'https' : 'http'}://${server}${port === '80' || https ? '' : ':' + port}${remote}`,
+      username: txt(x, 'username'), onDemand: ['1', 'true'].includes(txt(x, 'on-demand')),
+    })
+  }
+  if (rl.length) ok(`${relays.value.length} relay${relays.value.length === 1 ? '' : 's'} imported. Relay passwords need to go into secret files.`)
+  if (kid(root, 'master-server') || kid(root, 'master-server-port')) warn('Master/slave relaying is not carried over. Use [[relays]] or replicas.')
+  if (kid(root, 'directory')) warn('YP directory listings are not supported.')
+
+  warn('Passwords from the XML are never copied into the output. Put them in the secret files listed under "Create the secrets".')
+  importReport.value = rep
 }
 
 const list = (v: string) => v.split(/[\s,]+/).filter(Boolean)
@@ -88,12 +207,21 @@ const secrets = computed(() => {
   const out: { path: string; generate: boolean; note: string }[] = []
   const gen = (path: string, note: string) => out.push({ path, generate: true, note })
   mounts.value.forEach((m, i) => {
-    gen(`secrets/${slugs.value[i]}-source`, `encoder password for ${m.path}`)
+    if (m.imported)
+      out.push({ path: `secrets/${slugs.value[i]}-source`, generate: false, note: `encoder password for ${m.path} (reuse your Icecast one, or pick a new one of 16+ characters)` })
+    else gen(`secrets/${slugs.value[i]}-source`, `encoder password for ${m.path}`)
     if (m.signed) gen(`secrets/${slugs.value[i]}-signing-key`, `signed-URL key for ${m.path}`)
   })
   if (s.mgmt) gen('secrets/management-token', 'management API token')
+  if (s.icecast) {
+    if (importNote.value.icecastAdmin) out.push({ path: 'secrets/icecast-admin', generate: false, note: 'Icecast admin API password (16+ characters; your old Icecast admin password if it is long enough)' })
+    else gen('secrets/icecast-admin', 'Icecast admin API password (16+ characters)')
+  }
   if (s.ui) gen('secrets/ui-password', 'console password')
-  if (s.sources) gen('secrets/dynamic-source', 'password for dynamic mounts')
+  if (s.sources) {
+    if (importNote.value.sources) out.push({ path: 'secrets/dynamic-source', generate: false, note: 'your Icecast <source-password>, or a new one of 16+ characters' })
+    else gen('secrets/dynamic-source', 'password for dynamic mounts')
+  }
   if (s.hls) gen('secrets/hls-ingest', 'HLS ingest password')
   if (s.relays)
     relays.value.forEach((r) => {
@@ -139,6 +267,10 @@ const issues = computed(() => {
     warn('Proxy section is on but nothing is trusted yet, so it will be left out.')
   if (s.ui && !s.tls && !s.proxy && s.uiSecureCookie)
     warn('Console cookies are marked secure. Over plain HTTP, sign-in will not stick: use HTTPS or untick "secure cookie".')
+  if (s.icecast && (!/^[\x21-\x7e]{1,64}$/.test(s.icecastUser) || s.icecastUser.includes(':')))
+    err('Icecast admin username must be 1–64 visible characters with no ":".')
+  if (s.icecast && s.icecastUser !== 'admin')
+    warn('Many Icecast clients always log in as "admin". Change the username only if yours lets you set it.')
   if (s.ui && s.uiUser.includes(':')) err('Console username must not contain ":".')
   if (s.accAsnsDeny && list(s.accAsnsDeny).some((n) => !/^[1-9]\d*$/.test(n)))
     err('ASNs must be positive whole numbers, e.g. 16509, 14061.')
@@ -170,6 +302,10 @@ const toml = computed(() => {
   L.push(`admin_listen = ${q(s.adminListen)}`)
   if (s.logFilter && s.logFilter !== 'quikcast=info') L.push(`log_filter = ${q(s.logFilter)}`)
 
+  if (int(s.maxListeners)) {
+    section('[limits]', 'Capacity.')
+    L.push(`max_listeners = ${int(s.maxListeners)}`)
+  }
   if (s.tls) {
     section('[tls]', 'Native HTTPS on the public listener.')
     L.push(`cert_file = ${q(s.tlsCert)}`, `key_file = ${q(s.tlsKey)}`)
@@ -188,6 +324,11 @@ const toml = computed(() => {
       if (list(s.mgmtAllowedIps).length) L.push(`allowed_ips = ${arr(list(s.mgmtAllowedIps))}`)
       if (s.tls) L.push('tls = true')
     }
+  }
+  if (s.icecast) {
+    section('[icecast_admin]', 'Icecast-compatible admin API on the public listener.')
+    if (s.icecastUser !== 'admin') L.push(`username = ${q(s.icecastUser)}`)
+    L.push('password_file = "secrets/icecast-admin"')
   }
   if (s.ui) {
     section('[ui]', 'Operator console.')
@@ -299,6 +440,19 @@ function download() {
   <div class="cg">
     <div class="cg-layout">
     <div class="cg-form">
+      <!-- Import -->
+      <section class="cg-card">
+        <h3>Start from an Icecast config <span class="cg-hint">optional</span></h3>
+        <label>Paste your icecast.xml
+          <textarea v-model="importXml" rows="6" spellcheck="false" placeholder="<icecast> ... </icecast>"></textarea>
+        </label>
+        <p class="cg-note">Converted in your browser. Nothing is uploaded, and passwords are never copied into the result.</p>
+        <button type="button" class="cg-btn" @click="importIcecast">Convert to Quikcast</button>
+        <ul v-if="importReport.length" class="cg-issues">
+          <li v-for="(r, n) in importReport" :key="n" :class="r.level">{{ r.text }}</li>
+        </ul>
+      </section>
+
       <!-- Listeners -->
       <section class="cg-card">
         <h3>Listeners</h3>
@@ -377,6 +531,15 @@ function download() {
         <template v-if="s.mgmt">
           <label class="cg-check"><input v-model="s.mgmtRemote" type="checkbox" /> Allow remote access <span class="cg-hint">admin address may leave loopback</span></label>
           <label v-if="s.mgmtRemote">Allowed IPs <span class="cg-hint">blank = any peer with the token</span><input v-model="s.mgmtAllowedIps" placeholder="203.0.113.10" /></label>
+        </template>
+      </section>
+
+      <section class="cg-card">
+        <h3>Icecast admin API</h3>
+        <label class="cg-check"><input v-model="s.icecast" type="checkbox" /> Enable <span class="cg-hint">for AzuraCast and other Icecast panels</span></label>
+        <template v-if="s.icecast">
+          <label>Username <span class="cg-hint">most clients send "admin"</span><input v-model="s.icecastUser" spellcheck="false" /></label>
+          <p class="cg-note">Served on the public port. It exposes listener IPs, so limit <code>/admin/</code> to your panel's address at the proxy or firewall.</p>
         </template>
       </section>
 
@@ -494,6 +657,7 @@ function download() {
 .cg-card h3 { margin: 0; padding: 0; border: 0; font-size: 15px; letter-spacing: 0; line-height: 1.4; }
 .cg label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; color: var(--text); }
 .cg-hint { font-weight: 400; color: var(--text-3); font-size: 12px; }
+.cg textarea { width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit; font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); resize: vertical; }
 .cg input:not([type='checkbox']), .cg select {
   width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit; font-size: 13px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
@@ -534,6 +698,7 @@ function download() {
 .cg-issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .cg-issues li { margin: 0; padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; border: 1px solid; }
 .cg-issues .error { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger-text); }
+.cg-issues .ok { background: var(--bg); border-color: var(--line); color: var(--text-2); }
 .cg-issues .warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
 .cg-note, .cg-fix { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-2); }
 .cg-fix { color: var(--danger-text); font-weight: 500; }
