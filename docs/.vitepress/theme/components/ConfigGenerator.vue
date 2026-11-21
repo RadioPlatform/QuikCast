@@ -75,6 +75,23 @@ function applyPreset(kind: 'local' | 'docker') {
 
 // ---- Import from an Icecast icecast.xml ----------------------------------
 const importXml = ref('')
+const xmlPre = ref<HTMLElement | null>(null)
+const xmlHtml = computed(() => {
+  const e = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return (
+    e(importXml.value)
+      .replace(/(&lt;!--[\s\S]*?--&gt;)|(&lt;\/?)([\w:.-]+)((?:[^&]|&(?!gt;))*?)(\/?&gt;)/g, (_a, c, open, name, attrs, close) => {
+        if (c) return `<span class="tk-c">${c}</span>`
+        const a = attrs.replace(/([\w:.-]+)(=)("[^"]*"|'[^']*')?/g, (_m: string, k: string, eq: string, v: string) =>
+          `<span class="tk-k">${k}</span>${eq}${v ? `<span class="tk-s">${v}</span>` : ''}`)
+        return `<span class="tk-p">${open}</span><span class="tk-t">${name}</span>${a}<span class="tk-p">${close}</span>`
+      }) + '\n'
+  )
+})
+function syncXmlScroll(ev: Event) {
+  const ta = ev.target as HTMLTextAreaElement
+  if (xmlPre.value) { xmlPre.value.scrollTop = ta.scrollTop; xmlPre.value.scrollLeft = ta.scrollLeft }
+}
 const importNote = ref({ icecastAdmin: false, sources: false })
 const importReport = ref<{ level: 'ok' | 'warn' | 'error'; text: string }[]>([])
 
@@ -444,7 +461,10 @@ function download() {
       <section class="cg-card">
         <h3>Start from an Icecast config <span class="cg-hint">optional</span></h3>
         <label>Paste your icecast.xml
-          <textarea v-model="importXml" rows="6" spellcheck="false" placeholder="<icecast> ... </icecast>"></textarea>
+          <div class="cg-xml">
+            <pre ref="xmlPre" aria-hidden="true"><code v-html="xmlHtml"></code></pre>
+            <textarea v-model="importXml" rows="8" spellcheck="false" wrap="off" placeholder="<icecast> ... </icecast>" @scroll="syncXmlScroll"></textarea>
+          </div>
         </label>
         <p class="cg-note">Converted in your browser. Nothing is uploaded, and passwords are never copied into the result.</p>
         <button type="button" class="cg-btn" @click="importIcecast">Convert to Quikcast</button>
@@ -657,7 +677,23 @@ function download() {
 .cg-card h3 { margin: 0; padding: 0; border: 0; font-size: 15px; letter-spacing: 0; line-height: 1.4; }
 .cg label { display: grid; gap: 4px; font-size: 13px; font-weight: 500; color: var(--text); }
 .cg-hint { font-weight: 400; color: var(--text-3); font-size: 12px; }
-.cg textarea { width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit; font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); resize: vertical; }
+.cg-xml { position: relative; display: grid; }
+.cg-xml pre, .cg-xml textarea {
+  grid-area: 1 / 1; margin: 0; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre; tab-size: 2; overflow: auto; height: 190px;
+}
+.cg-xml pre { background: var(--bg); pointer-events: none; overflow: hidden; }
+.cg-xml pre code { font: inherit; color: var(--text); }
+.cg .cg-xml textarea { background: transparent; color: transparent; caret-color: var(--text); resize: none; position: relative; }
+.cg .cg-xml textarea::placeholder { color: var(--text-3); }
+.cg .cg-xml textarea::selection { background: color-mix(in srgb, var(--brand-text) 30%, transparent); }
+.cg-xml pre :deep(.tk-c) { color: var(--text-3); }
+.cg-xml pre :deep(.tk-p) { color: var(--text-3); }
+.cg-xml pre :deep(.tk-t) { color: var(--brand-text); font-weight: 600; }
+.cg-xml pre :deep(.tk-k) { color: #0369a1; }
+.cg-xml pre :deep(.tk-s) { color: #15803d; }
+.dark .cg-xml pre :deep(.tk-k) { color: #7dd3fc; }
+.dark .cg-xml pre :deep(.tk-s) { color: #86efac; }
 .cg input:not([type='checkbox']), .cg select {
   width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit; font-size: 13px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
