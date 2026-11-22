@@ -144,14 +144,16 @@ pub(crate) async fn raw(
     }
     lease.start()?;
     drop(head);
-    let mut buffer = [0_u8; CHUNK_BYTES];
+    // Heap, not stack: an array here lives in this future, which `server::handle` inlines,
+    // so every listener's task would reserve these bytes for its whole lifetime.
     let capacity = runtime.limits.ring_bytes.min(CHUNK_BYTES);
+    let mut buffer = vec![0_u8; capacity];
     loop {
         let read = tokio::select! {
             biased;
             _=runtime.shutdown.cancelled()=>{lease.reason=DisconnectReason::Shutdown;return Ok(());},
         _=lease.generation.cancelled.cancelled()=>{lease.note_shutdown(&runtime);return Ok(());},
-            result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),io.read(&mut buffer[..capacity]))=>{
+            result=timeout(Duration::from_millis(runtime.limits.source_timeout_ms),io.read(&mut buffer))=>{
                 match result {
                     Ok(Ok(read))=>read,
                     Ok(Err(error))=>{lease.reason=DisconnectReason::SourceDisconnected;return Err(error.into());},

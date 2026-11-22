@@ -1323,7 +1323,9 @@ mod tests {
         );
         let size = std::mem::size_of_val(&future);
         println!("connection_future_bytes={size}");
-        assert!(size <= 64 * 1024);
+        // Every accepted connection, listener included, holds this future for its lifetime.
+        // A large local (e.g. a 16 KiB array in an inlined callee) once made it 18.7 KiB.
+        assert!(size <= 4 * 1024, "connection future grew to {size} bytes");
         drop(future);
         drop(client);
         Ok(())
