@@ -191,19 +191,24 @@ The install script sets up the single program, `quikcast`. The console and the c
 
 ### Requirements
 
-Quikcast is one program with no database and no other runtime. It needs a Linux machine and a few free ports.
+Quikcast is one program with no database and no other runtime.
 
-| | Needed |
-|---|---|
-| **Operating system** | Linux, x86_64 or arm64, with glibc 2.35 or newer: Ubuntu 22.04 or later, Debian 12 or later, and similar. Alpine (musl) is not supported. Installing the service also needs systemd. |
-| **Tools for the install script** | `curl` (or `wget`), `tar`, and `sha256sum` (or `shasum`). The script uses `sudo` when it must write to a protected folder. |
-| **Memory and CPU** | Audio is passed through, not re-encoded, so CPU use is low and a small VPS is enough for a station. Memory grows with listeners: about 115 MB reserved for 1 mount and 1,000 listeners. See "Capacity and limits". |
-| **Bandwidth** | This is usually the real limit. Each listener downloads the stream's bitrate, so 1,000 listeners on a 128 kbps stream need about 128 Mbps of upload. |
-| **Ports** | `8000` for listeners and encoders (`listen`). `9090` for the admin address, which stays on the machine itself. With HTTPS, `443`. Getting a Let's Encrypt certificate also needs port `80` free. |
-| **Open files** | One per listener. For large audiences raise the limit, as in the "Production checklist". |
-| **For HTTPS with `--domain`** | `certbot`, and a DNS record pointing your name at the server. |
+**Supported systems.** Linux on x86_64 or arm64 with glibc 2.35 or newer.
 
-The install script and `qc` run on Linux only.
+<div class="distros">
+  <span><img src="/images/distros/ubuntu.svg" alt="" /> Ubuntu <small>22.04 or later</small></span>
+  <span><img src="/images/distros/debian.svg" alt="" /> Debian <small>12 or later</small></span>
+</div>
+
+Other distributions with glibc 2.35 or newer also work. Alpine (musl) is not supported. Running it as a service needs systemd.
+
+**Minimum resources.**
+
+- **1 vCPU and 512 MB of RAM.** Audio is passed through, not re-encoded. One mount with 1,000 listeners used about a third of a core and 65 MB in testing.
+- **50 MB of disk.** The program is about 15 MB.
+- **Bandwidth is the real limit.** Each listener downloads the stream's bitrate, so 1,000 listeners on a 128 kbps stream need about 128 Mbps of upload.
+
+For larger audiences see "Capacity and limits".
 
 ### Install script (recommended)
 
