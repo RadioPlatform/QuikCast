@@ -51,6 +51,10 @@ pub struct AccessConfig {
     pub geoip_database: Option<PathBuf>,
     /// MaxMind-format ASN database (for example GeoLite2-ASN) used by `asns_allow` and `asns_deny`.
     pub asn_database: Option<PathBuf>,
+    /// A rules file in the Quikcast rules language, evaluated after these TOML rules.
+    pub rules_file: Option<PathBuf>,
+    /// Writable directory for the last good copy of each list loaded from a URL.
+    pub rules_cache_dir: Option<PathBuf>,
     #[serde(flatten)]
     pub policy: AccessPolicyConfig,
 }
@@ -126,7 +130,7 @@ pub(crate) struct PolicyInfo {
 fn invalid(field: &str, detail: &str) -> Error {
     Error::AccessConfiguration(format!("{field}: {detail}"))
 }
-fn country_code(s: &str) -> Option<[u8; 2]> {
+pub(crate) fn country_code(s: &str) -> Option<[u8; 2]> {
     if s.len() == 2 && COUNTRY_CODES.split_ascii_whitespace().any(|code| code == s) {
         Some([s.as_bytes()[0], s.as_bytes()[1]])
     } else {
@@ -462,7 +466,12 @@ fn validate_asn_database(bytes: Vec<u8>) -> Result<CountryReader, Error> {
     ))
 }
 impl Access {
+    #[cfg(test)]
     pub(crate) fn build(config: &Config) -> Result<Self, Error> {
+        Self::build_with(config, false)
+    }
+    /// Like [`Self::build`]; `rules_need_asn` loads the ASN database for a rules file.
+    pub(crate) fn build_with(config: &Config, rules_need_asn: bool) -> Result<Self, Error> {
         let global = Policy::build(config.access.as_ref().map(|a| &a.policy), "access")?;
         let reader = if let Some(path) = config
             .access
@@ -500,10 +509,11 @@ impl Access {
                 .map_err(|e| invalid("access.geoip_database", e))?
                 .clone()
         };
-        let wants_asn = config
-            .access
-            .as_ref()
-            .is_some_and(|a| a.policy.has_asn_rules())
+        let wants_asn = rules_need_asn
+            || config
+                .access
+                .as_ref()
+                .is_some_and(|a| a.policy.has_asn_rules())
             || config
                 .mounts
                 .iter()
@@ -615,6 +625,22 @@ impl Access {
             mount.evaluate_asn(&mut lookup_asn)?;
         }
         Ok(())
+    }
+}
+impl crate::rules::Geo for Access {
+    fn country(&self, ip: IpAddr) -> Result<Option<[u8; 2]>, ()> {
+        match self.lookup(canonical_ip(ip)) {
+            Country::Found(code) => Ok(Some(code)),
+            Country::Unknown | Country::Local => Ok(None),
+            Country::LookupError => Err(()),
+        }
+    }
+    fn asn(&self, ip: IpAddr) -> Result<Option<u32>, ()> {
+        match self.lookup_asn(canonical_ip(ip)) {
+            Asn::Found(number) => Ok(Some(number)),
+            Asn::Unknown | Asn::Local => Ok(None),
+            Asn::LookupError => Err(()),
+        }
     }
 }
 fn local(ip: IpAddr) -> bool {

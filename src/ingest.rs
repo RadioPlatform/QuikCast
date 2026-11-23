@@ -44,6 +44,31 @@ pub(crate) fn admit(
             .as_ref()
             .ok_or(Error::Unauthorized)?
     };
+    if let Some(rules) = &config.rules
+        && let Some(ip) = head.connection.client_ip
+    {
+        let ua = head
+            .headers
+            .get(http::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let started = Instant::now();
+        let request = crate::rules::Request::new(ip, ua, &head.path, &config.access);
+        let mut logged = 0;
+        let verdict = rules.source.evaluate(&request, &mut logged, |_, _| {});
+        let metrics = &runtime.metrics;
+        crate::observability::add(&metrics.rules_evaluations, 1);
+        crate::observability::add(
+            &metrics.rules_evaluation_nanoseconds,
+            u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+        );
+        crate::observability::add(&metrics.rules_logged, u64::from(logged));
+        if !verdict.allowed() {
+            crate::observability::add(&metrics.rules_source_denied, 1);
+            tracing::debug!(mount = %head.path, remote_ip = %ip, decision = %verdict.describe(), "source refused by rules file");
+            return Err(Error::SourceAccessDenied);
+        }
+    }
     let start = Instant::now();
     let authenticated = credential.accepts(head.headers.get(AUTHORIZATION));
     runtime.metrics.auth_duration(start.elapsed());

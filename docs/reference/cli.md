@@ -4,12 +4,14 @@
 
 ```sh
 quikcast [--config PATH] [--check]
+quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--config PATH` | The configuration file to load. If omitted, the `QUIKCAST_CONFIG` environment variable is used. There is no default location. |
 | `--check` | Load and fully validate the configuration, then exit without starting. Also accepted as the word `check-config`. |
+| `--explain` | Show how the [rules file](/reference/rules) treats one visitor, then exit. See [below](#explain). |
 | `-h`, `--help` | Show help and exit. |
 | `-V`, `--version` | Show the version and exit. |
 
@@ -18,6 +20,31 @@ quikcast [--config PATH] [--check]
 ```sh
 quikcast --config /etc/quikcast/quikcast.toml --check
 ```
+
+## Explain {#explain}
+
+`--explain` loads the configuration like `--check`, then runs the rules file for one imaginary visitor and prints every rule it reached, whether it matched, and the decision. Nothing is banned or logged.
+
+| Option | Meaning |
+|---|---|
+| `--ip ADDRESS` | The visitor's address. Required. |
+| `--mount PATH` | The mount requested. Default `/`. |
+| `--ua TEXT` | The User-Agent. Default empty. |
+| `--country CC`, `--asn N` | Use this country or ASN instead of looking the address up. `unknown` is accepted. |
+| `--source` | Check the `source { }` section, as for an encoder, instead of the listener rules. |
+
+```sh
+quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3
+```
+
+```text
+ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
+  no     allow "office"       security.qc:7
+  MATCH  deny  "datacenters"  security.qc:8
+decision: deny by "datacenters"
+```
+
+Lists from URLs are used as currently cached in `rules_cache_dir`, or empty. `--explain` exits `0` whatever the decision, and `1` if the configuration does not load.
 
 ## Environment variables
 

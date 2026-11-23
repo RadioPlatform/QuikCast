@@ -117,9 +117,9 @@ With `--service` the configuration is `/etc/quikcast/quikcast.toml` and secrets 
 
 - Part 1: Getting started: What is Quikcast?, Install, Quickstart, Connect an encoder
 - Part 2: Streaming: Streams and mounts, Backup streams (fallback), Relay another station, Primary and replica servers, HLS for browsers and apps, Icecast-compatible admin API
-- Part 3: Security: Limit who can listen, Signed, expiring links, HTTPS and proxies
+- Part 3: Security: Limit who can listen, Write security rules, Signed, expiring links, HTTPS and proxies
 - Part 4: Running it: Operator console, Monitoring, Production checklist, Deploy on Dokploy, Troubleshooting
-- Part 5: Reference: Configuration reference, Command line and signals, Management API, HLS ingest API, Metrics, Capacity and limits, Glossary
+- Part 5: Reference: Configuration reference, Command line and signals, Rules language, Management API, HLS ingest API, Metrics, Capacity and limits, Glossary
 - Part 6: Client libraries: Client libraries, PHP client
 - Appendix A: config/quikcast.reference.toml (every option, commented)
 - Appendix B: config/quikcast.example.toml (short starting point)
@@ -1320,9 +1320,148 @@ ip_allow = ["203.0.113.10"]
 
 Rules look at the listener's address. Behind a proxy that is the proxy's address, so rules would hit the wrong machine. Configure `trusted_proxies` as described in "HTTPS and proxies".
 
+### Need logic, not just lists?
+
+To combine conditions ("block curl, but not from home", "this stream only from Ghana") or ban on sight, write a rules file (see "Write security rules").
+
 ### Check what is applied
 
 With `[management]` (see "Management API") enabled, `/api/server` and `/api/mounts` show the active rule counts, and the metrics include counters for each kind of denial (see "Metrics"). For a closer look, set `log_filter = "quikcast=debug"` to log the reason for each rejection.
+
+## Write security rules
+
+The access settings (see "Limit who can listen") cover simple blocklists and allow lists. When you need logic, such as "block curl, but not from home", "members stream only from Ghana", or "ban scrapers on sight", write a **rules file**. It is a short list of rules in a small, code-like language, with its own tests.
+
+### 1. Create the file
+
+**security.qc**
+
+```rust
+// Name things once.
+let office  = [10.0.0.0/8, 192.168.1.0/24]
+let home    = [GH, NG, KE]
+let hosting = [AS16509, AS14061, AS24940]
+
+// First rule that matches decides.
+allow "office"       when ip in office
+deny  "datacenters"  when asn in hosting
+deny  "curl abroad"  when ua.starts("curl/") && country !in home
+
+default allow
+```
+
+Point the configuration at it:
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+Check it, then reload:
+
+```sh
+quikcast --config quikcast.toml --check && kill -HUP "$(pidof quikcast)"
+```
+
+Every rule has a name. When a rule refuses someone, the listener sees a plain `403 Forbidden`, while your logs, metrics and the API see `denied by "datacenters"`.
+
+### 2. Add tests
+
+Tests sit in the same file and run whenever the rules load. A failing test stops a bad change from going live.
+
+```rust
+test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
+test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test allow { ip: 10.1.2.3, ua: "curl/8.4", mount: "/radio.mp3" }
+```
+
+`--check` runs them, and so do startup and every reload. You can set `country:` and `asn:` in a test to try a rule without finding a real address from that place.
+
+### 3. Ask why
+
+To see how the rules treat a particular visitor:
+
+```sh
+quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3
+```
+
+```text
+ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
+  no     allow "office"       security.qc:7
+  MATCH  deny  "datacenters"  security.qc:8
+decision: deny by "datacenters"
+```
+
+### Common recipes
+
+#### A members-only stream for one country
+
+```rust
+deny "members: Ghana only" when mount == "/members.mp3" && country != GH
+```
+
+Combine it with signed links (see "Signed, expiring links") if members must also be logged in to your site.
+
+#### Keep out bots, except your own monitoring
+
+```rust
+let monitor = [198.51.100.20]
+let bot     = ua.has(["python-requests", "Go-http-client", "scrapy"]) || ua.starts("curl/")
+
+allow "monitoring"  when ip in monitor
+deny  "bots"        when bot
+```
+
+#### Ban scrapers on sight
+
+```rust
+let scrapers = load("lists/scrapers.txt")
+
+ban 6h "scrapers" when ip in scrapers
+```
+
+A ban refuses the address for six hours across every stream and disconnects it if it is already listening. Bans are held in memory and listed at `/api/bans` (see "Management API").
+
+#### Try a rule before enforcing it
+
+```rust
+log "would block hosting" when asn in hosting
+```
+
+`log` only records hits. Watch them at `/api/rules`, then change `log` to `deny` when you are happy.
+
+#### Use a blocklist from the internet
+
+```rust
+let feed = load("https://lists.example.com/blocked.txt", every: 1h)
+
+deny "blocklist" when ip in feed
+```
+
+Quikcast downloads it in the background and never makes a listener wait. If the download fails, or the new version looks wrong (much smaller than before), it keeps the last good copy. Set `rules_cache_dir` so the list is available straight after a restart:
+
+```toml
+[access]
+rules_file = "security.qc"
+rules_cache_dir = "/var/lib/quikcast/lists"
+```
+
+#### Lock down encoders
+
+```rust
+source {
+  deny "studio only" when ip !in office
+}
+```
+
+### Good habits
+
+- **Allow your own addresses first**, so a mistake further down cannot lock you out.
+- **Write a test for each rule** that refuses people, and one for a normal listener.
+- **Remember the order**: TOML `[access]` rules run before the rules file. An `allow` here cannot let in someone the TOML rules block.
+- **Rules are checked when someone connects.** After a reload, people already listening are not re-checked. Use a ban with `kick` (see "Management API") to remove someone right away.
+
+The full language, every field and every limit are in the rules language reference (see "Rules language").
 
 ## Signed, expiring links
 
@@ -2967,6 +3106,23 @@ asns_deny = [16509, 14061]
 
 A MaxMind-format ASN database, such as GeoLite2-ASN, with `autonomous_system_number` records. When omitted, Quikcast uses the [ip-location-db](https://github.com/sapics/ip-location-db) `origin-asn` snapshot (PDDL 1.0) embedded in the binary, which covers IPv4 and IPv6 and is refreshed with each release. A file you set is opened and validated at startup and re-opened on every reload.
 
+#### `rules_file`
+
+> **Type** `string` (path) · **Default** none · **Max size** 1 MiB · **Global table only** · **Applies** reload
+
+A rules file (see "Rules language") with access logic written in Quikcast's small rules language. It runs after the TOML rules above and the mount's own `[mounts.access]`, and its `source { }` section after `source_access`. The file, its local lists and its tests are checked at startup, by `--check` and on every reload; any error stops startup or keeps the previous rules.
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+#### `rules_cache_dir`
+
+> **Type** `string` (path) · **Default** none · **Global table only** · **Applies** reload
+
+A writable directory where Quikcast keeps the last good copy of each list loaded from a URL (see "Rules language"), so the lists work straight after a restart. Quikcast creates the files itself (`list-<hash>.txt`, mode `0600`). Without it, a remote list starts empty and fills a few seconds after startup. With the systemd unit's `ProtectSystem=strict`, use a `StateDirectory=` such as `/var/lib/quikcast/lists`.
+
 #### `listeners_per_ip`
 
 > **Type** `integer` · **Default** `0` (no limit) · **Range** 0–1,000,000
@@ -3376,7 +3532,7 @@ kill -HUP "$(pidof quikcast)"
 | `[tls]` certificate and key files | `listen`, `admin_listen`, `log_filter` |
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
-| `[access]` and every list file | `listener_limit` of an existing mount |
+| `[access]`, the rules file and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[[relays]]` (a changed relay restarts) | |
@@ -3392,12 +3548,14 @@ A reload is all or nothing. Existing listeners and encoders stay connected, and 
 
 ```sh
 quikcast [--config PATH] [--check]
+quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--config PATH` | The configuration file to load. If omitted, the `QUIKCAST_CONFIG` environment variable is used. There is no default location. |
 | `--check` | Load and fully validate the configuration, then exit without starting. Also accepted as the word `check-config`. |
+| `--explain` | Show how the rules file (see "Rules language") treats one visitor, then exit. See below. |
 | `-h`, `--help` | Show help and exit. |
 | `-V`, `--version` | Show the version and exit. |
 
@@ -3406,6 +3564,31 @@ quikcast [--config PATH] [--check]
 ```sh
 quikcast --config /etc/quikcast/quikcast.toml --check
 ```
+
+### Explain
+
+`--explain` loads the configuration like `--check`, then runs the rules file for one imaginary visitor and prints every rule it reached, whether it matched, and the decision. Nothing is banned or logged.
+
+| Option | Meaning |
+|---|---|
+| `--ip ADDRESS` | The visitor's address. Required. |
+| `--mount PATH` | The mount requested. Default `/`. |
+| `--ua TEXT` | The User-Agent. Default empty. |
+| `--country CC`, `--asn N` | Use this country or ASN instead of looking the address up. `unknown` is accepted. |
+| `--source` | Check the `source { }` section, as for an encoder, instead of the listener rules. |
+
+```sh
+quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3
+```
+
+```text
+ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
+  no     allow "office"       security.qc:7
+  MATCH  deny  "datacenters"  security.qc:8
+decision: deny by "datacenters"
+```
+
+Lists from URLs are used as currently cached in `rules_cache_dir`, or empty. `--explain` exits `0` whatever the decision, and `1` if the configuration does not load.
 
 ### Environment variables
 
@@ -3433,6 +3616,225 @@ On Windows only Ctrl+C is available, and the configuration cannot be reloaded wi
 ### Standard output
 
 Logs go to standard output. It must be a terminal, a pipe or a socket (such as the systemd journal), not a regular file. See "Monitoring".
+
+## Rules language
+
+The complete reference for rules files. For a walkthrough, start with "Write security rules".
+
+A rules file is a list of rules, read from top to bottom. Each rule is one action and one condition. The first rule that matches decides what happens to the visitor.
+
+```rust
+let office  = [10.0.0.0/8, 192.168.1.0/24]
+let home    = [GH, NG, KE]
+let hosting = [AS16509, AS14061]
+
+allow "office"       when ip in office
+deny  "datacenters"  when asn in hosting
+deny  "curl abroad"  when ua.starts("curl/") && country !in home
+
+default allow
+```
+
+Turn it on in the configuration:
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+### Where rules run
+
+For a **listener** (a stream, playlist or HLS request), checks run in this order:
+
+1. Runtime bans from the "Management API"
+2. `[access]` (see "Configuration reference") and `[mounts.access]` from the TOML configuration
+3. **The rules file**
+4. Signed links (see "Signed, expiring links"), when the mount needs them
+5. `listeners_per_ip`, then the mount and server listener limits
+
+For an **encoder**, the `source { }` section runs after the mount's `source_access` and before the password check.
+
+Rules are checked once, when a visitor connects. Reloading never disconnects anyone. A refusal is the same plain `403 Forbidden` as every other rule; the rule's name goes to logs, metrics and `/api/rules` (see "Management API"), never to the visitor.
+
+### Comments
+
+`//` starts a comment that runs to the end of the line.
+
+### Rules
+
+```rust
+allow     "name" when <condition>
+deny      "name" when <condition>
+ban 6h    "name" when <condition>
+log       "name" when <condition>
+```
+
+| Action | What it does |
+|---|---|
+| `allow` | Lets the visitor through these rules. Later rules are skipped. Signed links and limits still apply. |
+| `deny` | Refuses with `403`. |
+| `ban D` | Refuses with `403`, bans the visitor's address for `D` (from `1s` to `30d`) and disconnects that address's current listeners. Not allowed in `source { }`. |
+| `log` | Records a hit (in metrics, `/api/rules` and the debug log) and carries on to the next rule. Use it to try a rule on real traffic before enforcing it. |
+
+Every rule needs a name: 1–64 characters of letters, digits, spaces, `-`, `_` or `.`, unique in the file.
+
+#### `default`
+
+```rust
+default deny
+```
+
+What happens when no rule decided. `allow` if omitted. At most one per section, after its last rule.
+
+### Values
+
+| Kind | Examples |
+|---|---|
+| IP address or range | `203.0.113.7`, `203.0.113.0/24`, `2001:db8::/32` |
+| Country | `GH`, `NG`, `XK` (two capital letters, ISO 3166-1) |
+| ASN | `AS16509` |
+| String | `"curl/"`, `"/radio.mp3"` (escapes: `\"` `\\` `\n` `\t`; at most 256 bytes) |
+| Duration | `30s`, `10m`, `6h`, `7d` |
+| Number | `50` |
+| Boolean | `true`, `false` |
+| Unknown | `unknown`: a country or ASN the database does not know |
+| List | `[GH, NG, KE]`. Every item must be the same kind. |
+
+### `let`
+
+Name a value once and use it anywhere below:
+
+```rust
+let home     = [GH, NG, KE]                       // a list
+let members  = "/members.mp3"                     // a single value
+let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")   // a condition
+let blocked  = load("lists/blocked.txt")          // an IP list from a file
+```
+
+Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `deny "bots" when bot`.
+
+### Fields
+
+| Field | Kind | Value |
+|---|---|---|
+| `ip` | IP | The visitor's address, after `trusted_proxies` (see "HTTPS and proxies") |
+| `country` | Country | From the GeoIP database. `unknown` for private and unlisted addresses. |
+| `asn` | ASN | From the ASN database. `unknown` for private and unlisted addresses. |
+| `ua` | String | The `User-Agent` header, `""` when missing |
+| `mount` | String | The mount path. For HLS, the stream path such as `/hls/members`. For a playlist, the mount it points at. |
+
+Country and ASN are only looked up when a rule that is reached needs them, at most once per request.
+
+### Conditions
+
+| Condition | True when |
+|---|---|
+| `ip == 203.0.113.0/24` | The address is in that range |
+| `ip in office` | The address is in any range of the list |
+| `country == GH`, `asn == AS16509` | It is that country or network |
+| `country in home` | It is one of the list |
+| `country == unknown` | The database does not know the address |
+| `ua == "VLC/3.0.20"`, `mount == "/radio.mp3"` | Exact match (case-sensitive) |
+| `mount in ["/a.mp3", "/b.mp3"]` | Exactly one of the list |
+| `ua.has("curl")` | Contains the text |
+| `ua.starts("curl/")`, `mount.starts("/hls/")` | Starts with the text |
+| `mount.ends(".aac")` | Ends with the text |
+| `ua.has(["curl", "wget"])` | Contains any item of the list (`starts` and `ends` take lists too) |
+
+Every comparison also has a negated form: `!=` and `!in`. Combine conditions with `&&` (and), `||` (or), `!` (not) and parentheses. `!` binds tightest, then comparisons, then `&&`, then `||`.
+
+**Unknown addresses.** When the country or ASN is `unknown`, `in` and `==` are false, and `!in` and `!=` are true. So `deny "x" when country !in home` refuses addresses with no known country. If the database itself is damaged, the request is refused.
+
+### Lists from files
+
+```rust
+let blocked = load("lists/blocked.txt")
+```
+
+A path is relative to the rules file. The file is read at startup and on every reload. One IP address or range per line; blank lines are ignored, and anything after `#` or `;` is a comment. Any other line is an error that names the file and line. At most 1,000,000 entries and 16 MiB.
+
+### Lists from URLs
+
+```rust
+let feed = load("https://lists.example.com/blocked.txt", every: 1h)
+let partners = load("https://lists.example.com/partners.txt",
+                    every: 15m, token_file: "secrets/lists-token", max_drop: 20)
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `every` | `1h` | How often to check for a new version, `5m` to `7d`. Each check is spread by up to ±10 %. |
+| `token_file` | none | A file holding a token, sent as `Authorization: Bearer <token>`. Never sent to a different host after a redirect. |
+| `max_drop` | `50` | Refuse a new version that has more than this percentage fewer entries than the current one. `100` turns the guard off. |
+
+How a remote list behaves:
+
+- **It never slows a request.** A background task downloads lists. Requests only read the copy already in memory, which is replaced in one step.
+- **It keeps the last good copy.** A failed download, a status other than `200` or `304`, a body over 16 MiB or any invalid line leaves the current copy in place. The failure is logged and counted, and the next attempt is in at most 5 minutes.
+- **It refuses sudden shrinks.** See `max_drop`.
+- **It is HTTPS only.** At most 3 redirects, and every server it connects to must have a public address, so a list URL cannot reach your private network.
+- **It asks before it downloads.** `ETag` and `Last-Modified` are sent back, so an unchanged list costs one small request.
+- **It survives restarts** when `rules_cache_dir` (see "Configuration reference") is set: the last good copy is saved there and used immediately at startup. Without it, the list starts empty and fills a few seconds after startup.
+- **It carries over on reload.** A list with the same URL and options keeps its data.
+
+**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true. A blocklist therefore lets traffic through until it loads, and `deny "x" when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
+
+### Encoder rules
+
+Rules for encoders go in a `source` section. The same fields are available; `mount` is the mount being broadcast to. `ban` is not allowed.
+
+```rust
+source {
+  deny "studio only" when mount == "/radio.mp3" && ip !in office
+  default allow
+}
+```
+
+The encoder still needs its password.
+
+### Tests
+
+```rust
+test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
+test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test ban "scrapers" { ip: 198.51.100.7, mount: "/radio.mp3" }
+test allow { ip: 203.0.113.9, country: GH, asn: unknown, mount: "/members.mp3" }
+test source deny "studio only" { ip: 198.51.100.1, mount: "/radio.mp3" }
+```
+
+Tests run at startup, with `--check`, and on every reload. If one fails, Quikcast refuses to start, or a reload keeps the previous rules, and the message names the test's line.
+
+- `allow`, `deny` or `ban` checks the decision; a name after it also checks which rule decided. `deny` without a name also accepts a ban.
+- `ip` and `mount` are required. `ua` defaults to `""`.
+- `country` and `asn` override the database lookup (`unknown` is allowed). Without them, the configured databases are used.
+- Lists from URLs are treated as empty in tests, so a test never depends on the network. Check those rules with `--explain` (see "Command line and signals").
+
+### Limits
+
+| What | Limit |
+|---|---|
+| Rules file size | 1 MiB |
+| Rules, in total | 1,000 |
+| `let` names | 1,000 |
+| Tests | 500 |
+| Nesting depth of a condition | 32 |
+| Items in an inline list | 10,000 |
+| Lists loaded with `load` | 64, of which 32 from URLs |
+| Entries per list | 1,000,000 |
+
+Anything over a limit is an error when the file loads.
+
+### Errors
+
+The rules file is checked completely when it loads: syntax, names, kinds of values, limits and tests. Any error stops startup, or makes a reload keep the previous rules. Errors give the file, line and column:
+
+```text
+security.qc:7:27: country is compared with a string; write a country code such as GH
+```
+
+### Performance
+
+The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes around a microsecond. An IP lookup in a list of any size takes about 0.1 µs. Without `rules_file`, none of this runs.
 
 ## Management API
 
@@ -4559,6 +4961,38 @@ Stops one signed link from working before it expires, without rotating the key. 
 
 Re-enables a link. `204`, or `404 revocation_not_found`.
 
+### Rules file
+
+#### GET /api/rules
+
+The state of the rules file (see "Rules language"). Without `rules_file` it returns `{"enabled": false}`. Otherwise:
+
+```json
+{
+  "enabled": true,
+  "file": "security.qc",
+  "loaded_at": 1791460800000,
+  "listener_default": "allow",
+  "source_default": "allow",
+  "rules": [
+    {"name": "office", "scope": "listener", "action": "allow", "line": 7, "hits": 1203},
+    {"name": "datacenters", "scope": "listener", "action": "deny", "line": 8, "hits": 57}
+  ],
+  "lists": [
+    {
+      "name": "feed",
+      "source": "https://lists.example.com/blocked.txt",
+      "entries": 4821,
+      "loaded_at": 1791460803000,
+      "changed_at": 1791457200000,
+      "last_error": null
+    }
+  ]
+}
+```
+
+`hits` counts matches since the rules last loaded, so it resets on reload. `loaded_at` and `changed_at` are Unix epoch milliseconds, or `null` for a remote list that has not loaded yet. A list's `source` is its URL with any query string removed, or its file path. Tokens are never shown. `/api/server` advertises `rules-file`.
+
 ### Signed listener URL authentication
 
 See "Signed, expiring links" for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.
@@ -4805,6 +5239,17 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired signed link (see "Signed, expiring links"). |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
+| `rules_evaluations_total` | counter | Times the rules file (see "Rules language") decided on a listener or encoder. |
+| `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |
+| `rules_listener_denied_total` | counter | Listeners refused by a `deny` rule or `default deny`. |
+| `rules_listener_banned_total` | counter | Listeners refused and banned by a `ban` rule. |
+| `rules_source_denied_total` | counter | Encoders refused by the `source { }` section. |
+| `rules_logged_total` | counter | Hits on `log` rules. |
+| `rules_list_fetches_total` | counter | Downloads of lists from URLs (see "Rules language"), including unchanged (`304`) answers. |
+| `rules_list_fetch_failures_total` | counter | Downloads that failed: network, status, size or format. |
+| `rules_list_rejected_total` | counter | Downloads refused by `max_drop` because they shrank too much. |
+
+Hits for each rule and the state of each list are at `GET /api/rules` (see "Management API").
 
 ### Relays
 

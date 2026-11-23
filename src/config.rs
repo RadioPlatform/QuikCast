@@ -344,7 +344,14 @@ impl Config {
             if let Some(file) = &mut access.asn_database {
                 *file = parent.join(&*file);
             }
-            if let Some(file) = &mut access.geoip_database {
+            for file in [
+                &mut access.geoip_database,
+                &mut access.rules_file,
+                &mut access.rules_cache_dir,
+            ]
+            .into_iter()
+            .flatten()
+            {
                 *file = parent.join(&*file);
             }
         }

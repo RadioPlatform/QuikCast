@@ -1,0 +1,218 @@
+# Rules language
+
+The complete reference for rules files. For a walkthrough, start with [Write security rules](/guide/rules).
+
+A rules file is a list of rules, read from top to bottom. Each rule is one action and one condition. The first rule that matches decides what happens to the visitor.
+
+```rust
+let office  = [10.0.0.0/8, 192.168.1.0/24]
+let home    = [GH, NG, KE]
+let hosting = [AS16509, AS14061]
+
+allow "office"       when ip in office
+deny  "datacenters"  when asn in hosting
+deny  "curl abroad"  when ua.starts("curl/") && country !in home
+
+default allow
+```
+
+Turn it on in the configuration:
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+## Where rules run
+
+For a **listener** (a stream, playlist or HLS request), checks run in this order:
+
+1. Runtime bans from the [management API](/reference/management-api#listener-bans-and-link-revocation)
+2. [`[access]`](/reference/configuration#access) and `[mounts.access]` from the TOML configuration
+3. **The rules file**
+4. [Signed links](/guide/signed-urls), when the mount needs them
+5. `listeners_per_ip`, then the mount and server listener limits
+
+For an **encoder**, the `source { }` section runs after the mount's `source_access` and before the password check.
+
+Rules are checked once, when a visitor connects. Reloading never disconnects anyone. A refusal is the same plain `403 Forbidden` as every other rule; the rule's name goes to logs, metrics and [`/api/rules`](/reference/management-api#get-api-rules), never to the visitor.
+
+## Comments
+
+`//` starts a comment that runs to the end of the line.
+
+## Rules
+
+```rust
+allow     "name" when <condition>
+deny      "name" when <condition>
+ban 6h    "name" when <condition>
+log       "name" when <condition>
+```
+
+| Action | What it does |
+|---|---|
+| `allow` | Lets the visitor through these rules. Later rules are skipped. Signed links and limits still apply. |
+| `deny` | Refuses with `403`. |
+| `ban D` | Refuses with `403`, bans the visitor's address for `D` (from `1s` to `30d`) and disconnects that address's current listeners. Not allowed in `source { }`. |
+| `log` | Records a hit (in metrics, `/api/rules` and the debug log) and carries on to the next rule. Use it to try a rule on real traffic before enforcing it. |
+
+Every rule needs a name: 1–64 characters of letters, digits, spaces, `-`, `_` or `.`, unique in the file.
+
+### `default`
+
+```rust
+default deny
+```
+
+What happens when no rule decided. `allow` if omitted. At most one per section, after its last rule.
+
+## Values
+
+| Kind | Examples |
+|---|---|
+| IP address or range | `203.0.113.7`, `203.0.113.0/24`, `2001:db8::/32` |
+| Country | `GH`, `NG`, `XK` (two capital letters, [ISO 3166-1](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2)) |
+| ASN | `AS16509` |
+| String | `"curl/"`, `"/radio.mp3"` (escapes: `\"` `\\` `\n` `\t`; at most 256 bytes) |
+| Duration | `30s`, `10m`, `6h`, `7d` |
+| Number | `50` |
+| Boolean | `true`, `false` |
+| Unknown | `unknown`: a country or ASN the database does not know |
+| List | `[GH, NG, KE]`. Every item must be the same kind. |
+
+## `let`
+
+Name a value once and use it anywhere below:
+
+```rust
+let home     = [GH, NG, KE]                       // a list
+let members  = "/members.mp3"                     // a single value
+let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")   // a condition
+let blocked  = load("lists/blocked.txt")          // an IP list from a file
+```
+
+Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `deny "bots" when bot`.
+
+## Fields
+
+| Field | Kind | Value |
+|---|---|---|
+| `ip` | IP | The visitor's address, after [`trusted_proxies`](/guide/https-and-proxies#real-listener-addresses) |
+| `country` | Country | From the GeoIP database. `unknown` for private and unlisted addresses. |
+| `asn` | ASN | From the ASN database. `unknown` for private and unlisted addresses. |
+| `ua` | String | The `User-Agent` header, `""` when missing |
+| `mount` | String | The mount path. For HLS, the stream path such as `/hls/members`. For a playlist, the mount it points at. |
+
+Country and ASN are only looked up when a rule that is reached needs them, at most once per request.
+
+## Conditions
+
+| Condition | True when |
+|---|---|
+| `ip == 203.0.113.0/24` | The address is in that range |
+| `ip in office` | The address is in any range of the list |
+| `country == GH`, `asn == AS16509` | It is that country or network |
+| `country in home` | It is one of the list |
+| `country == unknown` | The database does not know the address |
+| `ua == "VLC/3.0.20"`, `mount == "/radio.mp3"` | Exact match (case-sensitive) |
+| `mount in ["/a.mp3", "/b.mp3"]` | Exactly one of the list |
+| `ua.has("curl")` | Contains the text |
+| `ua.starts("curl/")`, `mount.starts("/hls/")` | Starts with the text |
+| `mount.ends(".aac")` | Ends with the text |
+| `ua.has(["curl", "wget"])` | Contains any item of the list (`starts` and `ends` take lists too) |
+
+Every comparison also has a negated form: `!=` and `!in`. Combine conditions with `&&` (and), `||` (or), `!` (not) and parentheses. `!` binds tightest, then comparisons, then `&&`, then `||`.
+
+**Unknown addresses.** When the country or ASN is `unknown`, `in` and `==` are false, and `!in` and `!=` are true. So `deny "x" when country !in home` refuses addresses with no known country. If the database itself is damaged, the request is refused.
+
+## Lists from files
+
+```rust
+let blocked = load("lists/blocked.txt")
+```
+
+A path is relative to the rules file. The file is read at startup and on every reload. One IP address or range per line; blank lines are ignored, and anything after `#` or `;` is a comment. Any other line is an error that names the file and line. At most 1,000,000 entries and 16 MiB.
+
+## Lists from URLs
+
+```rust
+let feed = load("https://lists.example.com/blocked.txt", every: 1h)
+let partners = load("https://lists.example.com/partners.txt",
+                    every: 15m, token_file: "secrets/lists-token", max_drop: 20)
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `every` | `1h` | How often to check for a new version, `5m` to `7d`. Each check is spread by up to ±10 %. |
+| `token_file` | none | A file holding a token, sent as `Authorization: Bearer <token>`. Never sent to a different host after a redirect. |
+| `max_drop` | `50` | Refuse a new version that has more than this percentage fewer entries than the current one. `100` turns the guard off. |
+
+How a remote list behaves:
+
+- **It never slows a request.** A background task downloads lists. Requests only read the copy already in memory, which is replaced in one step.
+- **It keeps the last good copy.** A failed download, a status other than `200` or `304`, a body over 16 MiB or any invalid line leaves the current copy in place. The failure is logged and counted, and the next attempt is in at most 5 minutes.
+- **It refuses sudden shrinks.** See `max_drop`.
+- **It is HTTPS only.** At most 3 redirects, and every server it connects to must have a public address, so a list URL cannot reach your private network.
+- **It asks before it downloads.** `ETag` and `Last-Modified` are sent back, so an unchanged list costs one small request.
+- **It survives restarts** when [`rules_cache_dir`](/reference/configuration#rules-cache-dir) is set: the last good copy is saved there and used immediately at startup. Without it, the list starts empty and fills a few seconds after startup.
+- **It carries over on reload.** A list with the same URL and options keeps its data.
+
+**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true. A blocklist therefore lets traffic through until it loads, and `deny "x" when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
+
+## Encoder rules
+
+Rules for encoders go in a `source` section. The same fields are available; `mount` is the mount being broadcast to. `ban` is not allowed.
+
+```rust
+source {
+  deny "studio only" when mount == "/radio.mp3" && ip !in office
+  default allow
+}
+```
+
+The encoder still needs its password.
+
+## Tests
+
+```rust
+test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
+test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test ban "scrapers" { ip: 198.51.100.7, mount: "/radio.mp3" }
+test allow { ip: 203.0.113.9, country: GH, asn: unknown, mount: "/members.mp3" }
+test source deny "studio only" { ip: 198.51.100.1, mount: "/radio.mp3" }
+```
+
+Tests run at startup, with `--check`, and on every reload. If one fails, Quikcast refuses to start, or a reload keeps the previous rules, and the message names the test's line.
+
+- `allow`, `deny` or `ban` checks the decision; a name after it also checks which rule decided. `deny` without a name also accepts a ban.
+- `ip` and `mount` are required. `ua` defaults to `""`.
+- `country` and `asn` override the database lookup (`unknown` is allowed). Without them, the configured databases are used.
+- Lists from URLs are treated as empty in tests, so a test never depends on the network. Check those rules with [`--explain`](/reference/cli#explain).
+
+## Limits
+
+| What | Limit |
+|---|---|
+| Rules file size | 1 MiB |
+| Rules, in total | 1,000 |
+| `let` names | 1,000 |
+| Tests | 500 |
+| Nesting depth of a condition | 32 |
+| Items in an inline list | 10,000 |
+| Lists loaded with `load` | 64, of which 32 from URLs |
+| Entries per list | 1,000,000 |
+
+Anything over a limit is an error when the file loads.
+
+## Errors
+
+The rules file is checked completely when it loads: syntax, names, kinds of values, limits and tests. Any error stops startup, or makes a reload keep the previous rules. Errors give the file, line and column:
+
+```text
+security.qc:7:27: country is compared with a string; write a country code such as GH
+```
+
+## Performance
+
+The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes around a microsecond. An IP lookup in a list of any size takes about 0.1 µs. Without `rules_file`, none of this runs.

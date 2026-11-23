@@ -435,6 +435,15 @@ pub(crate) fn dispatch(
     if head.path == "/api/revocations" {
         return revocation_endpoint(head, runtime, &params);
     }
+    if head.path == "/api/rules" {
+        if head.method != Method::GET {
+            return Ok(method("GET"));
+        }
+        if !params.is_empty() {
+            return Ok(bad());
+        }
+        return Ok(json(StatusCode::OK, &rules_info(config)));
+    }
     if head.path == "/api/relays" || head.path.starts_with("/api/relays/") {
         return relay_endpoint(head, runtime, config, &params);
     }
@@ -521,6 +530,7 @@ fn server_endpoint(
         "listener-link-revocation",
         "listener-asn-access-control",
         "listener-per-ip-limit",
+        "rules-file",
     ];
     if !config.relays.is_empty() {
         capabilities.push("continuous-relays");
@@ -903,6 +913,66 @@ struct BanCreated {
 }
 /// `GET` lists active bans, `POST ?ip=&ttl_seconds=&reason=&kick=` adds one and
 /// `DELETE ?ip=` lifts it. `ip` is an address or CIDR range. Bans live in memory.
+/// `GET /api/rules`: rules, their hits since the last load, and list state.
+fn rules_info(config: &crate::reload::Snapshot) -> serde_json::Value {
+    use std::sync::atomic::Ordering;
+    let Some(rules) = &config.rules else {
+        return serde_json::json!({ "enabled": false });
+    };
+    let scope_rules = |scope: &crate::rules::Scope, name: &str| {
+        scope
+            .rules
+            .iter()
+            .map(|rule| {
+                serde_json::json!({
+                    "name": &*rule.name,
+                    "scope": name,
+                    "action": rule.action.label(),
+                    "line": rule.line,
+                    "hits": rule.hits.load(Ordering::Relaxed),
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut listed = scope_rules(&rules.listener, "listener");
+    listed.extend(scope_rules(&rules.source, "source"));
+    let default = |scope: &crate::rules::Scope| if scope.default_allow { "allow" } else { "deny" };
+    let lists: Vec<_> = rules
+        .lists
+        .iter()
+        .map(|list| match &list.remote {
+            Some(remote) => {
+                let info = remote.info();
+                serde_json::json!({
+                    "name": list.name,
+                    "source": info.source,
+                    "entries": info.entries,
+                    "loaded_at": info.loaded_at,
+                    "changed_at": info.changed_at,
+                    "last_error": info.last_error,
+                })
+            }
+            None => serde_json::json!({
+                "name": list.name,
+                "source": list.source,
+                "entries": list.local_entries,
+                "loaded_at": rules.loaded_at,
+                "changed_at": serde_json::Value::Null,
+                "last_error": serde_json::Value::Null,
+            }),
+        })
+        .collect();
+    serde_json::json!({
+        "enabled": true,
+        "file": rules.display_name(),
+        "loaded_at": rules.loaded_at,
+        "listener_default": default(&rules.listener),
+        "source_default": default(&rules.source),
+        "rules": listed,
+        "lists": lists,
+    })
+}
+
 fn ban_endpoint(
     head: &Head,
     runtime: &Runtime,

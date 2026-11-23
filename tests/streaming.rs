@@ -4563,3 +4563,143 @@ async fn until_listeners(server: &TestServer, expected: usize) -> TestResult {
     .await??;
     Ok(())
 }
+
+const RULES: &str = r#"
+let office = [127.0.0.0/8]
+allow  "local"    when ip in office
+log    "seen"     when ua.has("Player")
+deny   "curl"     when ua.starts("curl/")
+ban 1h "scraper"  when ip == 198.51.100.7
+source {
+  deny "studio only" when ip !in office
+}
+test allow { ip: 203.0.113.1, ua: "Player/1", mount: "/station.mp3" }
+test deny "curl" { ip: 203.0.113.1, ua: "curl/8", mount: "/station.mp3" }
+"#;
+
+#[tokio::test]
+async fn rules_file_denies_bans_logs_and_guards_encoders() -> TestResult {
+    let rules = temp_file("rules.qc", RULES.as_bytes())?;
+    let mut settings = drain_settings();
+    proxied(&mut settings);
+    settings.access = Some(quikcast::config::AccessConfig {
+        rules_file: Some(rules.clone()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    // Encoders from the office pass the source section; others are refused before the password.
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let refused = request(
+        server.address,
+        source_head("PUT", "HTTP/1.1", &format!("{FORWARDED}: 203.0.113.9\r\n")).as_bytes(),
+    )
+    .await?;
+    assert!(
+        refused.starts_with(b"HTTP/1.0 403"),
+        "{}",
+        String::from_utf8_lossy(&refused)
+    );
+    assert_eq!(metric(&server.metrics, "rules_source_denied_total"), 1);
+
+    let curl = access_request(
+        &server,
+        "GET",
+        "/station.mp3",
+        &format!("{FORWARDED}: 203.0.113.50\r\nUser-Agent: curl/8.4\r\n"),
+    )
+    .await?;
+    assert!(curl.starts_with(b"HTTP/1.1 403"));
+    assert_eq!(metric(&server.metrics, "rules_listener_denied_total"), 1);
+    let _player = access_listener(
+        &server,
+        "/station.mp3",
+        &format!("{FORWARDED}: 203.0.113.51\r\nUser-Agent: Player/2\r\n"),
+    )
+    .await?;
+    assert_eq!(metric(&server.metrics, "rules_logged_total"), 1);
+
+    // A ban rule refuses and bans; the next request is refused by the runtime ban itself.
+    assert!(
+        from_ip(&server, "198.51.100.7")
+            .await?
+            .starts_with(b"HTTP/1.1 403")
+    );
+    assert_eq!(metric(&server.metrics, "rules_listener_banned_total"), 1);
+    let (_, bans) = management(&server, "GET", "/api/bans").await?;
+    assert_eq!(bans["items"][0]["ip"], "198.51.100.7");
+    assert_eq!(bans["items"][0]["reason"], "rule scraper");
+    assert!(
+        from_ip(&server, "198.51.100.7")
+            .await?
+            .starts_with(b"HTTP/1.1 403")
+    );
+    assert_eq!(metric(&server.metrics, "listener_banned_total"), 1);
+
+    let (status, info) = management(&server, "GET", "/api/rules").await?;
+    assert_eq!(status, 200);
+    assert_eq!(info["enabled"], true);
+    let hits = |name: &str| {
+        info["rules"]
+            .as_array()
+            .and_then(|rules| rules.iter().find(|r| r["name"] == name))
+            .map(|r| r["hits"].clone())
+    };
+    assert_eq!(hits("curl"), Some(1.into()));
+    assert_eq!(hits("scraper"), Some(1.into()));
+    assert_eq!(hits("studio only"), Some(1.into()));
+    assert!(metric(&server.metrics, "rules_evaluations_total") >= 5);
+    server.stop().await?;
+    std::fs::remove_file(rules)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn rules_file_errors_and_failing_tests_stop_startup() -> TestResult {
+    for (text, needle) in [
+        (
+            "deny \"x\" when country == \"GH\"\n",
+            ":1:23: country is compared with a string",
+        ),
+        (
+            "deny \"x\" when true\ntest allow { ip: 1.2.3.4, mount: \"/\" }\n",
+            ":2: test failed",
+        ),
+    ] {
+        let rules = temp_file("bad-rules.qc", text.as_bytes())?;
+        let mut settings = config();
+        settings.access = Some(quikcast::config::AccessConfig {
+            rules_file: Some(rules.clone()),
+            ..Default::default()
+        });
+        let message = Server::new(settings)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(message.contains(needle), "{message}");
+        std::fs::remove_file(rules)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn explain_reports_the_deciding_rule() -> TestResult {
+    let rules = temp_file("explain.qc", RULES.as_bytes())?;
+    let mut settings = config();
+    settings.access = Some(quikcast::config::AccessConfig {
+        rules_file: Some(rules.clone()),
+        ..Default::default()
+    });
+    let server = Server::new(settings)?;
+    let report = server.explain(&quikcast::server::ExplainQuery {
+        ip: "203.0.113.5".parse()?,
+        ua: "curl/8.4".into(),
+        mount: "/station.mp3".into(),
+        country: Some("GH".into()),
+        asn: Some("unknown".into()),
+        source: false,
+    })?;
+    assert!(report.contains("country GH  asn unknown"), "{report}");
+    assert!(report.ends_with("decision: deny by \"curl\"\n"), "{report}");
+    std::fs::remove_file(rules)?;
+    Ok(())
+}

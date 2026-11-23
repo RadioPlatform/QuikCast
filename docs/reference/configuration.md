@@ -716,6 +716,23 @@ asns_deny = [16509, 14061]
 
 A MaxMind-format ASN database, such as GeoLite2-ASN, with `autonomous_system_number` records. When omitted, Quikcast uses the [ip-location-db](https://github.com/sapics/ip-location-db) `origin-asn` snapshot (PDDL 1.0) embedded in the binary, which covers IPv4 and IPv6 and is refreshed with each release. A file you set is opened and validated at startup and re-opened on every reload.
 
+### `rules_file` {#rules-file}
+
+> **Type** `string` (path) · **Default** none · **Max size** 1 MiB · **Global table only** · **Applies** reload
+
+A [rules file](/reference/rules) with access logic written in Quikcast's small rules language. It runs after the TOML rules above and the mount's own `[mounts.access]`, and its `source { }` section after `source_access`. The file, its local lists and its tests are checked at startup, by `--check` and on every reload; any error stops startup or keeps the previous rules.
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+### `rules_cache_dir` {#rules-cache-dir}
+
+> **Type** `string` (path) · **Default** none · **Global table only** · **Applies** reload
+
+A writable directory where Quikcast keeps the last good copy of each [list loaded from a URL](/reference/rules#lists-from-urls), so the lists work straight after a restart. Quikcast creates the files itself (`list-<hash>.txt`, mode `0600`). Without it, a remote list starts empty and fills a few seconds after startup. With the systemd unit's `ProtectSystem=strict`, use a `StateDirectory=` such as `/var/lib/quikcast/lists`.
+
 ### `listeners_per_ip`
 
 > **Type** `integer` · **Default** `0` (no limit) · **Range** 0–1,000,000
@@ -1125,7 +1142,7 @@ kill -HUP "$(pidof quikcast)"
 | `[tls]` certificate and key files | `listen`, `admin_listen`, `log_filter` |
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
-| `[access]` and every list file | `listener_limit` of an existing mount |
+| `[access]`, the rules file and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[[relays]]` (a changed relay restarts) | |
