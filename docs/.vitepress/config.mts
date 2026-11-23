@@ -66,6 +66,7 @@ export default withMermaid(defineConfig({
           text: 'Security',
           items: [
             { text: 'Limit who can listen', link: '/guide/access-control' },
+            { text: 'Write security rules', link: '/guide/rules' },
             { text: 'Signed, expiring links', link: '/guide/signed-urls' },
             { text: 'HTTPS and proxies', link: '/guide/https-and-proxies' },
           ],
@@ -96,6 +97,7 @@ export default withMermaid(defineConfig({
             { text: 'Configuration', link: '/reference/configuration' },
             { text: 'Config generator', link: '/reference/config-generator' },
             { text: 'Command line and signals', link: '/reference/cli' },
+            { text: 'Rules language', link: '/reference/rules' },
             { text: 'Management API', link: '/reference/management-api' },
             { text: 'HLS ingest API', link: '/reference/hls-ingest-api' },
             { text: 'Metrics', link: '/reference/metrics' },

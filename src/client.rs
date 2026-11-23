@@ -44,6 +44,10 @@ impl Network {
         };
         Ok(Self::masked(address, prefix))
     }
+    /// The canonical base address and prefix length.
+    pub(crate) fn parts(&self) -> (IpAddr, u8) {
+        (self.address, self.prefix)
+    }
     /// Network of `prefix` bits containing `address`; `prefix` must fit the family.
     fn masked(address: IpAddr, prefix: u8) -> Self {
         let address = match address {

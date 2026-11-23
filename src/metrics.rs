@@ -18,6 +18,15 @@ pub struct Metrics {
     pub(crate) source_access_denied_ip: AtomicU64,
     pub(crate) listener_signed_auth_denied: AtomicU64,
     pub(crate) hls_signed_auth_denied: AtomicU64,
+    pub(crate) rules_evaluations: AtomicU64,
+    pub(crate) rules_evaluation_nanoseconds: AtomicU64,
+    pub(crate) rules_listener_denied: AtomicU64,
+    pub(crate) rules_listener_banned: AtomicU64,
+    pub(crate) rules_source_denied: AtomicU64,
+    pub(crate) rules_logged: AtomicU64,
+    pub(crate) rules_list_fetches: AtomicU64,
+    pub(crate) rules_list_fetch_failures: AtomicU64,
+    pub(crate) rules_list_rejected: AtomicU64,
     pub(crate) listener_access_denied_ip: AtomicU64,
     pub(crate) listener_access_denied_geo: AtomicU64,
     pub(crate) listener_access_denied_asn: AtomicU64,
@@ -247,6 +256,47 @@ impl Metrics {
             (
                 "hls_signed_auth_denied_total",
                 get(&self.hls_signed_auth_denied),
+                "counter",
+            ),
+            (
+                "rules_evaluations_total",
+                get(&self.rules_evaluations),
+                "counter",
+            ),
+            (
+                "rules_evaluation_nanoseconds_total",
+                get(&self.rules_evaluation_nanoseconds),
+                "counter",
+            ),
+            (
+                "rules_listener_denied_total",
+                get(&self.rules_listener_denied),
+                "counter",
+            ),
+            (
+                "rules_listener_banned_total",
+                get(&self.rules_listener_banned),
+                "counter",
+            ),
+            (
+                "rules_source_denied_total",
+                get(&self.rules_source_denied),
+                "counter",
+            ),
+            ("rules_logged_total", get(&self.rules_logged), "counter"),
+            (
+                "rules_list_fetches_total",
+                get(&self.rules_list_fetches),
+                "counter",
+            ),
+            (
+                "rules_list_fetch_failures_total",
+                get(&self.rules_list_fetch_failures),
+                "counter",
+            ),
+            (
+                "rules_list_rejected_total",
+                get(&self.rules_list_rejected),
                 "counter",
             ),
             (
@@ -481,7 +531,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            68
+            77
         );
     }
 }

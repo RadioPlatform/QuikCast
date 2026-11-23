@@ -1,0 +1,132 @@
+# Write security rules
+
+The [access settings](/guide/access-control) cover simple blocklists and allow lists. When you need logic, such as "block curl, but not from home", "members stream only from Ghana", or "ban scrapers on sight", write a **rules file**. It is a short list of rules in a small, code-like language, with its own tests.
+
+## 1. Create the file
+
+```rust [security.qc]
+// Name things once.
+let office  = [10.0.0.0/8, 192.168.1.0/24]
+let home    = [GH, NG, KE]
+let hosting = [AS16509, AS14061, AS24940]
+
+// First rule that matches decides.
+allow "office"       when ip in office
+deny  "datacenters"  when asn in hosting
+deny  "curl abroad"  when ua.starts("curl/") && country !in home
+
+default allow
+```
+
+Point the configuration at it:
+
+```toml
+[access]
+rules_file = "security.qc"
+```
+
+Check it, then reload:
+
+```sh
+quikcast --config quikcast.toml --check && kill -HUP "$(pidof quikcast)"
+```
+
+Every rule has a name. When a rule refuses someone, the listener sees a plain `403 Forbidden`, while your logs, metrics and the API see `denied by "datacenters"`.
+
+## 2. Add tests
+
+Tests sit in the same file and run whenever the rules load. A failing test stops a bad change from going live.
+
+```rust
+test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
+test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test allow { ip: 10.1.2.3, ua: "curl/8.4", mount: "/radio.mp3" }
+```
+
+`--check` runs them, and so do startup and every reload. You can set `country:` and `asn:` in a test to try a rule without finding a real address from that place.
+
+## 3. Ask why
+
+To see how the rules treat a particular visitor:
+
+```sh
+quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3
+```
+
+```text
+ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
+  no     allow "office"       security.qc:7
+  MATCH  deny  "datacenters"  security.qc:8
+decision: deny by "datacenters"
+```
+
+## Common recipes
+
+### A members-only stream for one country
+
+```rust
+deny "members: Ghana only" when mount == "/members.mp3" && country != GH
+```
+
+Combine it with [signed links](/guide/signed-urls) if members must also be logged in to your site.
+
+### Keep out bots, except your own monitoring
+
+```rust
+let monitor = [198.51.100.20]
+let bot     = ua.has(["python-requests", "Go-http-client", "scrapy"]) || ua.starts("curl/")
+
+allow "monitoring"  when ip in monitor
+deny  "bots"        when bot
+```
+
+### Ban scrapers on sight
+
+```rust
+let scrapers = load("lists/scrapers.txt")
+
+ban 6h "scrapers" when ip in scrapers
+```
+
+A ban refuses the address for six hours across every stream and disconnects it if it is already listening. Bans are held in memory and listed at [`/api/bans`](/reference/management-api#listener-bans-and-link-revocation).
+
+### Try a rule before enforcing it
+
+```rust
+log "would block hosting" when asn in hosting
+```
+
+`log` only records hits. Watch them at `/api/rules`, then change `log` to `deny` when you are happy.
+
+### Use a blocklist from the internet
+
+```rust
+let feed = load("https://lists.example.com/blocked.txt", every: 1h)
+
+deny "blocklist" when ip in feed
+```
+
+Quikcast downloads it in the background and never makes a listener wait. If the download fails, or the new version looks wrong (much smaller than before), it keeps the last good copy. Set `rules_cache_dir` so the list is available straight after a restart:
+
+```toml
+[access]
+rules_file = "security.qc"
+rules_cache_dir = "/var/lib/quikcast/lists"
+```
+
+### Lock down encoders
+
+```rust
+source {
+  deny "studio only" when ip !in office
+}
+```
+
+## Good habits
+
+- **Allow your own addresses first**, so a mistake further down cannot lock you out.
+- **Write a test for each rule** that refuses people, and one for a normal listener.
+- **Remember the order**: TOML `[access]` rules run before the rules file. An `allow` here cannot let in someone the TOML rules block.
+- **Rules are checked when someone connects.** After a reload, people already listening are not re-checked. Use a [ban with `kick`](/reference/management-api#listener-bans-and-link-revocation) to remove someone right away.
+
+The full language, every field and every limit are in the [rules language reference](/reference/rules).

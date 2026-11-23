@@ -30,6 +30,7 @@ mod relay;
 
 mod access;
 mod bans;
+mod rules;
 
 mod history;
 

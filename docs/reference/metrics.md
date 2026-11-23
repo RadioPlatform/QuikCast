@@ -65,6 +65,17 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired [signed link](/guide/signed-urls). |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
+| `rules_evaluations_total` | counter | Times the [rules file](/reference/rules) decided on a listener or encoder. |
+| `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |
+| `rules_listener_denied_total` | counter | Listeners refused by a `deny` rule or `default deny`. |
+| `rules_listener_banned_total` | counter | Listeners refused and banned by a `ban` rule. |
+| `rules_source_denied_total` | counter | Encoders refused by the `source { }` section. |
+| `rules_logged_total` | counter | Hits on `log` rules. |
+| `rules_list_fetches_total` | counter | Downloads of [lists from URLs](/reference/rules#lists-from-urls), including unchanged (`304`) answers. |
+| `rules_list_fetch_failures_total` | counter | Downloads that failed: network, status, size or format. |
+| `rules_list_rejected_total` | counter | Downloads refused by `max_drop` because they shrank too much. |
+
+Hits for each rule and the state of each list are at [`GET /api/rules`](/reference/management-api#get-api-rules).
 
 ## Relays
 

@@ -2,10 +2,13 @@ use quikcast::server::Server;
 use std::{path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "Usage: quikcast [--config PATH] [--check]
+       quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT]
+                [--country CC] [--asn N] [--source]
 
 Options:
   --config PATH   Configuration file (or set QUIKCAST_CONFIG)
   --check         Validate the configuration, then exit without starting
+  --explain       Show how the rules file treats one visitor, then exit
   -h, --help      Show this help
   -V, --version   Show the version
 
@@ -26,9 +29,45 @@ fn main() -> ExitCode {
 fn start() -> Result<(), Box<dyn std::error::Error>> {
     let mut path = None;
     let mut check = false;
+    let mut explain = false;
+    let mut query = quikcast::server::ExplainQuery {
+        ip: std::net::IpAddr::from([0, 0, 0, 0]),
+        ua: String::new(),
+        mount: "/".into(),
+        country: None,
+        asn: None,
+        source: false,
+    };
+    let mut ip = None;
     let mut args = std::env::args_os().skip(1);
+    let text = |args: &mut std::iter::Skip<std::env::ArgsOs>,
+                flag: &str|
+     -> Result<String, Box<dyn std::error::Error>> {
+        args.next()
+            .ok_or_else(|| format!("{flag} requires a value"))?
+            .into_string()
+            .map_err(|_| format!("{flag}: not valid UTF-8").into())
+    };
     while let Some(arg) = args.next() {
-        if arg == "--config" {
+        if arg == "--explain" {
+            explain = true;
+        } else if arg == "--ip" {
+            ip = Some(
+                text(&mut args, "--ip")?
+                    .parse::<std::net::IpAddr>()
+                    .map_err(|_| "--ip: invalid IP address")?,
+            );
+        } else if arg == "--ua" {
+            query.ua = text(&mut args, "--ua")?;
+        } else if arg == "--mount" {
+            query.mount = text(&mut args, "--mount")?;
+        } else if arg == "--country" {
+            query.country = Some(text(&mut args, "--country")?);
+        } else if arg == "--asn" {
+            query.asn = Some(text(&mut args, "--asn")?);
+        } else if arg == "--source" {
+            query.source = true;
+        } else if arg == "--config" {
             if path.is_some() {
                 return Err("--config given more than once".into());
             }
@@ -53,6 +92,17 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             std::env::var_os("QUIKCAST_CONFIG").ok_or("use --config PATH or QUIKCAST_CONFIG")?,
         ),
     };
+    if explain {
+        query.ip = ip.ok_or("--explain requires --ip")?;
+        let server = Server::from_path(&path)?;
+        print!("{}", server.explain(&query)?);
+        return Ok(());
+    }
+    if ip.is_some() || query.source || query.country.is_some() || query.asn.is_some() {
+        return Err(
+            "--ip, --ua, --mount, --country, --asn and --source only work with --explain".into(),
+        );
+    }
     if check {
         // Same validation, secret/list/database loading and snapshot preparation
         // as startup, without binding any socket.

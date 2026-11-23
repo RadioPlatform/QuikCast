@@ -43,6 +43,8 @@ pub(crate) struct Snapshot {
     pub source_defaults: http::HeaderMap,
     pub routes: Routes,
     pub access: Access,
+    /// The compiled rules file, when `[access] rules_file` is set.
+    pub rules: Option<Arc<crate::rules::Program>>,
     pub trusted_proxies: TrustedProxies,
     pub tls: Option<tokio_rustls::TlsAcceptor>,
     pub management: Option<Bearer>,
@@ -156,8 +158,22 @@ impl Snapshot {
                 }
             }
         }
+        let rules = match config.access.as_ref().and_then(|a| a.rules_file.as_ref()) {
+            Some(path) => Some(Arc::new(crate::rules::Program::load(
+                path,
+                config
+                    .access
+                    .as_ref()
+                    .and_then(|a| a.rules_cache_dir.as_deref()),
+                old.and_then(|s| s.rules.as_deref()),
+            )?)),
+            None => None,
+        };
         // Always reopen the MMDB, even when its configured path has not changed.
-        let access = Access::build(config)?;
+        let access = Access::build_with(config, rules.as_ref().is_some_and(|r| r.needs_asn))?;
+        if let Some(rules) = &rules {
+            rules.run_tests(&access)?;
+        }
         let source_credential = config.sources.credential()?.map(Arc::new);
         let settings = config
             .mounts
@@ -295,6 +311,7 @@ impl Snapshot {
             allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
             routes: Routes::new(&config.mounts, mounts)?,
             access,
+            rules,
             trusted_proxies: config.trusted_proxies.prepare()?,
             tls: config.tls.as_ref().map(|t| t.acceptor()).transpose()?,
             icecast_admin: config

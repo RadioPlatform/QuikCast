@@ -95,6 +95,19 @@ pub struct BoundServer {
     descriptor_limit: Option<u64>,
 }
 
+/// One imaginary visitor for [`Server::explain`].
+pub struct ExplainQuery {
+    pub ip: std::net::IpAddr,
+    pub ua: String,
+    pub mount: String,
+    /// A country code or `unknown`, instead of a database lookup.
+    pub country: Option<String>,
+    /// An ASN (`AS123` or `123`) or `unknown`, instead of a database lookup.
+    pub asn: Option<String>,
+    /// Check the `source { }` section instead of the listener rules.
+    pub source: bool,
+}
+
 impl Server {
     /// Synchronous startup preparation: reads bounded secret files before entering Tokio.
     pub fn new(config: Config) -> Result<Self, Error> {
@@ -161,6 +174,54 @@ impl Server {
             .ok_or(Error::StateUnavailable)?
             .config_source = Some(crate::reload::Source { path, log_override });
         Ok(server)
+    }
+    /// How the rules file treats one imaginary visitor, as the `--explain` report.
+    pub fn explain(&self, query: &ExplainQuery) -> Result<String, Error> {
+        let config = self.runtime.config.load();
+        let rules = config
+            .rules
+            .as_ref()
+            .ok_or(Error::Configuration("--explain needs [access] rules_file"))?;
+        let country = query
+            .country
+            .as_deref()
+            .map(|text| match text {
+                "unknown" => Ok(None),
+                code => crate::access::country_code(&code.to_ascii_uppercase())
+                    .map(Some)
+                    .ok_or_else(|| {
+                        Error::AccessConfiguration(format!(
+                            "--country: invalid country code {code:?}"
+                        ))
+                    }),
+            })
+            .transpose()?;
+        let asn = query
+            .asn
+            .as_deref()
+            .map(|text| match text {
+                "unknown" => Ok(None),
+                number => number
+                    .strip_prefix("AS")
+                    .unwrap_or(number)
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        Error::AccessConfiguration(format!("--asn: invalid ASN {number:?}"))
+                    }),
+            })
+            .transpose()?;
+        Ok(rules.explain(
+            &config.access,
+            query.ip,
+            &query.ua,
+            &query.mount,
+            country,
+            asn,
+            query.source,
+        ))
     }
     /// Descriptors needed to serve the configured `limits.max_connections` safely.
     pub fn required_descriptors(&self) -> u64 {
@@ -250,6 +311,7 @@ impl BoundServer {
         let mut tasks = JoinSet::new();
         let own = [self.public.local_addr()?, self.admin.local_addr()?];
         tasks.spawn(supervise_relays(self.runtime.clone(), own));
+        tasks.spawn(supervise_lists(self.runtime.clone(), own));
         tasks.spawn(crate::replica::supervise(self.runtime.clone(), own));
         let mut accept_error = None;
         let mut maintenance = interval(Duration::from_secs(1));
@@ -664,10 +726,13 @@ async fn handle(
     }
 }
 
+/// Listener admission by runtime bans, `[access]` TOML rules and then the rules file.
+/// `mount_path` is what the rules file sees as `mount`.
 fn access_response(
     head: &Head,
     runtime: &Runtime,
     mount: Option<&crate::access::Policy>,
+    mount_path: &str,
     config: &crate::reload::Snapshot,
 ) -> Option<Response<HttpBody>> {
     let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
@@ -677,9 +742,12 @@ fn access_response(
         .is_some_and(|ip| runtime.bans.is_banned(ip, std::time::Instant::now()));
     let reason = match head.connection.client_ip {
         // A runtime ban refuses the address before any other rule is evaluated.
-        Some(_) if banned => crate::access::Denial::IpBanned,
-        Some(ip) => config.access.evaluate(ip, ua, mount).err()?,
-        None => crate::access::Denial::IpNotAllowed,
+        Some(_) if banned => Some(crate::access::Denial::IpBanned),
+        Some(ip) => config.access.evaluate(ip, ua, mount).err(),
+        None => Some(crate::access::Denial::IpNotAllowed),
+    };
+    let Some(reason) = reason else {
+        return rules_response(head, runtime, mount_path, config);
     };
     use crate::access::Denial;
     let counter = match reason {
@@ -695,14 +763,142 @@ fn access_response(
     };
     crate::observability::add(counter, 1);
     tracing::debug!(requested_mount = %head.path, ?reason, "listener access rejected");
-    Some(finite(
+    Some(forbidden(head))
+}
+
+fn forbidden(head: &Head) -> Response<HttpBody> {
+    finite(
         StatusCode::FORBIDDEN,
         if head.method == Method::HEAD {
             ""
         } else {
             "Forbidden\n"
         },
-    ))
+    )
+}
+
+/// The rules file's listener decision; `None` lets the request continue.
+fn rules_response(
+    head: &Head,
+    runtime: &Runtime,
+    mount: &str,
+    config: &crate::reload::Snapshot,
+) -> Option<Response<HttpBody>> {
+    let rules = config.rules.as_ref()?;
+    let ip = head.connection.client_ip?;
+    let ua = head
+        .headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let started = std::time::Instant::now();
+    let request = crate::rules::Request::new(ip, ua, mount, &config.access);
+    let mut logged = 0;
+    let verdict = rules.listener.evaluate(&request, &mut logged, |_, _| {});
+    let metrics = &runtime.metrics;
+    crate::observability::add(&metrics.rules_evaluations, 1);
+    crate::observability::add(
+        &metrics.rules_evaluation_nanoseconds,
+        u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+    );
+    crate::observability::add(&metrics.rules_logged, u64::from(logged));
+    match verdict {
+        crate::rules::Verdict::Allow(_) => return None,
+        crate::rules::Verdict::Ban(rule, ttl) => {
+            crate::observability::add(&metrics.rules_listener_banned, 1);
+            ban_from_rule(runtime, ip, ttl, &rule.name);
+        }
+        _ => crate::observability::add(&metrics.rules_listener_denied, 1),
+    }
+    tracing::debug!(requested_mount = %head.path, remote_ip = %ip, decision = %verdict.describe(), "listener refused by rules file");
+    Some(forbidden(head))
+}
+
+/// A `ban` rule matched: ban the address and disconnect its current listeners.
+fn ban_from_rule(runtime: &Runtime, ip: std::net::IpAddr, ttl: Duration, rule: &str) {
+    let text = crate::client::canonical_ip(ip).to_string();
+    let mut reason = format!("rule {rule}");
+    reason.truncate(crate::bans::MAX_REASON_BYTES);
+    match runtime
+        .bans
+        .add(&text, ttl, Some(reason), std::time::Instant::now())
+    {
+        Ok(network) => {
+            let kicked: usize = runtime.all_mounts().map_or(0, |mounts| {
+                mounts
+                    .iter()
+                    .map(|m| m.disconnect_listeners_from(&network))
+                    .sum()
+            });
+            tracing::info!(ban = %text, ttl_seconds = ttl.as_secs(), rule, kicked_listeners = kicked, "listener banned by rules file");
+        }
+        Err(error) => {
+            tracing::warn!(ban = %text, rule, %error, "rules file could not add a ban; the request is still refused");
+        }
+    }
+}
+
+/// Download lists that rules files load from URLs. Requests never wait on this.
+async fn supervise_lists(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result<(), Error> {
+    const PARALLEL: usize = 4;
+    let mut transport: Option<Arc<crate::relay::transport::Transport>> = None;
+    let mut transport_failed = false;
+    let mut downloads = JoinSet::new();
+    let mut tick = interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        let remotes: Vec<_> = runtime
+            .config
+            .load()
+            .rules
+            .as_ref()
+            .map(|r| r.lists.iter().filter_map(|l| l.remote.clone()).collect())
+            .unwrap_or_default();
+        if !remotes.is_empty() && transport.is_none() && !transport_failed {
+            match crate::relay::transport::Transport::new() {
+                Ok(created) => transport = Some(Arc::new(created)),
+                Err(error) => {
+                    transport_failed = true;
+                    tracing::warn!(%error, "cannot download rules lists from URLs");
+                }
+            }
+        }
+        if let Some(transport) = &transport {
+            let now = std::time::Instant::now();
+            for remote in remotes {
+                if downloads.len() >= PARALLEL {
+                    break;
+                }
+                if !remote.claim(now) {
+                    continue;
+                }
+                let transport = transport.clone();
+                let metrics = runtime.metrics.clone();
+                downloads.spawn(async move {
+                    let download = remote.download(&transport, own).await;
+                    let applied = remote.apply(download, std::time::Instant::now());
+                    crate::observability::add(&metrics.rules_list_fetches, 1);
+                    match applied {
+                        crate::rules::lists::Applied::Failed => {
+                            crate::observability::add(&metrics.rules_list_fetch_failures, 1)
+                        }
+                        crate::rules::lists::Applied::Rejected => {
+                            crate::observability::add(&metrics.rules_list_rejected, 1)
+                        }
+                        _ => {}
+                    }
+                });
+            }
+        }
+        while downloads.try_join_next().is_some() {}
+        tokio::select! {
+            biased;
+            _ = runtime.shutdown.cancelled() => break,
+            _ = tick.tick() => {},
+        }
+    }
+    downloads.abort_all();
+    Ok(())
 }
 
 fn stop_observer(observation: &Observation, reason: DisconnectReason) {
@@ -767,7 +963,13 @@ async fn route(
         if !admin
             && head.path.starts_with("/hls/")
             && matches!(head.method, Method::GET | Method::HEAD)
-            && let Some(response) = access_response(&head, &runtime, None, &config)
+            && let Some(response) = access_response(
+                &head,
+                &runtime,
+                None,
+                &head.path.split('/').take(3).collect::<Vec<_>>().join("/"),
+                &config,
+            )
         {
             return response;
         }
@@ -859,8 +1061,13 @@ async fn route(
     {
         return error_response(&error, &runtime.metrics);
     }
-    if let Some(response) = access_response(&head, &runtime, requested.map(|s| &s.access), &config)
-    {
+    if let Some(response) = access_response(
+        &head,
+        &runtime,
+        requested.map(|s| &s.access),
+        &head.path,
+        &config,
+    ) {
         return response;
     }
     if let Some(settings) = requested {
@@ -1030,7 +1237,9 @@ fn playlist_response(
         Err(error) => return error_response(&error, &runtime.metrics),
     }
     let settings = config.mounts.get(base);
-    if let Some(response) = access_response(head, runtime, settings.map(|s| &s.access), config) {
+    if let Some(response) =
+        access_response(head, runtime, settings.map(|s| &s.access), base, config)
+    {
         return response;
     }
     // The signature covers the mount, so the same grant opens the playlist and the stream.

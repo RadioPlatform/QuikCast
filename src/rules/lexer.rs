@@ -1,0 +1,342 @@
+//! Tokens of the rules language. Words are runs of `[A-Za-z0-9_:./]`; a word that
+//! is a valid IP or CIDR becomes one, otherwise it is cut at its first `.` or `:` so
+//! `ua.has` and `every:1h` lex as separate tokens.
+use super::lists::IpRange;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pos {
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Tok {
+    Ident(String),
+    Str(String),
+    Num(u64),
+    /// Seconds.
+    Dur(u64),
+    Net(IpRange),
+    Country([u8; 2]),
+    Asn(u32),
+    LBrack,
+    RBrack,
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    Comma,
+    Colon,
+    Dot,
+    Assign,
+    Eq,
+    NotEq,
+    And,
+    Or,
+    Bang,
+    Eof,
+}
+impl Tok {
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Self::Ident(name) => format!("`{name}`"),
+            Self::Str(_) => "a string".into(),
+            Self::Num(_) => "a number".into(),
+            Self::Dur(_) => "a duration".into(),
+            Self::Net(_) => "an IP address".into(),
+            Self::Country(_) => "a country code".into(),
+            Self::Asn(_) => "an ASN".into(),
+            Self::LBrack => "`[`".into(),
+            Self::RBrack => "`]`".into(),
+            Self::LBrace => "`{`".into(),
+            Self::RBrace => "`}`".into(),
+            Self::LParen => "`(`".into(),
+            Self::RParen => "`)`".into(),
+            Self::Comma => "`,`".into(),
+            Self::Colon => "`:`".into(),
+            Self::Dot => "`.`".into(),
+            Self::Assign => "`=`".into(),
+            Self::Eq => "`==`".into(),
+            Self::NotEq => "`!=`".into(),
+            Self::And => "`&&`".into(),
+            Self::Or => "`||`".into(),
+            Self::Bang => "`!`".into(),
+            Self::Eof => "the end of the file".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Token {
+    pub tok: Tok,
+    pub pos: Pos,
+}
+
+pub(crate) const MAX_STRING_BYTES: usize = 2048;
+
+pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
+    let chars: Vec<char> = source
+        .strip_prefix('\u{feff}')
+        .unwrap_or(source)
+        .chars()
+        .collect();
+    let mut tokens = Vec::new();
+    let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
+    macro_rules! advance {
+        () => {{
+            if chars[i] == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+            i += 1;
+        }};
+    }
+    while i < chars.len() {
+        let c = chars[i];
+        let pos = Pos { line, col };
+        if c.is_whitespace() {
+            advance!();
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                advance!();
+            }
+            continue;
+        }
+        let two = |a: char, b: char| c == a && chars.get(i + 1) == Some(&b);
+        let simple = if two('=', '=') {
+            Some((Tok::Eq, 2))
+        } else if two('!', '=') {
+            Some((Tok::NotEq, 2))
+        } else if two('&', '&') {
+            Some((Tok::And, 2))
+        } else if two('|', '|') {
+            Some((Tok::Or, 2))
+        } else {
+            match c {
+                '[' => Some((Tok::LBrack, 1)),
+                ']' => Some((Tok::RBrack, 1)),
+                '{' => Some((Tok::LBrace, 1)),
+                '}' => Some((Tok::RBrace, 1)),
+                '(' => Some((Tok::LParen, 1)),
+                ')' => Some((Tok::RParen, 1)),
+                ',' => Some((Tok::Comma, 1)),
+                '=' => Some((Tok::Assign, 1)),
+                '!' => Some((Tok::Bang, 1)),
+                _ => None,
+            }
+        };
+        if let Some((tok, width)) = simple {
+            for _ in 0..width {
+                advance!();
+            }
+            tokens.push(Token { tok, pos });
+            continue;
+        }
+        if c == '"' {
+            advance!();
+            let mut text = String::new();
+            loop {
+                let Some(&c) = chars.get(i) else {
+                    return Err((pos, "unterminated string".into()));
+                };
+                if c == '"' {
+                    advance!();
+                    break;
+                }
+                if c == '\\' {
+                    advance!();
+                    let escaped = match chars.get(i) {
+                        Some('"') => '"',
+                        Some('\\') => '\\',
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        _ => {
+                            return Err((
+                                Pos { line, col },
+                                "unknown escape; use \\\" \\\\ \\n or \\t".into(),
+                            ));
+                        }
+                    };
+                    text.push(escaped);
+                    advance!();
+                } else if c.is_control() {
+                    return Err((
+                        Pos { line, col },
+                        "strings cannot span lines or hold control characters".into(),
+                    ));
+                } else {
+                    text.push(c);
+                    advance!();
+                }
+                if text.len() > MAX_STRING_BYTES {
+                    return Err((pos, format!("string longer than {MAX_STRING_BYTES} bytes")));
+                }
+            }
+            tokens.push(Token {
+                tok: Tok::Str(text),
+                pos,
+            });
+            continue;
+        }
+        let word_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '/');
+        if !word_char(c) {
+            return Err((pos, format!("unexpected character {c:?}")));
+        }
+        let start = i;
+        let mut end = i;
+        while end < chars.len() && word_char(chars[end]) {
+            end += 1;
+        }
+        let word: String = chars[start..end].iter().collect();
+        if word.contains(['.', ':', '/'])
+            && let Ok(range) = IpRange::parse(&word)
+        {
+            while i < end {
+                advance!();
+            }
+            tokens.push(Token {
+                tok: Tok::Net(range),
+                pos,
+            });
+            continue;
+        }
+        // Not an address: take the part before the first `.` / `:`, then the separator.
+        let cut = word.find(['.', ':']).unwrap_or(word.len());
+        if cut == 0 {
+            let tok = if chars[i] == '.' {
+                Tok::Dot
+            } else {
+                Tok::Colon
+            };
+            advance!();
+            tokens.push(Token { tok, pos });
+            continue;
+        }
+        let piece = &word[..cut];
+        if word.contains('/')
+            || (word.starts_with(|c: char| c.is_ascii_digit()) && cut < word.len())
+        {
+            return Err((pos, format!("invalid IP address or range {word:?}")));
+        }
+        let tok = classify(piece).ok_or_else(|| (pos, format!("unknown word {piece:?}")))?;
+        for _ in 0..piece.chars().count() {
+            advance!();
+        }
+        tokens.push(Token { tok, pos });
+    }
+    tokens.push(Token {
+        tok: Tok::Eof,
+        pos: Pos { line, col },
+    });
+    Ok(tokens)
+}
+
+fn classify(word: &str) -> Option<Tok> {
+    let bytes = word.as_bytes();
+    if bytes.iter().all(u8::is_ascii_digit) {
+        return word.parse().ok().map(Tok::Num);
+    }
+    if let Some(digits) = word.strip_prefix("AS")
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return digits.parse().ok().filter(|n| *n > 0).map(Tok::Asn);
+    }
+    if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_uppercase) {
+        return crate::access::country_code(word).map(Tok::Country);
+    }
+    if let Some((unit, digits)) = word
+        .chars()
+        .last()
+        .zip(word.get(..word.len().saturating_sub(1)))
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        let scale = match unit {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            _ => return None,
+        };
+        return digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(scale))
+            .map(Tok::Dur);
+    }
+    let mut chars = word.chars();
+    let first = chars.next()?;
+    if (first.is_ascii_lowercase() || first == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Some(Tok::Ident(word.to_owned()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn toks(source: &str) -> Vec<Tok> {
+        lex(source)
+            .map(|t| t.into_iter().map(|t| t.tok).collect())
+            .unwrap_or_default()
+    }
+    #[test]
+    fn words_split_into_the_expected_tokens() {
+        assert_eq!(
+            toks("ua.has(\"curl\") // note"),
+            vec![
+                Tok::Ident("ua".into()),
+                Tok::Dot,
+                Tok::Ident("has".into()),
+                Tok::LParen,
+                Tok::Str("curl".into()),
+                Tok::RParen,
+                Tok::Eof
+            ]
+        );
+        assert_eq!(
+            toks("every:1h"),
+            vec![
+                Tok::Ident("every".into()),
+                Tok::Colon,
+                Tok::Dur(3600),
+                Tok::Eof
+            ]
+        );
+        assert!(matches!(toks("2001:db8::/32")[0], Tok::Net(_)));
+        assert!(matches!(toks("10.0.0.0/8")[0], Tok::Net(_)));
+        assert!(matches!(toks("::1")[0], Tok::Net(_)));
+        assert_eq!(
+            toks("GH AS16509 50 !in != ==")[..4],
+            [
+                Tok::Country(*b"GH"),
+                Tok::Asn(16509),
+                Tok::Num(50),
+                Tok::Bang
+            ]
+        );
+        assert_eq!(toks("ip: 1.2.3.4")[1], Tok::Colon);
+    }
+    #[test]
+    fn bad_input_reports_a_position() {
+        for (source, line, col) in [
+            ("let x = ZZ", 1, 9),
+            ("\n  \"open", 2, 3),
+            ("let Bad = 1", 1, 5),
+            ("10.0.0.0/33", 1, 1),
+            ("x = @", 1, 5),
+        ] {
+            let Err((pos, _)) = lex(source) else {
+                panic!("{source:?} lexed");
+            };
+            assert_eq!((pos.line, pos.col), (line, col), "{source:?}");
+        }
+    }
+}

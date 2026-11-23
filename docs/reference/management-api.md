@@ -1145,6 +1145,38 @@ Stops one signed link from working before it expires, without rotating the key. 
 
 Re-enables a link. `204`, or `404 revocation_not_found`.
 
+## Rules file
+
+### GET /api/rules
+
+The state of the [rules file](/reference/rules). Without `rules_file` it returns `{"enabled": false}`. Otherwise:
+
+```json
+{
+  "enabled": true,
+  "file": "security.qc",
+  "loaded_at": 1791460800000,
+  "listener_default": "allow",
+  "source_default": "allow",
+  "rules": [
+    {"name": "office", "scope": "listener", "action": "allow", "line": 7, "hits": 1203},
+    {"name": "datacenters", "scope": "listener", "action": "deny", "line": 8, "hits": 57}
+  ],
+  "lists": [
+    {
+      "name": "feed",
+      "source": "https://lists.example.com/blocked.txt",
+      "entries": 4821,
+      "loaded_at": 1791460803000,
+      "changed_at": 1791457200000,
+      "last_error": null
+    }
+  ]
+}
+```
+
+`hits` counts matches since the rules last loaded, so it resets on reload. `loaded_at` and `changed_at` are Unix epoch milliseconds, or `null` for a remote list that has not loaded yet. A list's `source` is its URL with any query string removed, or its file path. Tokens are never shown. `/api/server` advertises `rules-file`.
+
 ## Signed listener URL authentication
 
 See [signed expiring listener URLs](/guide/signed-urls) for mount-local and HLS stream configuration, exact signing rules, external PHP signing, atomic key rotation, sanitized management fields, and protected cache/Range semantics.

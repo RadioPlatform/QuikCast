@@ -139,6 +139,10 @@ ip_allow = ["203.0.113.10"]
 
 Rules look at the listener's address. Behind a proxy that is the proxy's address, so rules would hit the wrong machine. Configure `trusted_proxies` as described in [HTTPS and proxies](/guide/https-and-proxies#real-listener-addresses).
 
+## Need logic, not just lists?
+
+To combine conditions ("block curl, but not from home", "this stream only from Ghana") or ban on sight, write a [rules file](/guide/rules).
+
 ## Check what is applied
 
 With [`[management]`](/reference/management-api) enabled, `/api/server` and `/api/mounts` show the active rule counts, and the metrics include counters for each kind of denial (see [Metrics](/reference/metrics)). For a closer look, set `log_filter = "quikcast=debug"` to log the reason for each rejection.
