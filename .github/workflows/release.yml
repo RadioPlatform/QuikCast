@@ -236,3 +236,104 @@ jobs:
           else
             gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
           fi
+
+  image:
+    name: Publish container image
+    # Runs only after the release (and its git tag) exists, so a failed release never leaves an image.
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      - name: Stage release binaries
+        run: |
+          set -euo pipefail
+          # The image wraps the exact binaries from the release tarballs; nothing is rebuilt.
+          for pair in linux-x64:amd64 linux-arm64:arm64; do
+            platform=${pair%%:*}; arch=${pair##*:}
+            mkdir -p "bin/$arch"
+            tar -xzf "dist/quikcast-$platform.tar.gz" -C dist
+            install -m 0755 "dist/quikcast-$platform/quikcast" "bin/$arch/quikcast"
+          done
+      - name: Set image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Work out version tags
+        id: tags
+        run: echo "minor=${VERSION%.*}" >> "$GITHUB_OUTPUT"
+      # QEMU is only used for the few RUN steps (apt-get) when assembling the arm64 image.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # Pre-releases get only their exact tag; stable releases also move X.Y and latest.
+          # No bare major tag while on 0.x, where a minor release may break things.
+          tags: |
+            type=raw,value=${{ inputs.version }}
+            type=raw,value=${{ steps.tags.outputs.minor }},enable=${{ !inputs.prerelease }}
+            type=raw,value=latest,enable=${{ !inputs.prerelease }}
+          labels: |
+            org.opencontainers.image.title=Quikcast
+            org.opencontainers.image.description=Streaming server for internet radio: one binary, no database.
+      - name: Build amd64 image for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.release
+          platforms: linux/amd64
+          load: true
+          tags: quikcast:test
+          build-args: |
+            VERSION=${{ inputs.version }}
+            REVISION=${{ github.sha }}
+      - name: Smoke test
+        run: scripts/docker-smoke.sh quikcast:test
+      - name: Scan for fixable vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: quikcast:test
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ inputs.version }}
+            REVISION=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

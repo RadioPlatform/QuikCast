@@ -103,3 +103,36 @@ quikcast --config quikcast.toml --check
 ```
 
 It prints `configuration ok` when all is well. The [quickstart](/guide/quickstart) walks through the file.
+
+## Docker
+
+The image is published for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`. It holds the same binary as the release download, runs as a non-root user and listens on port `8000`.
+
+| Tag | Follows |
+| --- | --- |
+| `0.3.4` | That exact release. Use this, or a digest, in production. |
+| `0.3` | The latest patch release of 0.3. |
+| `latest` | The newest stable release. Pre-releases never move it. |
+
+Create a secret for the example mount, then start it:
+
+```sh
+mkdir -p secrets
+openssl rand -base64 32 | tr -d '\n' > secrets/radio-source
+chmod 644 secrets/radio-source   # the container runs as a non-root user
+
+docker run -d --name quikcast --restart unless-stopped \
+  --ulimit nofile=65536:65536 \
+  -p 8000:8000 \
+  -v "$PWD/secrets:/etc/quikcast/secrets:ro" \
+  ghcr.io/radioplatform/quikcast:latest
+```
+
+Send audio to `http://localhost:8000/radio.mp3` as user `source` with that secret as the password. To use your own settings, mount your file over `/etc/quikcast/quikcast.toml`. Keep its `secrets/` folder beside it, because secret paths resolve relative to the config file.
+
+- Keep `listen = "0.0.0.0:8000"`. Do not publish port `9090`: the admin listener must stay on loopback inside the container.
+- Set a file-descriptor limit above `limits.max_connections`, as in the command above.
+- Check a config before deploying with `docker run --rm -v ...:/etc/quikcast ghcr.io/radioplatform/quikcast:latest --check`.
+- Reload policy changes without a restart: `docker kill -s HUP quikcast`.
+
+Each image carries build provenance and an SBOM. Verify the provenance with `gh attestation verify oci://ghcr.io/radioplatform/quikcast:0.3.4 --repo RadioPlatform/QuikCast`. To build from source instead, run `docker build -t quikcast .` in the repository.

@@ -4,7 +4,9 @@
 #   mkdir -p secrets.docker
 #   openssl rand -base64 32 | tr -d '\n' > secrets.docker/radio-source
 #   chmod 644 secrets.docker/radio-source   # the container runs as non-root
-#   docker compose up --build
+#   docker compose up
+#   # (pulls the published image; to build from this checkout instead:
+#   #  docker compose -f docker-compose.yml -f docker-compose.build.yml up --build)
 #   # stream:  ffmpeg / BUTT -> http://localhost:8000/radio.mp3 (user `source`)
 #   # listen:  http://localhost:8000/radio.mp3
 #   # health (from inside the container, admin is loopback-only):
@@ -17,8 +19,8 @@
 
 services:
   quikcast:
-    build: .
-    image: quikcast:latest
+    # Pin an exact version (0.3.4) or a digest for production; latest follows every stable release.
+    image: ghcr.io/radioplatform/quikcast:latest
     restart: unless-stopped
     ports:
       # Public streaming listener. Do NOT publish 9090.
