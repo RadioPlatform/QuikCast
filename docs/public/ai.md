@@ -3642,22 +3642,24 @@ The complete reference for rules files. For a walkthrough, start with "Write sec
 A rules file is a list of rules, read from top to bottom. Each rule is one action and one condition. The first rule that matches decides what happens to the visitor.
 
 ```rust
-let office  = [10.0.0.0/8, 192.168.1.0/24]
-let home    = [GH, NG, KE]
-let hosting = [AS16509, AS14061]
+// Name the values once, then use them in rules.
+let office  = [10.0.0.0/8, 192.168.1.0/24]   // our own networks
+let home    = [GH, NG, KE]                   // countries we serve
+let hosting = [AS16509, AS14061]             // AWS and DigitalOcean networks
 
-staff:       allow when ip in office
-datacenters: deny  when asn in hosting
-curl_abroad: deny  when ua.starts("curl/") && country !in home
+// Checked top to bottom; the first rule that matches decides.
+staff:       allow when ip in office                                  // the office always gets in
+datacenters: deny  when asn in hosting                                // refuse servers in hosting networks
+curl_abroad: deny  when ua.starts("curl/") && country !in home        // refuse curl from outside home
 
-default allow
+default allow                                                          // nobody matched: let them listen
 ```
 
 Turn it on in the configuration:
 
 ```toml
 [access]
-rules_file = "security.qc"
+rules_file = "security.qc"   # path to the rules file, relative to this config file
 ```
 
 ### Where rules run
@@ -3683,18 +3685,19 @@ Rules are checked once, when a visitor connects. Reloading never disconnects any
 A rule is an action and a condition, with an optional label in front:
 
 ```rust
+// The three parts of a rule:
 label: deny when asn in hosting
-└tag─┘ └action┘ └condition────┘
+// └tag─┘ └action┘ └condition───┘
 ```
 
 Read it without the label: *deny when the network is in `hosting`*. The label only names the rule, so you can find it in logs, `/api/rules` (see "Management API"), `--explain` and tests. The visitor never sees it.
 
 ```rust
-allow      when <condition>
-deny       when <condition>
-ban 6h     when <condition>
-log        when <condition>
-my_label:  deny when <condition>
+allow      when <condition>   // let the visitor through and stop checking
+deny       when <condition>   // refuse with 403 and stop checking
+ban 6h     when <condition>   // refuse, ban the address for 6 hours, kick its listeners
+log        when <condition>   // only record a hit, then keep checking the next rules
+my_label:  deny when <condition>   // any rule can carry a label to name it
 ```
 
 | Action | What it does |
@@ -3713,7 +3716,7 @@ my_label:  deny when <condition>
 #### `default`
 
 ```rust
-default deny
+default deny   // refuse anyone no rule allowed (without this line, they are allowed)
 ```
 
 What happens when no rule decided. `allow` if omitted. At most one per section, after its last rule.
@@ -3737,10 +3740,10 @@ What happens when no rule decided. `allow` if omitted. At most one per section, 
 Name a value once and use it anywhere below:
 
 ```rust
-let home     = [GH, NG, KE]                       // a list
-let members  = "/members.mp3"                     // a single value
-let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")   // a condition
-let blocked  = load("lists/blocked.txt")          // an IP list from a file
+let home     = [GH, NG, KE]                       // a list of countries: use with `country in home`
+let members  = "/members.mp3"                     // a single value: use with `mount == members`
+let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")   // a condition: use as `deny when bot`
+let blocked  = load("lists/blocked.txt")          // an IP list from a file: use with `ip in blocked`
 ```
 
 Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `block_bots: deny when bot`. A name cannot also be used as a rule's label.
@@ -3780,7 +3783,10 @@ Every comparison also has a negated form: `!=` and `!in`. Combine conditions wit
 ### Lists from files
 
 ```rust
+// Read lists/blocked.txt (next to the rules file) as a list of IP addresses and ranges.
 let blocked = load("lists/blocked.txt")
+
+block_listed: deny when ip in blocked   // refuse anyone on the list
 ```
 
 A path is relative to the rules file. The file is read at startup and on every reload. One IP address or range per line; blank lines are ignored, and anything after `#` or `;` is a comment. Any other line is an error that names the file and line. At most 1,000,000 entries and 16 MiB.
@@ -3788,9 +3794,15 @@ A path is relative to the rules file. The file is read at startup and on every r
 ### Lists from URLs
 
 ```rust
+// A public blocklist, checked for a new version every hour.
 let feed = load("https://lists.example.com/blocked.txt", every: 1h)
+
+// A private list: checked every 15 minutes, sent with a token, and a new
+// version is refused if it has more than 20 % fewer entries than the current one.
 let partners = load("https://lists.example.com/partners.txt",
                     every: 15m, token_file: "secrets/lists-token", max_drop: 20)
+
+block_feed: deny when ip in feed   // refuse anyone on the downloaded blocklist
 ```
 
 | Option | Default | Meaning |
@@ -3816,9 +3828,11 @@ How a remote list behaves:
 Rules for encoders go in a `source` section. The same fields are available; `mount` is the mount being broadcast to. `ban` is not allowed.
 
 ```rust
-source {
-  studio_only: deny when mount == "/radio.mp3" && ip !in office
-  default allow
+let office = [10.0.0.0/8]   // the studio network
+
+source {   // these rules apply to encoders, not listeners
+  studio_only: deny when mount == "/radio.mp3" && ip !in office   // only the studio may broadcast to /radio.mp3
+  default allow                                                    // other mounts: any address (password still required)
 }
 ```
 
@@ -3827,10 +3841,19 @@ The encoder still needs its password.
 ### Tests
 
 ```rust
+// A normal listener in Ghana using VLC must be allowed (by any rule or the default).
 test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
+
+// curl from an AWS address must be refused, and by the rule labelled `datacenters`.
 test deny datacenters { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+
+// This address must be banned by the rule labelled `scrapers`.
 test ban scrapers { ip: 198.51.100.7, mount: "/radio.mp3" }
+
+// Pretend the address is in Ghana with no known network, instead of looking it up.
 test allow { ip: 203.0.113.9, country: GH, asn: unknown, mount: "/members.mp3" }
+
+// An encoder from outside the studio must be refused by the `studio_only` source rule.
 test source deny studio_only { ip: 198.51.100.1, mount: "/radio.mp3" }
 ```
 
@@ -3858,10 +3881,18 @@ Anything over a limit is an error when the file loads.
 
 ### Errors
 
-The rules file is checked completely when it loads: syntax, names, kinds of values, limits and tests. Any error stops startup, or makes a reload keep the previous rules. Errors give the file, line and column:
+The rules file is checked completely when it loads: syntax, names, kinds of values, limits and tests. Any error stops startup, or makes a reload keep the previous rules. Errors give the file, line and column. For example, this rule compares a country with a string instead of a country code:
+
+```rust
+let home = [GH, NG]
+
+wrong: deny when country != "GH"   // mistake: "GH" in quotes is text, not a country; write GH
+```
+
+Loading it fails with:
 
 ```text
-security.qc:7:27: country is compared with a string; write a country code such as GH, a list of them, or `unknown`
+security.qc:3:26: country is compared with a string; write a country code such as GH, a list of them, or `unknown`
 ```
 
 ### Performance
