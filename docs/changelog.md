@@ -2,7 +2,7 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
+## 0.3.4 (2026-11-24)
 
 - **A rules language for access control.** Point `[access] rules_file` at a file of named rules written in a small, code-like language, for logic the TOML lists cannot express, such as "block curl, but not from home" or "this stream only from Ghana". Rules run top to bottom and the first match decides. They run after the TOML `[access]` rules, which keep working as before, and a `source { }` section guards encoders before the password check. The file is compiled once when it loads, and a decision takes about half a microsecond. See [Write security rules](/guide/rules) and the [rules language reference](/reference/rules).
 
