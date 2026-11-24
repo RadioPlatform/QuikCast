@@ -352,15 +352,7 @@ With Compose, save the file as `docker-compose.yml` in the `quikcast` folder, th
 docker compose up -d
 ```
 
-**3. Send some audio.** The username is `source` and the password is the contents of the file:
-
-```sh
-ffmpeg -re -f lavfi -i "sine=frequency=440" \
-  -c:a libmp3lame -b:a 128k -content_type audio/mpeg -f mp3 \
-  "icecast://source:$(cat secrets/radio-source)@127.0.0.1:8000/radio.mp3"
-```
-
-**4. Listen.** Open `http://localhost:8000/radio.mp3` in a browser or VLC and you will hear the tone. To use a real encoder such as BUTT, see "Connect an encoder".
+**3. Connect your encoder.** Quikcast is now listening on port 8000. The username is `source` and the password is the contents of `secrets/radio-source`. The encoder guide (see "Connect an encoder") has the settings for BUTT and other encoders. Listeners play your stream at `http://your-server:8000/radio.mp3`.
 
 #### Check that it is healthy
 
