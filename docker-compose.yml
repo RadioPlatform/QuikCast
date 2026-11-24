@@ -19,7 +19,7 @@
 
 services:
   quikcast:
-    # Pin an exact version (0.3.4) or a digest for production; latest follows every stable release.
+    # Pin an exact version (0.3.5) or a digest for production; latest follows every stable release.
     image: ghcr.io/radioplatform/quikcast:latest
     restart: unless-stopped
     ports:

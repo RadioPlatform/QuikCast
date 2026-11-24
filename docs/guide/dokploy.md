@@ -19,7 +19,7 @@ Traefik terminates HTTPS and forwards plain HTTP to port `8000`. The private adm
 1. In Dokploy, open a **Project** and choose **Create Service → Application**.
 2. Under **Provider** pick how Dokploy gets the code:
    - **GitHub / Git:** connect the Quikcast repository, pick the branch, and set **Build Type** to **Dockerfile** with path `./Dockerfile`. The first build compiles Rust and takes several minutes; later builds reuse the dependency cache.
-   - **Docker:** enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.4`. This is the fastest route and avoids compiling on the server.
+   - **Docker:** enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. This is the fastest route and avoids compiling on the server.
 
 Do **not** deploy yet. It needs a config first.
 

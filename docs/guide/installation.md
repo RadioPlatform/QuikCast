@@ -110,7 +110,7 @@ The image is published for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`.
 
 | Tag | Follows |
 | --- | --- |
-| `0.3.4` | That exact release. Use this, or a digest, in production. |
+| `0.3.5` | That exact release. Use this, or a digest, in production. |
 | `0.3` | The latest patch release of 0.3. |
 | `latest` | The newest stable release. Pre-releases never move it. |
 
@@ -135,4 +135,4 @@ Send audio to `http://localhost:8000/radio.mp3` as user `source` with that secre
 - Check a config before deploying with `docker run --rm -v ...:/etc/quikcast ghcr.io/radioplatform/quikcast:latest --check`.
 - Reload policy changes without a restart: `docker kill -s HUP quikcast`.
 
-Each image carries build provenance and an SBOM. Verify the provenance with `gh attestation verify oci://ghcr.io/radioplatform/quikcast:0.3.4 --repo RadioPlatform/QuikCast`. To build from source instead, run `docker build -t quikcast .` in the repository.
+Each image carries build provenance and an SBOM. Verify the provenance with `gh attestation verify oci://ghcr.io/radioplatform/quikcast:0.3.5 --repo RadioPlatform/QuikCast`. To build from source instead, run `docker build -t quikcast .` in the repository.

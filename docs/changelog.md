@@ -2,6 +2,12 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.3.5 (2026-11-24)
+
+- **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It holds the same binary as the release download and runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Docker](/guide/installation#docker) and [Deploy on Dokploy](/guide/dokploy).
+- **Images are checked and signed.** Each image is smoke-tested and scanned for fixable vulnerabilities before it is published, and carries build provenance and an SBOM. Verify one with `gh attestation verify oci://ghcr.io/radioplatform/quikcast:0.3.5 --repo RadioPlatform/QuikCast`.
+- **`docker compose up` now pulls the published image.** To build from your checkout instead, add `-f docker-compose.build.yml`.
+
 ## 0.3.4 (2026-11-24)
 
 - **A rules language for access control.** Point `[access] rules_file` at a file of named rules written in a small, code-like language, for logic the TOML lists cannot express, such as "block curl, but not from home" or "this stream only from Ghana". Rules run top to bottom and the first match decides. They run after the TOML `[access]` rules, which keep working as before, and a `source { }` section guards encoders before the password check. The file is compiled once when it loads, and a decision takes about half a microsecond. See [Write security rules](/guide/rules) and the [rules language reference](/reference/rules).
