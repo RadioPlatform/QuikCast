@@ -11,9 +11,9 @@ let home    = [GH, NG, KE]
 let hosting = [AS16509, AS14061, AS24940]
 
 // First rule that matches decides.
-allow "office"       when ip in office
-deny  "datacenters"  when asn in hosting
-deny  "curl abroad"  when ua.starts("curl/") && country !in home
+staff:       allow when ip in office
+datacenters: deny  when asn in hosting
+curl_abroad: deny  when ua.starts("curl/") && country !in home
 
 default allow
 ```
@@ -31,7 +31,25 @@ Check it, then reload:
 quikcast --config quikcast.toml --check && kill -HUP "$(pidof quikcast)"
 ```
 
-Every rule has a name. When a rule refuses someone, the listener sees a plain `403 Forbidden`, while your logs, metrics and the API see `denied by "datacenters"`.
+### How to read a rule
+
+```rust
+datacenters: deny when asn in hosting
+└label─────┘ └action┘ └condition────┘
+```
+
+Read it without the label: *deny when the network is in `hosting`*. The label is optional and only names the rule, so logs, metrics and the API can say `deny by datacenters`. The listener just sees a plain `403 Forbidden`.
+
+Rules run from top to bottom, and **the first rule whose condition is true decides**. Everything after it is skipped. If nothing matches, `default` decides.
+
+| Visitor | `staff` | `datacenters` | `curl_abroad` | Result |
+|---|---|---|---|---|
+| 10.1.2.3, from the office | **match** | skipped | skipped | allowed by `staff` |
+| An AWS server | no | **match** | skipped | refused by `datacenters` |
+| curl from the US | no | no | **match** | refused by `curl_abroad` |
+| curl from Ghana | no | no | no | allowed by default |
+
+A label can't have the same name as a variable, which is why the rule for `office` is labelled `staff`.
 
 ## 2. Add tests
 
@@ -39,7 +57,7 @@ Tests sit in the same file and run whenever the rules load. A failing test stops
 
 ```rust
 test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
-test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test deny datacenters { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
 test allow { ip: 10.1.2.3, ua: "curl/8.4", mount: "/radio.mp3" }
 ```
 
@@ -55,9 +73,9 @@ quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount
 
 ```text
 ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
-  no     allow "office"       security.qc:7
-  MATCH  deny  "datacenters"  security.qc:8
-decision: deny by "datacenters"
+  no     allow staff        security.qc:7
+  MATCH  deny  datacenters  security.qc:8
+decision: deny by datacenters
 ```
 
 ## Common recipes
@@ -65,7 +83,7 @@ decision: deny by "datacenters"
 ### A members-only stream for one country
 
 ```rust
-deny "members: Ghana only" when mount == "/members.mp3" && country != GH
+members_ghana_only: deny when mount == "/members.mp3" && country != GH
 ```
 
 Combine it with [signed links](/guide/signed-urls) if members must also be logged in to your site.
@@ -76,8 +94,8 @@ Combine it with [signed links](/guide/signed-urls) if members must also be logge
 let monitor = [198.51.100.20]
 let bot     = ua.has(["python-requests", "Go-http-client", "scrapy"]) || ua.starts("curl/")
 
-allow "monitoring"  when ip in monitor
-deny  "bots"        when bot
+monitoring: allow when ip in monitor
+block_bots: deny  when bot
 ```
 
 ### Ban scrapers on sight
@@ -85,7 +103,7 @@ deny  "bots"        when bot
 ```rust
 let scrapers = load("lists/scrapers.txt")
 
-ban 6h "scrapers" when ip in scrapers
+block_scrapers: ban 6h when ip in scrapers
 ```
 
 A ban refuses the address for six hours across every stream and disconnects it if it is already listening. Bans are held in memory and listed at [`/api/bans`](/reference/management-api#listener-bans-and-link-revocation).
@@ -93,7 +111,7 @@ A ban refuses the address for six hours across every stream and disconnects it i
 ### Try a rule before enforcing it
 
 ```rust
-log "would block hosting" when asn in hosting
+would_block_hosting: log when asn in hosting
 ```
 
 `log` only records hits. Watch them at `/api/rules`, then change `log` to `deny` when you are happy.
@@ -103,7 +121,7 @@ log "would block hosting" when asn in hosting
 ```rust
 let feed = load("https://lists.example.com/blocked.txt", every: 1h)
 
-deny "blocklist" when ip in feed
+blocklist: deny when ip in feed
 ```
 
 Quikcast downloads it in the background and never makes a listener wait. If the download fails, or the new version looks wrong (much smaller than before), it keeps the last good copy. Set `rules_cache_dir` so the list is available straight after a restart:
@@ -118,7 +136,7 @@ rules_cache_dir = "/var/lib/quikcast/lists"
 
 ```rust
 source {
-  deny "studio only" when ip !in office
+  studio_only: deny when ip !in office
 }
 ```
 

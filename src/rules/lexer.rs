@@ -218,11 +218,18 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
         }
         let piece = &word[..cut];
         if word.contains('/')
-            || (word.starts_with(|c: char| c.is_ascii_digit()) && cut < word.len())
+            || (word.starts_with(|c: char| c.is_ascii_digit()) && word[cut..].starts_with('.'))
         {
             return Err((pos, format!("invalid IP address or range {word:?}")));
         }
-        let tok = classify(piece).ok_or_else(|| (pos, format!("unknown word {piece:?}")))?;
+        let tok = classify(piece).ok_or_else(|| {
+            let hint = if piece.starts_with(|c: char| c.is_ascii_digit()) {
+                "names cannot start with a digit"
+            } else {
+                "names use lowercase letters, digits and `_`"
+            };
+            (pos, format!("unknown word {piece:?}; {hint}"))
+        })?;
         for _ in 0..piece.chars().count() {
             advance!();
         }

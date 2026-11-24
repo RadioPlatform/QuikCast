@@ -90,7 +90,8 @@ pub(crate) enum Item {
     },
     Rule {
         action: ActionAst,
-        name: String,
+        /// The optional `label:` in front of the rule.
+        label: Option<(String, Pos)>,
         cond: Expr,
         pos: Pos,
     },
@@ -183,6 +184,21 @@ impl Parser {
         let Tok::Ident(word) = self.peek().clone() else {
             return self.error("`let`, a rule, `default`, `source` or `test`");
         };
+        if *self.peek_at(1) == Tok::Colon {
+            // `label: deny when ...`
+            self.next();
+            self.next();
+            return match self.peek().clone() {
+                Tok::Ident(action)
+                    if matches!(action.as_str(), "allow" | "deny" | "log" | "ban") =>
+                {
+                    let rule_pos = self.pos();
+                    self.next();
+                    self.rule(&action, Some((word, pos)), rule_pos)
+                }
+                _ => self.error("`allow`, `deny`, `log` or `ban` after the label"),
+            };
+        }
         match word.as_str() {
             "let" => {
                 self.next();
@@ -193,30 +209,7 @@ impl Parser {
             }
             "allow" | "deny" | "log" | "ban" => {
                 self.next();
-                let action = match word.as_str() {
-                    "allow" => ActionAst::Allow,
-                    "deny" => ActionAst::Deny,
-                    "log" => ActionAst::Log,
-                    _ => match self.peek().clone() {
-                        Tok::Dur(seconds) => {
-                            self.next();
-                            ActionAst::Ban(seconds)
-                        }
-                        _ => return self.error("a ban duration such as `6h`"),
-                    },
-                };
-                let name = self.string("the rule's name in quotes")?;
-                if !self.keyword("when") {
-                    return self.error("`when`");
-                }
-                self.next();
-                let cond = self.expr(0)?;
-                Ok(Item::Rule {
-                    action,
-                    name,
-                    cond,
-                    pos,
-                })
+                self.rule(&word, None, pos)
             }
             "default" => {
                 self.next();
@@ -265,8 +258,18 @@ impl Parser {
                     return self.error("`allow`, `deny` or `ban`");
                 };
                 self.next();
-                let rule = match self.peek() {
-                    Tok::Str(_) => Some(self.string("a rule name")?),
+                let rule = match self.peek().clone() {
+                    Tok::Ident(label) => {
+                        self.next();
+                        Some(label)
+                    }
+                    Tok::Str(_) => {
+                        return Err((
+                            self.pos(),
+                            "name the rule without quotes, as in `test deny datacenters { … }`"
+                                .into(),
+                        ));
+                    }
                     _ => None,
                 };
                 self.expect(Tok::LBrace, "`{`")?;
@@ -293,6 +296,49 @@ impl Parser {
             }
             _ => self.error("`let`, a rule, `default`, `source` or `test`"),
         }
+    }
+
+    /// The rest of a rule after its action word: `[duration] when <condition>`.
+    fn rule(
+        &mut self,
+        word: &str,
+        label: Option<(String, Pos)>,
+        pos: Pos,
+    ) -> Result<Item, ParseError> {
+        let action = match word {
+            "allow" => ActionAst::Allow,
+            "deny" => ActionAst::Deny,
+            "log" => ActionAst::Log,
+            _ => match self.peek().clone() {
+                Tok::Dur(seconds) => {
+                    self.next();
+                    ActionAst::Ban(seconds)
+                }
+                _ => return self.error("a ban duration such as `6h`"),
+            },
+        };
+        if let Tok::Str(name) = self.peek() {
+            let hint = format!(
+                "labels go in front without quotes, as in `{}: {word} when …`",
+                if name.is_empty() {
+                    "my_rule"
+                } else {
+                    name.as_str()
+                }
+            );
+            return Err((self.pos(), hint));
+        }
+        if !self.keyword("when") {
+            return self.error("`when`");
+        }
+        self.next();
+        let cond = self.expr(0)?;
+        Ok(Item::Rule {
+            action,
+            label,
+            cond,
+            pos,
+        })
     }
 
     fn literal(&mut self) -> Result<Lit, ParseError> {

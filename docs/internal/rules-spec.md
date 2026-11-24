@@ -33,12 +33,12 @@ decisive match wins. This is the HAProxy / nftables / Cloudflare-rules shape, ch
 file       = { item } ;
 item       = let | rule | default | source | test ;
 let        = "let" IDENT "=" value ;
-rule       = action STRING "when" expr ;
+rule       = [ IDENT ":" ] action "when" expr ;
 action     = "allow" | "deny" | "log" | "ban" DURATION ;
 default    = "default" ( "allow" | "deny" ) ;
 source     = "source" "{" { let | rule | default } "}" ;
 test       = "test" [ "source" ] expect "{" field { "," field } [ "," ] "}" ;
-expect     = ( "allow" | "deny" | "ban" ) [ STRING ] ;
+expect     = ( "allow" | "deny" | "ban" ) [ IDENT ] ;
 field      = IDENT ":" literal ;
 
 value      = list | load | expr ;
@@ -92,9 +92,13 @@ Names must be defined before use, are never redefined, and cannot shadow fields 
 - Encoder order: drain → `source_access` → **`source { }` rules** → password.
 - Rules run top to bottom. `log` records a hit and continues. The first `allow`, `deny` or `ban`
   decides. If none matches, `default` decides (`allow` when omitted).
+- Rules carry an optional `label:` in front (same pattern as `let` names, at most 64). It was a
+  quoted string after the action at first; in that position it read as part of the logic, so it
+  moved to the front and lost its quotes. Quotes now only ever mean literal text. A label may not
+  equal a `let` name, a field or a keyword. Unlabelled rules are shown as `line N`.
 - `ban D` bans the client address for D (1s..30d), kicks that address's current listeners and refuses
   with 403. If the ban table is full the request is still refused and a warning logged.
-- A rules-file refusal is the same `403 Forbidden` as every other rule. Rule names reach logs,
+- A rules-file refusal is the same `403 Forbidden` as every other rule. Labels reach logs,
   metrics, `/api/rules` and `explain`, never the client.
 - `source { }` allows `allow`, `deny`, `log`; `ban` is a load error there.
 - Rules are evaluated once at connection time. Reloading never disconnects anyone.

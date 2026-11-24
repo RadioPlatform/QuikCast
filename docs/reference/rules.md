@@ -9,9 +9,9 @@ let office  = [10.0.0.0/8, 192.168.1.0/24]
 let home    = [GH, NG, KE]
 let hosting = [AS16509, AS14061]
 
-allow "office"       when ip in office
-deny  "datacenters"  when asn in hosting
-deny  "curl abroad"  when ua.starts("curl/") && country !in home
+staff:       allow when ip in office
+datacenters: deny  when asn in hosting
+curl_abroad: deny  when ua.starts("curl/") && country !in home
 
 default allow
 ```
@@ -35,7 +35,7 @@ For a **listener** (a stream, playlist or HLS request), checks run in this order
 
 For an **encoder**, the `source { }` section runs after the mount's `source_access` and before the password check.
 
-Rules are checked once, when a visitor connects. Reloading never disconnects anyone. A refusal is the same plain `403 Forbidden` as every other rule; the rule's name goes to logs, metrics and [`/api/rules`](/reference/management-api#get-api-rules), never to the visitor.
+Rules are checked once, when a visitor connects. Reloading never disconnects anyone. A refusal is the same plain `403 Forbidden` as every other rule; the rule's label goes to logs, metrics and [`/api/rules`](/reference/management-api#get-api-rules), never to the visitor.
 
 ## Comments
 
@@ -43,11 +43,21 @@ Rules are checked once, when a visitor connects. Reloading never disconnects any
 
 ## Rules
 
+A rule is an action and a condition, with an optional label in front:
+
 ```rust
-allow     "name" when <condition>
-deny      "name" when <condition>
-ban 6h    "name" when <condition>
-log       "name" when <condition>
+label: deny when asn in hosting
+└tag─┘ └action┘ └condition────┘
+```
+
+Read it without the label: *deny when the network is in `hosting`*. The label only names the rule, so you can find it in logs, [`/api/rules`](/reference/management-api#get-api-rules), `--explain` and tests. The visitor never sees it.
+
+```rust
+allow      when <condition>
+deny       when <condition>
+ban 6h     when <condition>
+log        when <condition>
+my_label:  deny when <condition>
 ```
 
 | Action | What it does |
@@ -57,7 +67,11 @@ log       "name" when <condition>
 | `ban D` | Refuses with `403`, bans the visitor's address for `D` (from `1s` to `30d`) and disconnects that address's current listeners. Not allowed in `source { }`. |
 | `log` | Records a hit (in metrics, `/api/rules` and the debug log) and carries on to the next rule. Use it to try a rule on real traffic before enforcing it. |
 
-Every rule needs a name: 1–64 characters of letters, digits, spaces, `-`, `_` or `.`, unique in the file.
+### Labels
+
+- **Optional.** A rule without a label is shown by its line, as in `deny by line 12`.
+- **Same pattern as [`let`](#let) names:** lowercase letters, digits and `_`, starting with a letter or `_`, at most 64 characters, no quotes. `curl_abroad:` is fine; `curl abroad:`, `Curl:` and `2fast:` are errors.
+- **Unique**, and never the same as a variable or a field. `let office = …` followed by `office: allow …` is an error, so a label can never be mistaken for a value. Name rules after what they do: `staff`, `block_datacenters`.
 
 ### `default`
 
@@ -92,7 +106,7 @@ let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/
 let blocked  = load("lists/blocked.txt")          // an IP list from a file
 ```
 
-Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `deny "bots" when bot`.
+Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `block_bots: deny when bot`. A name cannot also be used as a rule's label.
 
 ## Fields
 
@@ -124,7 +138,7 @@ Country and ASN are only looked up when a rule that is reached needs them, at mo
 
 Every comparison also has a negated form: `!=` and `!in`. Combine conditions with `&&` (and), `||` (or), `!` (not) and parentheses. `!` binds tightest, then comparisons, then `&&`, then `||`.
 
-**Unknown addresses.** When the country or ASN is `unknown`, `in` and `==` are false, and `!in` and `!=` are true. So `deny "x" when country !in home` refuses addresses with no known country. If the database itself is damaged, the request is refused.
+**Unknown addresses.** When the country or ASN is `unknown`, `in` and `==` are false, and `!in` and `!=` are true. So `deny when country !in home` refuses addresses with no known country. If the database itself is damaged, the request is refused.
 
 ## Lists from files
 
@@ -158,7 +172,7 @@ How a remote list behaves:
 - **It survives restarts** when [`rules_cache_dir`](/reference/configuration#rules-cache-dir) is set: the last good copy is saved there and used immediately at startup. Without it, the list starts empty and fills a few seconds after startup.
 - **It carries over on reload.** A list with the same URL and options keeps its data.
 
-**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true. A blocklist therefore lets traffic through until it loads, and `deny "x" when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
+**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true. A blocklist therefore lets traffic through until it loads, and `deny when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
 
 ## Encoder rules
 
@@ -166,7 +180,7 @@ Rules for encoders go in a `source` section. The same fields are available; `mou
 
 ```rust
 source {
-  deny "studio only" when mount == "/radio.mp3" && ip !in office
+  studio_only: deny when mount == "/radio.mp3" && ip !in office
   default allow
 }
 ```
@@ -177,15 +191,15 @@ The encoder still needs its password.
 
 ```rust
 test allow { ip: 154.160.0.1, ua: "VLC/3.0.20", mount: "/radio.mp3" }
-test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
-test ban "scrapers" { ip: 198.51.100.7, mount: "/radio.mp3" }
+test deny datacenters { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test ban scrapers { ip: 198.51.100.7, mount: "/radio.mp3" }
 test allow { ip: 203.0.113.9, country: GH, asn: unknown, mount: "/members.mp3" }
-test source deny "studio only" { ip: 198.51.100.1, mount: "/radio.mp3" }
+test source deny studio_only { ip: 198.51.100.1, mount: "/radio.mp3" }
 ```
 
 Tests run at startup, with `--check`, and on every reload. If one fails, Quikcast refuses to start, or a reload keeps the previous rules, and the message names the test's line.
 
-- `allow`, `deny` or `ban` checks the decision; a name after it also checks which rule decided. `deny` without a name also accepts a ban.
+- `allow`, `deny` or `ban` checks the decision; a label after it also checks which rule decided. `deny` without a name also accepts a ban.
 - `ip` and `mount` are required. `ua` defaults to `""`.
 - `country` and `asn` override the database lookup (`unknown` is allowed). Without them, the configured databases are used.
 - Lists from URLs are treated as empty in tests, so a test never depends on the network. Check those rules with [`--explain`](/reference/cli#explain).
@@ -210,9 +224,9 @@ Anything over a limit is an error when the file loads.
 The rules file is checked completely when it loads: syntax, names, kinds of values, limits and tests. Any error stops startup, or makes a reload keep the previous rules. Errors give the file, line and column:
 
 ```text
-security.qc:7:27: country is compared with a string; write a country code such as GH
+security.qc:7:27: country is compared with a string; write a country code such as GH, a list of them, or `unknown`
 ```
 
 ## Performance
 
-The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes around a microsecond. An IP lookup in a list of any size takes about 0.1 µs. Without `rules_file`, none of this runs.
+The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. An IP lookup in a list of any size takes about 50 ns. Without `rules_file`, none of this runs.

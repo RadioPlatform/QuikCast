@@ -39,9 +39,9 @@ quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount
 
 ```text
 ip 3.5.140.2  country KR  asn AS16509  mount /radio.mp3  ua "curl/8.4"
-  no     allow "office"       security.qc:7
-  MATCH  deny  "datacenters"  security.qc:8
-decision: deny by "datacenters"
+  no     allow staff        security.qc:7
+  MATCH  deny  datacenters  security.qc:8
+decision: deny by datacenters
 ```
 
 Lists from URLs are used as currently cached in `rules_cache_dir`, or empty. `--explain` exits `0` whatever the decision, and `1` if the configuration does not load.

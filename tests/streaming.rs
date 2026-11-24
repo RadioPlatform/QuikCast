@@ -4566,15 +4566,15 @@ async fn until_listeners(server: &TestServer, expected: usize) -> TestResult {
 
 const RULES: &str = r#"
 let office = [127.0.0.0/8]
-allow  "local"    when ip in office
-log    "seen"     when ua.has("Player")
-deny   "curl"     when ua.starts("curl/")
-ban 1h "scraper"  when ip == 198.51.100.7
+local:   allow  when ip in office
+seen:    log    when ua.has("Player")
+curl:    deny   when ua.starts("curl/")
+scraper: ban 1h when ip == 198.51.100.7
 source {
-  deny "studio only" when ip !in office
+  studio_only: deny when ip !in office
 }
 test allow { ip: 203.0.113.1, ua: "Player/1", mount: "/station.mp3" }
-test deny "curl" { ip: 203.0.113.1, ua: "curl/8", mount: "/station.mp3" }
+test deny curl { ip: 203.0.113.1, ua: "curl/8", mount: "/station.mp3" }
 "#;
 
 #[tokio::test]
@@ -4646,7 +4646,7 @@ async fn rules_file_denies_bans_logs_and_guards_encoders() -> TestResult {
     };
     assert_eq!(hits("curl"), Some(1.into()));
     assert_eq!(hits("scraper"), Some(1.into()));
-    assert_eq!(hits("studio only"), Some(1.into()));
+    assert_eq!(hits("studio_only"), Some(1.into()));
     assert!(metric(&server.metrics, "rules_evaluations_total") >= 5);
     server.stop().await?;
     std::fs::remove_file(rules)?;
@@ -4657,11 +4657,11 @@ async fn rules_file_denies_bans_logs_and_guards_encoders() -> TestResult {
 async fn rules_file_errors_and_failing_tests_stop_startup() -> TestResult {
     for (text, needle) in [
         (
-            "deny \"x\" when country == \"GH\"\n",
-            ":1:23: country is compared with a string",
+            "x: deny when country == \"GH\"\n",
+            ":1:22: country is compared with a string",
         ),
         (
-            "deny \"x\" when true\ntest allow { ip: 1.2.3.4, mount: \"/\" }\n",
+            "x: deny when true\ntest allow { ip: 1.2.3.4, mount: \"/\" }\n",
             ":2: test failed",
         ),
     ] {
@@ -4699,7 +4699,7 @@ async fn explain_reports_the_deciding_rule() -> TestResult {
         source: false,
     })?;
     assert!(report.contains("country GH  asn unknown"), "{report}");
-    assert!(report.ends_with("decision: deny by \"curl\"\n"), "{report}");
+    assert!(report.ends_with("decision: deny by curl\n"), "{report}");
     std::fs::remove_file(rules)?;
     Ok(())
 }

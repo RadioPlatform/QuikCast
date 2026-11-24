@@ -266,11 +266,21 @@ fn duration_text(seconds: u64) -> String {
 }
 
 pub(crate) struct Rule {
-    pub name: Box<str>,
+    /// The `label:` in front of the rule, if it has one.
+    pub label: Option<Box<str>>,
     pub action: Action,
     pub cond: Cond,
     pub line: u32,
     pub hits: AtomicU64,
+}
+impl Rule {
+    /// How logs, `--explain` and test failures name the rule.
+    pub(crate) fn display(&self) -> String {
+        match &self.label {
+            Some(label) => label.to_string(),
+            None => format!("line {}", self.line),
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Scope {
@@ -294,12 +304,12 @@ impl Verdict<'_> {
     }
     pub(crate) fn describe(&self) -> String {
         match self {
-            Self::Allow(Some(rule)) => format!("allow by {:?}", &*rule.name),
+            Self::Allow(Some(rule)) => format!("allow by {}", rule.display()),
             Self::Allow(None) => "allow (default)".into(),
-            Self::Deny(Some(rule)) => format!("deny by {:?}", &*rule.name),
+            Self::Deny(Some(rule)) => format!("deny by {}", rule.display()),
             Self::Deny(None) => "deny (default)".into(),
             Self::Ban(rule, ttl) => {
-                format!("ban {} by {:?}", duration_text(ttl.as_secs()), &*rule.name)
+                format!("ban {} by {}", duration_text(ttl.as_secs()), rule.display())
             }
             Self::LookupError => "deny (GeoIP/ASN database lookup failed)".into(),
         }
@@ -329,7 +339,7 @@ impl Scope {
                 Action::Log => {
                     *logged += 1;
                     if request.live {
-                        tracing::debug!(rule = %rule.name, remote_ip = %request.ip, mount = %request.mount, "rules: log rule matched");
+                        tracing::debug!(rule = %rule.display(), remote_ip = %request.ip, mount = %request.mount, "rules: log rule matched");
                     }
                 }
                 Action::Allow => return Verdict::Allow(Some(rule)),
@@ -423,6 +433,7 @@ struct Compiler<'a> {
     lists: Vec<ListInfo>,
     remote_count: usize,
     lets: usize,
+    let_names: std::collections::HashSet<String>,
 }
 
 fn lit_val(lit: &Lit) -> Val {
@@ -780,16 +791,6 @@ fn call(target: Val, method: &str, arg: Val, pos: Pos) -> Result<Cond, CompileEr
     Ok(Cond::Str(field, test))
 }
 
-fn valid_rule_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
-        && !name.starts_with(' ')
-        && !name.ends_with(' ')
-}
-
 struct Built {
     scope: Scope,
 }
@@ -839,6 +840,7 @@ impl Program {
             lists: Vec::new(),
             remote_count: 0,
             lets: 0,
+            let_names: Default::default(),
         };
         let mut env = HashMap::new();
         let mut names: HashMap<String, (bool, u32)> = HashMap::new();
@@ -889,7 +891,7 @@ impl Program {
                 return Err(at((
                     pos,
                     format!(
-                        "no {} rule named {rule:?}",
+                        "no {} rule labelled `{rule}`",
                         if source_test { "source" } else { "listener" }
                     ),
                 )));
@@ -939,7 +941,11 @@ impl Program {
                 &self.listener
             };
             let verdict = scope.evaluate(&request, &mut 0, |_, _| {});
-            let named = |rule: &Rule| case.rule.as_deref().is_none_or(|n| n == &*rule.name);
+            let named = |rule: &Rule| {
+                case.rule
+                    .as_deref()
+                    .is_none_or(|n| rule.label.as_deref() == Some(n))
+            };
             let passed = match (case.expect, verdict) {
                 (Expect::Allow, Verdict::Allow(rule)) => {
                     case.rule.is_none() || rule.is_some_and(named)
@@ -953,7 +959,7 @@ impl Program {
             };
             if !passed {
                 let wanted = match (case.expect, &case.rule) {
-                    (expect, Some(rule)) => format!("{} by {rule:?}", expect_word(expect)),
+                    (expect, Some(rule)) => format!("{} by {rule}", expect_word(expect)),
                     (expect, None) => expect_word(expect).into(),
                 };
                 return Err(Error::AccessConfiguration(format!(
@@ -1010,7 +1016,7 @@ impl Program {
         let name_width = scope
             .rules
             .iter()
-            .map(|r| r.name.len() + 2)
+            .map(|r| r.label.as_ref().map_or(1, |l| l.len()))
             .max()
             .unwrap_or(0);
         let file = self.display_name();
@@ -1019,7 +1025,7 @@ impl Program {
                 "  {:<6} {:<action_width$} {:<name_width$}  {file}:{}\n",
                 if matched { "MATCH" } else { "no" },
                 rule.action.label(),
-                format!("{:?}", &*rule.name),
+                rule.label.as_deref().unwrap_or("-"),
                 rule.line
             ));
         });
@@ -1138,11 +1144,20 @@ fn build_scope(
                 if let Val::Field(_) = val {
                     return Err((*pos, "a `let` cannot rename a field".into()));
                 }
+                if let Some((_, line)) = names.get(name) {
+                    return Err((
+                        *pos,
+                        format!(
+                            "`{name}` is already the label of the rule on line {line}; pick another name"
+                        ),
+                    ));
+                }
+                compiler.let_names.insert(name.clone());
                 env.insert(name.clone(), val);
             }
             Item::Rule {
                 action,
-                name,
+                label,
                 cond,
                 pos,
             } => {
@@ -1155,17 +1170,30 @@ fn build_scope(
                         ),
                     ));
                 }
-                if !valid_rule_name(name) {
-                    return Err((
-                        *pos,
-                        "rule names are 1 to 64 letters, digits, spaces, `-`, `_` or `.`".into(),
-                    ));
-                }
-                if let Some((_, line)) = names.get(name) {
-                    return Err((
-                        *pos,
-                        format!("a rule named {name:?} already exists on line {line}"),
-                    ));
+                if let Some((label, at)) = label {
+                    if KEYWORDS.contains(&label.as_str()) || Field::parse(label).is_some() {
+                        return Err((
+                            *at,
+                            format!("`{label}` is a reserved word or field; pick another label"),
+                        ));
+                    }
+                    if label.len() > 64 {
+                        return Err((*at, "a label is at most 64 characters".into()));
+                    }
+                    if let Some((_, line)) = names.get(label) {
+                        return Err((
+                            *at,
+                            format!("the label `{label}` is already used on line {line}"),
+                        ));
+                    }
+                    if compiler.let_names.contains(label) {
+                        return Err((
+                            *at,
+                            format!(
+                                "`{label}` is already a variable; give the rule a label that says what it does, such as `allow_{label}` or `block_{label}`"
+                            ),
+                        ));
+                    }
                 }
                 let action = match *action {
                     ActionAst::Allow => Action::Allow,
@@ -1182,9 +1210,11 @@ fn build_scope(
                     }
                 };
                 let cond = compiler.cond(cond, env)?;
-                names.insert(name.clone(), (in_source, pos.line));
+                if let Some((label, _)) = label {
+                    names.insert(label.clone(), (in_source, pos.line));
+                }
                 scope.rules.push(Rule {
-                    name: name.clone().into_boxed_str(),
+                    label: label.as_ref().map(|(l, _)| l.clone().into_boxed_str()),
                     action,
                     cond,
                     line: pos.line,
@@ -1274,27 +1304,27 @@ let home    = [GH, NG, KE]
 let hosting = [AS16509, AS14061]
 let bot     = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")
 
-allow   "office"        when ip in office
-log     "seen hosting"  when asn in hosting
-deny    "datacenters"   when asn in hosting
-ban 6h  "scraper"       when ip == 198.51.100.7
-deny    "bots abroad"   when bot && country !in home
-deny    "members"       when mount == "/members.mp3" && country != GH
-deny    "no country"    when country == unknown && !(ip in office)
+staff:        allow  when ip in office
+seen_hosting: log    when asn in hosting
+datacenters:  deny   when asn in hosting
+scraper:      ban 6h when ip == 198.51.100.7
+bots_abroad:  deny   when bot && country !in home
+members:      deny   when mount == "/members.mp3" && country != GH
+no_country:   deny   when country == unknown && !(ip in office)
 
 default allow
 
 source {
-  deny "studio only" when mount == "/radio.mp3" && ip !in office
+  studio_only: deny when mount == "/radio.mp3" && ip !in office
 }
 
 test allow { ip: 41.66.12.9, ua: "VLC/3.0.20", mount: "/radio.mp3" }
-test deny "datacenters" { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
-test ban "scraper" { ip: 198.51.100.7, mount: "/radio.mp3", country: GH }
+test deny datacenters { ip: 3.5.140.2, ua: "curl/8.4", mount: "/radio.mp3" }
+test ban scraper { ip: 198.51.100.7, mount: "/radio.mp3", country: GH }
 test deny { ip: 198.51.100.7, mount: "/radio.mp3" }
-test allow "office" { ip: 10.1.2.3, ua: "curl/8.4", mount: "/members.mp3" }
-test deny "members" { ip: 203.0.113.9, country: NG, asn: unknown, mount: "/members.mp3" }
-test source deny "studio only" { ip: 198.51.100.1, mount: "/radio.mp3" }
+test allow staff { ip: 10.1.2.3, ua: "curl/8.4", mount: "/members.mp3" }
+test deny members { ip: 203.0.113.9, country: NG, asn: unknown, mount: "/members.mp3" }
+test source deny studio_only { ip: 198.51.100.1, mount: "/radio.mp3" }
 test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
 "#;
 
@@ -1311,16 +1341,10 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
         );
         assert_eq!(
             decide(&p, "3.1.1.1", "VLC", "/radio.mp3")?,
-            "deny by \"datacenters\""
+            "deny by datacenters"
         );
-        assert_eq!(
-            decide(&p, "198.51.100.7", "", "/a")?,
-            "ban 6h by \"scraper\""
-        );
-        assert_eq!(
-            decide(&p, "203.0.113.1", "", "/a")?,
-            "deny by \"no country\""
-        );
+        assert_eq!(decide(&p, "198.51.100.7", "", "/a")?, "ban 6h by scraper");
+        assert_eq!(decide(&p, "203.0.113.1", "", "/a")?, "deny by no_country");
         assert_eq!(
             decide(&p, "66.0.0.1", "", "/a")?,
             "deny (GeoIP/ASN database lookup failed)"
@@ -1330,7 +1354,7 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
             .listener
             .rules
             .iter()
-            .find(|r| &*r.name == "seen hosting")
+            .find(|r| r.label.as_deref() == Some("seen_hosting"))
             .map(|r| r.hits.load(Ordering::Relaxed));
         assert_eq!(seen, Some(1));
         Ok(())
@@ -1338,14 +1362,14 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
 
     #[test]
     fn failing_tests_report_their_line() -> TestResult {
-        let p = program("deny \"all\" when true\ntest allow { ip: 1.2.3.4, mount: \"/a\" }\n")?;
+        let p = program("all: deny when true\ntest allow { ip: 1.2.3.4, mount: \"/a\" }\n")?;
         let message = p
             .run_tests(&FakeGeo)
             .err()
             .map(|e| e.to_string())
             .unwrap_or_default();
         assert!(
-            message.contains("security.qc:2: test failed: expected allow, got deny by \"all\""),
+            message.contains("security.qc:2: test failed: expected allow, got deny by all"),
             "{message}"
         );
         Ok(())
@@ -1369,13 +1393,10 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
             ),
             "{report}"
         );
-        assert!(report.contains("  no     allow  \"office\""), "{report}");
+        assert!(report.contains("  no     allow  staff "), "{report}");
+        assert!(report.contains("  MATCH  log    seen_hosting "), "{report}");
         assert!(
-            report.contains("  MATCH  log    \"seen hosting\""),
-            "{report}"
-        );
-        assert!(
-            report.ends_with("decision: deny by \"datacenters\"\n"),
+            report.ends_with("decision: deny by datacenters\n"),
             "{report}"
         );
         Ok(())
@@ -1385,14 +1406,14 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
     fn mistakes_are_caught_with_positions() {
         for (text, needle) in [
             (
-                "deny \"x\" when country == \"GH\"",
-                "1:23: country is compared with a string",
+                "x: deny when country == \"GH\"",
+                "1:22: country is compared with a string",
             ),
             (
-                "deny \"x\" when ip == GH",
+                "x: deny when ip == GH",
                 "ip is compared with a country code",
             ),
-            ("deny \"x\" when nope", "`nope` is not defined"),
+            ("x: deny when nope", "`nope` is not defined"),
             ("let ip = [GH]", "reserved word or field"),
             ("let a = [GH]\nlet a = [NG]", "2:1: `a` is already defined"),
             (
@@ -1400,26 +1421,20 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
                 "every item in this list must be a country code",
             ),
             (
-                "deny \"x\" when ua.has(\"\")",
+                "x: deny when ua.has(\"\")",
                 "match text must be 1 to 256 bytes",
             ),
-            ("deny \"x\" when ua.matches(\"a\")", "unknown method"),
+            ("x: deny when ua.matches(\"a\")", "unknown method"),
+            ("x: deny when country.has(\"a\")", "works on ua and mount"),
+            ("default deny\nx: deny when true", "after `default`"),
             (
-                "deny \"x\" when country.has(\"a\")",
-                "works on ua and mount",
+                "x: deny when true\nx: deny when false",
+                "already used on line 1",
             ),
-            ("default deny\ndeny \"x\" when true", "after `default`"),
-            (
-                "deny \"x\" when true\ndeny \"x\" when false",
-                "already exists on line 1",
-            ),
-            (
-                "source { ban 1h \"x\" when true }",
-                "not allowed in `source",
-            ),
-            ("ban 31d \"x\" when true", "from 1s to 30d"),
-            ("deny \"x\" when GH", "expected a condition"),
-            ("deny \"x\" when ip in 10.0.0.0/8 &&", "expected a value"),
+            ("source { x: ban 1h when true }", "not allowed in `source"),
+            ("x: ban 31d when true", "from 1s to 30d"),
+            ("x: deny when GH", "expected a condition"),
+            ("x: deny when ip in 10.0.0.0/8 &&", "expected a value"),
             ("let l = load(\"http://x.example/a\")", "must use https://"),
             (
                 "let l = load(\"https://x.example/a\", every: 1m)",
@@ -1434,19 +1449,43 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
                 "only applies to lists from URLs",
             ),
             (
-                "deny \"x\" when ip in load(\"a\")",
+                "x: deny when ip in load(\"a\")",
                 "can only be used in `let`",
             ),
             ("test allow { ip: 1.2.3.4 }", "needs `ip` and `mount`"),
             (
-                "test allow \"nope\" { ip: 1.2.3.4, mount: \"/\" }",
-                "no listener rule named",
+                "test allow nope { ip: 1.2.3.4, mount: \"/\" }",
+                "no listener rule labelled",
             ),
             (
                 "test allow { ip: 1.2.3.0/24, mount: \"/\" }",
                 "one address, not a range",
             ),
-            ("deny \"bad name!\" when true", "rule names are"),
+            (
+                "deny \"datacenters\" when true",
+                "labels go in front without quotes, as in `datacenters: deny when",
+            ),
+            (
+                "deny \"curl abroad\" when true",
+                "labels go in front without quotes",
+            ),
+            ("2fast: deny when true", "names cannot start with a digit"),
+            ("Bots: deny when true", "names use lowercase letters"),
+            (
+                "let office = [GH]\noffice: allow when true",
+                "`office` is already a variable",
+            ),
+            (
+                "office: allow when true\nlet office = [GH]",
+                "already the label of the rule on line 1",
+            ),
+            ("default: deny when true", "reserved word or field"),
+            ("ip: deny when true", "reserved word or field"),
+            ("x: when true", "after the label"),
+            (
+                "x: deny when true\ntest deny \"x\" { ip: 1.2.3.4, mount: \"/\" }",
+                "name the rule without quotes",
+            ),
         ] {
             let message = error(text);
             assert!(message.contains(needle), "{text:?} gave {message:?}");
@@ -1455,29 +1494,29 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
 
     #[test]
     fn deep_nesting_is_refused() {
-        let text = format!("deny \"x\" when {}true{}", "(".repeat(40), ")".repeat(40));
+        let text = format!("x: deny when {}true{}", "(".repeat(40), ")".repeat(40));
         assert!(error(&text).contains("nested deeper"));
-        let text = format!("deny \"x\" when {}true", "!".repeat(40));
+        let text = format!("x: deny when {}true", "!".repeat(40));
         assert!(error(&text).contains("nested deeper"));
     }
 
     #[test]
     fn unknown_values_follow_the_documented_rules() -> TestResult {
         let p = program(
-            "let home = [GH]\nlog \"in\" when country in home\nlog \"not in\" when country !in home\nlog \"eq\" when country == GH\nlog \"ne\" when country != GH\nlog \"unknown\" when country == unknown\n",
+            "let home = [GH]\nis_in: log when country in home\nnot_in: log when country !in home\neq: log when country == GH\nne: log when country != GH\nis_unknown: log when country == unknown\nlog when true\n",
         )?;
         let geo = FakeGeo;
         let mut hits = Vec::new();
         let request = Request::new("10.0.0.1".parse()?, "", "/", &geo);
         p.listener.evaluate(&request, &mut 0, |rule, matched| {
-            hits.push((rule.name.to_string(), matched))
+            hits.push((rule.display(), matched))
         });
         let matched: Vec<_> = hits
             .iter()
             .filter(|(_, m)| *m)
             .map(|(n, _)| n.as_str())
             .collect();
-        assert_eq!(matched, ["not in", "ne", "unknown"]);
+        assert_eq!(matched, ["not_in", "ne", "is_unknown", "line 7"]);
         Ok(())
     }
 
@@ -1490,7 +1529,7 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
         std::fs::write(dir.join("lists/bad.txt"), "# scrapers\n203.0.113.0/24\n")?;
         let path = dir.join("security.qc");
         let p = Program::compile(
-            "let bad = load(\"lists/bad.txt\")\ndeny \"bad\" when ip in bad\ntest deny \"bad\" { ip: 203.0.113.50, mount: \"/\" }\n",
+            "let bad = load(\"lists/bad.txt\")\nblock_bad: deny when ip in bad\ntest deny block_bad { ip: 203.0.113.50, mount: \"/\" }\n",
             &path,
             None,
             None,
@@ -1509,7 +1548,7 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
 
     #[test]
     fn remote_lists_are_empty_in_tests_and_reused_on_reload() -> TestResult {
-        let text = "let feed = load(\"https://lists.example/feed.txt\", every: 1h)\ndeny \"feed\" when ip in feed\ndeny \"not partner\" when ip !in feed && mount == \"/p\"\ntest allow { ip: 1.2.3.4, mount: \"/\" }\ntest deny \"not partner\" { ip: 1.2.3.4, mount: \"/p\" }\n";
+        let text = "let feed = load(\"https://lists.example/feed.txt\", every: 1h)\nblock_feed: deny when ip in feed\nnot_partner: deny when ip !in feed && mount == \"/p\"\ntest allow { ip: 1.2.3.4, mount: \"/\" }\ntest deny not_partner { ip: 1.2.3.4, mount: \"/p\" }\n";
         let first = program(text)?;
         first.run_tests(&FakeGeo)?;
         let second = Program::compile(
@@ -1565,10 +1604,10 @@ mod bench {
         text.push_str("]\n");
         for i in 0..18 {
             text.push_str(&format!(
-                "deny \"r{i}\" when ua.has(\"bot{i}\") && country !in home\n"
+                "r{i}: deny when ua.has(\"bot{i}\") && country !in home\n"
             ));
         }
-        text.push_str("deny \"hosting\" when asn in hosting\ndeny \"big\" when ip in big\n");
+        text.push_str("hosting: deny when asn in hosting\nbig: deny when ip in big\n");
         let p = Program::compile(&text, Path::new("bench.qc"), None, None)?;
         let geo = NoGeo;
         let rounds = 1_000_000u32;

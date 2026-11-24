@@ -925,7 +925,7 @@ fn rules_info(config: &crate::reload::Snapshot) -> serde_json::Value {
             .iter()
             .map(|rule| {
                 serde_json::json!({
-                    "name": &*rule.name,
+                    "name": rule.label.as_deref(),
                     "scope": name,
                     "action": rule.action.label(),
                     "line": rule.line,

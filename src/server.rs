@@ -806,7 +806,7 @@ fn rules_response(
         crate::rules::Verdict::Allow(_) => return None,
         crate::rules::Verdict::Ban(rule, ttl) => {
             crate::observability::add(&metrics.rules_listener_banned, 1);
-            ban_from_rule(runtime, ip, ttl, &rule.name);
+            ban_from_rule(runtime, ip, ttl, &rule.display());
         }
         _ => crate::observability::add(&metrics.rules_listener_denied, 1),
     }

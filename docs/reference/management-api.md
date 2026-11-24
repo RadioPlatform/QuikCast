@@ -1159,7 +1159,7 @@ The state of the [rules file](/reference/rules). Without `rules_file` it returns
   "listener_default": "allow",
   "source_default": "allow",
   "rules": [
-    {"name": "office", "scope": "listener", "action": "allow", "line": 7, "hits": 1203},
+    {"name": "staff", "scope": "listener", "action": "allow", "line": 7, "hits": 1203},
     {"name": "datacenters", "scope": "listener", "action": "deny", "line": 8, "hits": 57}
   ],
   "lists": [
@@ -1175,7 +1175,7 @@ The state of the [rules file](/reference/rules). Without `rules_file` it returns
 }
 ```
 
-`hits` counts matches since the rules last loaded, so it resets on reload. `loaded_at` and `changed_at` are Unix epoch milliseconds, or `null` for a remote list that has not loaded yet. A list's `source` is its URL with any query string removed, or its file path. Tokens are never shown. `/api/server` advertises `rules-file`.
+`name` is the rule's label, or `null` for a rule without one (use `line` to find it). `hits` counts matches since the rules last loaded, so it resets on reload. `loaded_at` and `changed_at` are Unix epoch milliseconds, or `null` for a remote list that has not loaded yet. A list's `source` is its URL with any query string removed, or its file path. Tokens are never shown. `/api/server` advertises `rules-file`.
 
 ## Signed listener URL authentication
 
