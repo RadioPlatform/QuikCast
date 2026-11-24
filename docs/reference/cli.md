@@ -4,7 +4,7 @@
 
 ```sh
 quikcast [--config PATH] [--check]
-quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source]
+quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source] [more visitor options]
 ```
 
 | Option | Meaning |
@@ -32,6 +32,13 @@ quikcast --config /etc/quikcast/quikcast.toml --check
 | `--ua TEXT` | The User-Agent. Default empty. |
 | `--country CC`, `--asn N` | Use this country or ASN instead of looking the address up. `unknown` is accepted. |
 | `--source` | Check the `source { }` section, as for an encoder, instead of the listener rules. |
+| `--referer URL`, `--host NAME` | Send that `Referer` or `Host` header. |
+| `--header "NAME: VALUE"` | Send any header. Repeat it for several. |
+| `--query TEXT` | The query string, such as `token=abc`. |
+| `--kind KIND` | `stream`, `hls` or `playlist`. Default `stream`. |
+| `--rate N` | The value of `ip.rate(…)`. Default `1`. |
+| `--ip-listeners N`, `--mount-listeners N`, `--server-listeners N` | Those counts. Default `0`. |
+| `--time HH:MM`, `--day DAY` | The local time and weekday (`mon` … `sun`) in the rules file's timezone. Default: now. |
 
 ```sh
 quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3

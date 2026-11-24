@@ -6,5 +6,14 @@ mod lexer;
 pub(crate) mod lists;
 mod parser;
 mod program;
+mod rates;
 
-pub(crate) use program::{Geo, Program, Request, Scope, Verdict};
+pub(crate) use program::{
+    Fixed, Geo, Kind, Live, Probe, Program, Request, Scope, Verdict, Visit, weekday_index,
+};
+pub(crate) use rates::Rates;
+
+/// How many `ip.rate()` windows one file may use.
+pub(crate) const fn rates_capacity() -> usize {
+    rates::MAX_WINDOWS
+}

@@ -29,17 +29,69 @@ const MAX_REMOTE_LISTS: usize = 32;
 const MAX_MATCH_BYTES: usize = 256;
 const MAX_BAN: u64 = crate::bans::MAX_BAN_SECONDS;
 const KEYWORDS: &[&str] = &[
-    "let", "allow", "deny", "log", "ban", "when", "default", "source", "test", "in", "unknown",
-    "true", "false", "load",
+    "let", "allow", "deny", "log", "ban", "send", "limit", "when", "default", "source", "test",
+    "in", "unknown", "true", "false", "load", "timezone", "header", "query", "server",
 ];
+const MAX_RATE_WINDOWS: usize = 8;
 
+/// What kind of request is being decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Stream,
+    Hls,
+    Playlist,
+    Source,
+}
+impl Kind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::Hls => "hls",
+            Self::Playlist => "playlist",
+            Self::Source => "source",
+        }
+    }
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "stream" => Self::Stream,
+            "hls" => Self::Hls,
+            "playlist" => Self::Playlist,
+            "source" => Self::Source,
+            _ => return None,
+        })
+    }
+}
+const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// A text value of the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Text {
+    Ua,
+    Mount,
+    Referer,
+    Host,
+    Kind,
+    Day,
+    Header(http::HeaderName),
+    Query(Box<str>),
+}
+/// A number the server knows at request time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Number {
+    /// Connections from this address within the window (seconds), this one included.
+    IpRate(u32),
+    IpListeners,
+    MountListeners,
+    ServerListeners,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
     Ip,
     Country,
     Asn,
-    Ua,
-    Mount,
+    Time,
+    Text(Text),
+    Number(Number),
 }
 impl Field {
     fn parse(name: &str) -> Option<Self> {
@@ -47,18 +99,36 @@ impl Field {
             "ip" => Self::Ip,
             "country" => Self::Country,
             "asn" => Self::Asn,
-            "ua" => Self::Ua,
-            "mount" => Self::Mount,
+            "time" => Self::Time,
+            "ua" => Self::Text(Text::Ua),
+            "mount" => Self::Text(Text::Mount),
+            "referer" => Self::Text(Text::Referer),
+            "host" => Self::Text(Text::Host),
+            "kind" => Self::Text(Text::Kind),
+            "day" => Self::Text(Text::Day),
             _ => return None,
         })
     }
-    fn name(self) -> &'static str {
+    fn name(&self) -> String {
         match self {
-            Self::Ip => "ip",
-            Self::Country => "country",
-            Self::Asn => "asn",
-            Self::Ua => "ua",
-            Self::Mount => "mount",
+            Self::Ip => "ip".into(),
+            Self::Country => "country".into(),
+            Self::Asn => "asn".into(),
+            Self::Time => "time".into(),
+            Self::Text(Text::Ua) => "ua".into(),
+            Self::Text(Text::Mount) => "mount".into(),
+            Self::Text(Text::Referer) => "referer".into(),
+            Self::Text(Text::Host) => "host".into(),
+            Self::Text(Text::Kind) => "kind".into(),
+            Self::Text(Text::Day) => "day".into(),
+            Self::Text(Text::Header(name)) => format!("header({:?})", name.as_str()),
+            Self::Text(Text::Query(name)) => format!("query({name:?})"),
+            Self::Number(Number::IpRate(window)) => {
+                format!("ip.rate({})", duration_text(u64::from(*window)))
+            }
+            Self::Number(Number::IpListeners) => "ip.listeners".into(),
+            Self::Number(Number::MountListeners) => "mount.listeners".into(),
+            Self::Number(Number::ServerListeners) => "server.listeners".into(),
         }
     }
 }
@@ -105,6 +175,15 @@ pub(crate) enum StrTest {
     Starts(Box<[Box<str>]>),
     Ends(Box<[Box<str>]>),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NumOp {
+    Eq,
+    NotEq,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+}
 #[derive(Clone)]
 pub(crate) enum Cond {
     Const(bool),
@@ -114,7 +193,10 @@ pub(crate) enum Cond {
     Ip(IpTest),
     Country(CodeTest<[u8; 2]>),
     Asn(CodeTest<u32>),
-    Str(Field, StrTest),
+    Str(Text, StrTest),
+    Num(Number, NumOp, u64),
+    /// Local time of day in `[start, end)`, in minutes; wraps past midnight when `end < start`.
+    Time(u32, u32),
 }
 impl Cond {
     fn nodes(&self) -> usize {
@@ -124,13 +206,12 @@ impl Cond {
             _ => 1,
         }
     }
-    fn uses(&self, field: Field) -> bool {
+    fn visit(&self, f: &mut impl FnMut(&Cond)) {
+        f(self);
         match self {
-            Self::And(items) | Self::Or(items) => items.iter().any(|c| c.uses(field)),
-            Self::Not(inner) => inner.uses(field),
-            Self::Country(_) => field == Field::Country,
-            Self::Asn(_) => field == Field::Asn,
-            _ => false,
+            Self::And(items) | Self::Or(items) => items.iter().for_each(|c| c.visit(f)),
+            Self::Not(inner) => inner.visit(f),
+            _ => {}
         }
     }
     /// `Err` only when a GeoIP/ASN database lookup failed; the caller refuses.
@@ -154,22 +235,37 @@ impl Cond {
                 false
             }
             Self::Not(inner) => !inner.eval(request)?,
-            Self::Ip(IpTest::Range(range)) => range.contains(request.ip),
-            Self::Ip(IpTest::Set(list)) => list.contains(request.ip, request.remote_empty),
+            Self::Ip(IpTest::Range(range)) => range.contains(request.visit.ip),
+            Self::Ip(IpTest::Set(list)) => list.contains(request.visit.ip, request.remote_empty),
             Self::Country(test) => test.eval(request.country()?),
             Self::Asn(test) => test.eval(request.asn()?),
-            Self::Str(field, test) => {
-                let value = if *field == Field::Ua {
-                    request.ua
-                } else {
-                    request.mount
-                };
+            Self::Str(text, test) => {
+                let value = request.text(text);
                 match test {
                     StrTest::Eq(want) => value == &**want,
                     StrTest::In(set) => set.iter().any(|s| value == &**s),
                     StrTest::Has(set) => set.iter().any(|s| value.contains(&**s)),
                     StrTest::Starts(set) => set.iter().any(|s| value.starts_with(&**s)),
                     StrTest::Ends(set) => set.iter().any(|s| value.ends_with(&**s)),
+                }
+            }
+            Self::Num(number, op, want) => {
+                let value = request.number(*number);
+                match op {
+                    NumOp::Eq => value == *want,
+                    NumOp::NotEq => value != *want,
+                    NumOp::Gt => value > *want,
+                    NumOp::Ge => value >= *want,
+                    NumOp::Lt => value < *want,
+                    NumOp::Le => value <= *want,
+                }
+            }
+            Self::Time(start, end) => {
+                let now = request.minute_of_day();
+                if start <= end {
+                    (*start..*end).contains(&now)
+                } else {
+                    now >= *start || now < *end
                 }
             }
         })
@@ -182,30 +278,80 @@ pub(crate) trait Geo {
     fn country(&self, ip: IpAddr) -> Result<Option<[u8; 2]>, ()>;
     fn asn(&self, ip: IpAddr) -> Result<Option<u32>, ()>;
 }
+/// What the server knows right now. Each value is asked for only if a reached rule needs it.
+pub(crate) trait Live {
+    /// Connections from this address in the last `window` seconds, this one included.
+    fn ip_rate(&self, window: u32) -> u64;
+    fn ip_listeners(&self) -> u64;
+    fn mount_listeners(&self) -> u64;
+    fn server_listeners(&self) -> u64;
+    fn unix_time(&self) -> i64;
+}
+
+/// The request being decided.
+pub(crate) struct Visit<'a> {
+    pub ip: IpAddr,
+    pub mount: &'a str,
+    pub kind: Kind,
+    pub headers: &'a http::HeaderMap,
+    /// The raw query string, without `?`.
+    pub query: &'a str,
+}
 
 type Lazy<T> = Cell<Option<Result<Option<T>, ()>>>;
 /// One visitor. Lookups run at most once, and only if a reached rule needs them.
 pub(crate) struct Request<'a> {
-    pub ip: IpAddr,
-    pub ua: &'a str,
-    pub mount: &'a str,
+    visit: Visit<'a>,
     geo: &'a dyn Geo,
+    live: &'a dyn Live,
     country: Lazy<[u8; 2]>,
     asn: Lazy<u32>,
+    /// Minutes east of UTC for `time` and `day`.
+    offset: Cell<i32>,
+    /// User-Agent, Referer and Host, looked up once each.
+    common: [Cell<Option<&'a str>>; 3],
     remote_empty: bool,
-    live: bool,
+    counting: bool,
+}
+fn header(headers: &http::HeaderMap, name: impl http::header::AsHeaderName) -> &str {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+fn without_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+fn query_value<'a>(query: &'a str, key: &str) -> &'a str {
+    query
+        .split('&')
+        .find_map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (name == key).then_some(value)
+        })
+        .unwrap_or("")
 }
 impl<'a> Request<'a> {
-    pub(crate) fn new(ip: IpAddr, ua: &'a str, mount: &'a str, geo: &'a dyn Geo) -> Self {
+    pub(crate) fn new(visit: Visit<'a>, geo: &'a dyn Geo, live: &'a dyn Live) -> Self {
         Self {
-            ip: crate::client::canonical_ip(ip),
-            ua,
-            mount,
+            visit: Visit {
+                ip: crate::client::canonical_ip(visit.ip),
+                ..visit
+            },
             geo,
+            live,
             country: Cell::new(None),
             asn: Cell::new(None),
+            offset: Cell::new(0),
+            common: Default::default(),
             remote_empty: false,
-            live: true,
+            counting: true,
         }
     }
     /// For tests and `--explain`: no hit counting, optional fixed lookups.
@@ -218,14 +364,17 @@ impl<'a> Request<'a> {
         self.country = Cell::new(country.map(Ok));
         self.asn = Cell::new(asn.map(Ok));
         self.remote_empty = remote_empty;
-        self.live = false;
+        self.counting = false;
         self
+    }
+    pub(crate) fn ip(&self) -> IpAddr {
+        self.visit.ip
     }
     pub(crate) fn country(&self) -> Result<Option<[u8; 2]>, ()> {
         if let Some(value) = self.country.get() {
             return value;
         }
-        let value = self.geo.country(self.ip);
+        let value = self.geo.country(self.visit.ip);
         self.country.set(Some(value));
         value
     }
@@ -233,26 +382,69 @@ impl<'a> Request<'a> {
         if let Some(value) = self.asn.get() {
             return value;
         }
-        let value = self.geo.asn(self.ip);
+        let value = self.geo.asn(self.visit.ip);
         self.asn.set(Some(value));
         value
     }
+    fn local_seconds(&self) -> i64 {
+        self.live.unix_time() + i64::from(self.offset.get()) * 60
+    }
+    fn minute_of_day(&self) -> u32 {
+        (self.local_seconds().rem_euclid(86_400) / 60) as u32
+    }
+    fn weekday(&self) -> usize {
+        // 1970-01-01 was a Thursday; index 0 is Monday.
+        (self.local_seconds().div_euclid(86_400) + 3).rem_euclid(7) as usize
+    }
+    fn cached(&self, slot: usize, find: impl FnOnce() -> &'a str) -> &'a str {
+        if let Some(value) = self.common[slot].get() {
+            return value;
+        }
+        let value = find();
+        self.common[slot].set(Some(value));
+        value
+    }
+    fn text(&self, text: &Text) -> &'a str {
+        let headers = self.visit.headers;
+        match text {
+            Text::Ua => self.cached(0, || header(headers, http::header::USER_AGENT)),
+            Text::Referer => self.cached(1, || header(headers, http::header::REFERER)),
+            Text::Host => self.cached(2, || without_port(header(headers, http::header::HOST))),
+            Text::Mount => self.visit.mount,
+            Text::Kind => self.visit.kind.name(),
+            Text::Day => DAYS[self.weekday()],
+            Text::Header(name) => header(headers, name),
+            Text::Query(key) => query_value(self.visit.query, key),
+        }
+    }
+    fn number(&self, number: Number) -> u64 {
+        match number {
+            Number::IpRate(window) => self.live.ip_rate(window),
+            Number::IpListeners => self.live.ip_listeners(),
+            Number::MountListeners => self.live.mount_listeners(),
+            Number::ServerListeners => self.live.server_listeners(),
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Allow,
     Deny,
     Log,
     Ban(Duration),
+    Send(Box<str>),
+    Limit(Duration),
 }
 impl Action {
-    pub(crate) fn label(self) -> String {
+    pub(crate) fn label(&self) -> String {
         match self {
             Self::Allow => "allow".into(),
             Self::Deny => "deny".into(),
             Self::Log => "log".into(),
             Self::Ban(d) => format!("ban {}", duration_text(d.as_secs())),
+            Self::Send(mount) => format!("send {mount:?}"),
+            Self::Limit(d) => format!("limit {}", duration_text(d.as_secs())),
         }
     }
 }
@@ -286,6 +478,8 @@ impl Rule {
 pub(crate) struct Scope {
     pub rules: Vec<Rule>,
     pub default_allow: bool,
+    /// Minutes east of UTC for `time` and `day` (the file's `timezone`).
+    pub offset: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -295,6 +489,8 @@ pub(crate) enum Verdict<'p> {
     /// `None`: the default is deny.
     Deny(Option<&'p Rule>),
     Ban(&'p Rule, Duration),
+    /// Redirect the listener to another mount.
+    Send(&'p Rule, &'p str),
     /// A GeoIP or ASN database lookup failed; the request is refused.
     LookupError,
 }
@@ -311,7 +507,29 @@ impl Verdict<'_> {
             Self::Ban(rule, ttl) => {
                 format!("ban {} by {}", duration_text(ttl.as_secs()), rule.display())
             }
+            Self::Send(rule, mount) => format!("send to {mount} by {}", rule.display()),
             Self::LookupError => "deny (GeoIP/ASN database lookup failed)".into(),
+        }
+    }
+}
+/// The decision plus what the non-deciding rules on the way added.
+pub(crate) struct Outcome<'p> {
+    pub verdict: Verdict<'p>,
+    /// Hits on `log` rules.
+    pub logged: u32,
+    /// The shortest `limit` that matched, with its rule.
+    pub limit: Option<(Duration, &'p Rule)>,
+}
+impl Outcome<'_> {
+    pub(crate) fn describe(&self) -> String {
+        match (&self.verdict, self.limit) {
+            (Verdict::Allow(_), Some((cap, rule))) => format!(
+                "{}, session limited to {} by {}",
+                self.verdict.describe(),
+                duration_text(cap.as_secs()),
+                rule.display()
+            ),
+            _ => self.verdict.describe(),
         }
     }
 }
@@ -321,49 +539,113 @@ impl Scope {
     pub(crate) fn evaluate<'p>(
         &'p self,
         request: &Request<'_>,
-        logged: &mut u32,
         mut trace: impl FnMut(&Rule, bool),
-    ) -> Verdict<'p> {
+    ) -> Outcome<'p> {
+        request.offset.set(self.offset);
+        let mut logged = 0;
+        let mut limit: Option<(Duration, &Rule)> = None;
+        let outcome = |verdict, logged, limit| Outcome {
+            verdict,
+            logged,
+            limit,
+        };
         for rule in &self.rules {
             let Ok(matched) = rule.cond.eval(request) else {
-                return Verdict::LookupError;
+                return outcome(Verdict::LookupError, logged, limit);
             };
             trace(rule, matched);
             if !matched {
                 continue;
             }
-            if request.live {
+            if request.counting {
                 rule.hits.fetch_add(1, Ordering::Relaxed);
             }
-            match rule.action {
+            let verdict = match &rule.action {
                 Action::Log => {
-                    *logged += 1;
-                    if request.live {
-                        tracing::debug!(rule = %rule.display(), remote_ip = %request.ip, mount = %request.mount, "rules: log rule matched");
+                    logged += 1;
+                    if request.counting {
+                        tracing::debug!(rule = %rule.display(), remote_ip = %request.visit.ip, mount = %request.visit.mount, "rules: log rule matched");
                     }
+                    continue;
                 }
-                Action::Allow => return Verdict::Allow(Some(rule)),
-                Action::Deny => return Verdict::Deny(Some(rule)),
-                Action::Ban(ttl) => return Verdict::Ban(rule, ttl),
-            }
+                Action::Limit(cap) => {
+                    if limit.is_none_or(|(current, _)| *cap < current) {
+                        limit = Some((*cap, rule));
+                    }
+                    continue;
+                }
+                Action::Allow => Verdict::Allow(Some(rule)),
+                Action::Deny => Verdict::Deny(Some(rule)),
+                Action::Ban(ttl) => Verdict::Ban(rule, *ttl),
+                Action::Send(mount) => Verdict::Send(rule, mount),
+            };
+            return outcome(verdict, logged, limit);
         }
-        if self.default_allow {
+        let verdict = if self.default_allow {
             Verdict::Allow(None)
         } else {
             Verdict::Deny(None)
-        }
+        };
+        outcome(verdict, logged, limit)
     }
+}
+
+/// Fixed request-time values for tests and `--explain`.
+#[derive(Clone)]
+pub(crate) struct Fixed {
+    pub rate: u64,
+    pub ip_listeners: u64,
+    pub mount_listeners: u64,
+    pub server_listeners: u64,
+    pub unix: i64,
+}
+impl Live for Fixed {
+    fn ip_rate(&self, _: u32) -> u64 {
+        self.rate
+    }
+    fn ip_listeners(&self) -> u64 {
+        self.ip_listeners
+    }
+    fn mount_listeners(&self) -> u64 {
+        self.mount_listeners
+    }
+    fn server_listeners(&self) -> u64 {
+        self.server_listeners
+    }
+    fn unix_time(&self) -> i64 {
+        self.unix
+    }
+}
+/// Monday 2024-01-01 00:00 UTC: tests run on this Monday unless they set `day`.
+const TEST_MONDAY: i64 = 1_704_067_200;
+/// Seconds since the epoch at local `minutes` on weekday `day` (0 = Monday) of the test week.
+pub(crate) fn test_clock(day: usize, minutes: u32, offset: i32) -> i64 {
+    TEST_MONDAY + day as i64 * 86_400 + i64::from(minutes) * 60 - i64::from(offset) * 60
+}
+pub(crate) fn weekday_index(text: &str) -> Option<usize> {
+    DAYS.iter().position(|d| *d == text)
+}
+
+/// One imaginary visitor for tests and `--explain`.
+pub(crate) struct Probe {
+    pub ip: IpAddr,
+    pub mount: String,
+    pub kind: Kind,
+    pub headers: http::HeaderMap,
+    pub query: String,
+    pub country: Option<Option<[u8; 2]>>,
+    pub asn: Option<Option<u32>>,
+    pub fixed: Fixed,
+    /// Local time and weekday overrides, applied in the file's timezone.
+    pub time: Option<u32>,
+    pub day: Option<usize>,
 }
 
 struct TestCase {
     source: bool,
     expect: Expect,
     rule: Option<String>,
-    ip: IpAddr,
-    ua: String,
-    mount: String,
-    country: Option<Option<[u8; 2]>>,
-    asn: Option<Option<u32>>,
+    probe: Probe,
     line: u32,
 }
 
@@ -381,6 +663,11 @@ pub(crate) struct Program {
     pub lists: Vec<ListInfo>,
     tests: Vec<TestCase>,
     pub needs_asn: bool,
+    /// Distinct `ip.rate(…)` windows, in seconds; the server counts connections only for these.
+    pub rate_windows: Vec<u32>,
+    /// Whether any rule reads `ip.listeners`; the server then counts listeners per address.
+    pub needs_ip_listeners: bool,
+    pub offset: i32,
     pub loaded_at: u64,
 }
 
@@ -389,8 +676,9 @@ enum Val {
     Cond(Cond),
     Field(Field),
     Str(String),
-    Num,
+    Num(u64),
     Dur,
+    Time(u32),
     Net(IpRange),
     Country([u8; 2]),
     Asn(u32),
@@ -401,25 +689,22 @@ enum Val {
     Strs(Vec<String>),
 }
 impl Val {
-    fn kind(&self) -> &'static str {
+    fn kind(&self) -> String {
         match self {
-            Self::Cond(_) => "a condition",
-            Self::Field(Field::Ip) => "the ip field",
-            Self::Field(Field::Country) => "the country field",
-            Self::Field(Field::Asn) => "the asn field",
-            Self::Field(Field::Ua) => "the ua field",
-            Self::Field(Field::Mount) => "the mount field",
-            Self::Str(_) => "a string",
-            Self::Num => "a number",
-            Self::Dur => "a duration",
-            Self::Net(_) => "an IP address",
-            Self::Country(_) => "a country code",
-            Self::Asn(_) => "an ASN",
-            Self::Unknown => "`unknown`",
-            Self::IpSet(_) => "an IP list",
-            Self::Countries(_) => "a list of countries",
-            Self::Asns(_) => "a list of ASNs",
-            Self::Strs(_) => "a list of strings",
+            Self::Cond(_) => "a condition".into(),
+            Self::Field(field) => format!("the {} field", field.name()),
+            Self::Str(_) => "a string".into(),
+            Self::Num(_) => "a number".into(),
+            Self::Dur => "a duration".into(),
+            Self::Time(_) => "a time".into(),
+            Self::Net(_) => "an IP address".into(),
+            Self::Country(_) => "a country code".into(),
+            Self::Asn(_) => "an ASN".into(),
+            Self::Unknown => "`unknown`".into(),
+            Self::IpSet(_) => "an IP list".into(),
+            Self::Countries(_) => "a list of countries".into(),
+            Self::Asns(_) => "a list of ASNs".into(),
+            Self::Strs(_) => "a list of strings".into(),
         }
     }
 }
@@ -434,13 +719,18 @@ struct Compiler<'a> {
     remote_count: usize,
     lets: usize,
     let_names: std::collections::HashSet<String>,
+    /// Compiling the `source { }` section, where per-listener values do not exist.
+    in_source: bool,
+    /// The file's `timezone`, once seen.
+    offset: Option<i32>,
 }
 
 fn lit_val(lit: &Lit) -> Val {
     match lit {
         Lit::Str(s) => Val::Str(s.clone()),
-        Lit::Num(_) => Val::Num,
+        Lit::Num(n) => Val::Num(*n),
         Lit::Dur(_) => Val::Dur,
+        Lit::Time(t) => Val::Time(*t),
         Lit::Net(n) => Val::Net(*n),
         Lit::Country(c) => Val::Country(*c),
         Lit::Asn(a) => Val::Asn(*a),
@@ -465,6 +755,9 @@ impl Compiler<'_> {
                 if let Some(field) = Field::parse(name) {
                     return Ok(Val::Field(field));
                 }
+                if name == "server" {
+                    return Err((*pos, "`server` needs a property: server.listeners".into()));
+                }
                 env.get(name).cloned().ok_or_else(|| {
                     (
                         *pos,
@@ -488,12 +781,88 @@ impl Compiler<'_> {
             Expr::Call {
                 target,
                 method,
-                arg,
+                args,
                 pos,
             } => {
+                if let Expr::Name(name, _) = &**target
+                    && name == "ip"
+                    && method == "rate"
+                {
+                    let [Expr::Lit(Lit::Dur(window), _)] = args.as_slice() else {
+                        return Err((*pos, "`ip.rate()` takes a window such as `1m`".into()));
+                    };
+                    if !(10..=3600).contains(window) {
+                        return Err((*pos, "the `ip.rate()` window is between 10s and 1h".into()));
+                    }
+                    if self.in_source {
+                        return Err((*pos, "`ip.rate()` is only available for listeners".into()));
+                    }
+                    return Ok(Val::Field(Field::Number(Number::IpRate(*window as u32))));
+                }
                 let target = self.value(target, env)?;
-                let arg = self.value(arg, env)?;
-                Ok(Val::Cond(call(target, method, arg, *pos)?))
+                let args = args
+                    .iter()
+                    .map(|a| self.value(a, env))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Val::Cond(call(target, method, args, *pos)?))
+            }
+            Expr::Prop { target, name, pos } => {
+                let owner = match &**target {
+                    Expr::Name(owner, _) => owner.as_str(),
+                    _ => "",
+                };
+                let number = match (owner, name.as_str()) {
+                    ("ip", "listeners") => Number::IpListeners,
+                    ("mount", "listeners") => Number::MountListeners,
+                    ("server", "listeners") => Number::ServerListeners,
+                    _ => {
+                        return Err((
+                            *pos,
+                            format!(
+                                "unknown property `.{name}`; use ip.listeners, mount.listeners or server.listeners"
+                            ),
+                        ));
+                    }
+                };
+                if self.in_source && number == Number::IpListeners {
+                    return Err((
+                        *pos,
+                        "`ip.listeners` is only available for listeners".into(),
+                    ));
+                }
+                Ok(Val::Field(Field::Number(number)))
+            }
+            Expr::Func { name, args, pos } => {
+                let [Expr::Lit(Lit::Str(arg), _)] = args.as_slice() else {
+                    return Err((*pos, format!("`{name}()` takes one name in quotes")));
+                };
+                match name.as_str() {
+                    "header" => {
+                        let header =
+                            http::HeaderName::from_bytes(arg.to_ascii_lowercase().as_bytes())
+                                .map_err(|_| {
+                                    (*pos, format!("{arg:?} is not a valid header name"))
+                                })?;
+                        Ok(Val::Field(Field::Text(Text::Header(header))))
+                    }
+                    "query" => {
+                        if arg.is_empty() || arg.len() > 64 || arg.contains(['&', '=', '#']) {
+                            return Err((
+                                *pos,
+                                "a query parameter name is 1 to 64 characters without & = or #"
+                                    .into(),
+                            ));
+                        }
+                        Ok(Val::Field(Field::Text(Text::Query(
+                            arg.clone().into_boxed_str(),
+                        ))))
+                    }
+                    "load" => Err((*pos, "load() can only be used in `let`".into())),
+                    _ => Err((
+                        *pos,
+                        format!("unknown function `{name}()`; use header() or query()"),
+                    )),
+                }
             }
             Expr::Not(inner, _) => Ok(Val::Cond(Cond::Not(Box::new(self.cond(inner, env)?)))),
             Expr::And(items) => Ok(Val::Cond(Cond::And(
@@ -692,19 +1061,70 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
         return Err((
             pos,
             format!(
-                "the left side of a comparison must be a field (ip, country, asn, ua or mount), not {}",
+                "the left side of a comparison must be a field (such as ip, country, ua or ip.rate(1m)), not {}",
                 left.kind()
             ),
         ));
     };
     let membership = matches!(op, CmpOp::In | CmpOp::NotIn);
+    let ordering = matches!(op, CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le);
     let wrong = |hint: &str| -> Result<Cond, CompileError> {
         Err((
             pos,
             format!("{} is compared with {}; {hint}", field.name(), right.kind()),
         ))
     };
-    let cond = match (field, membership, right.clone()) {
+    if let Field::Number(number) = field {
+        let Val::Num(want) = right else {
+            return wrong("write a number such as 30");
+        };
+        let op = match op {
+            CmpOp::Eq => NumOp::Eq,
+            CmpOp::NotEq => NumOp::NotEq,
+            CmpOp::Gt => NumOp::Gt,
+            CmpOp::Ge => NumOp::Ge,
+            CmpOp::Lt => NumOp::Lt,
+            CmpOp::Le => NumOp::Le,
+            CmpOp::In | CmpOp::NotIn => {
+                return Err((
+                    pos,
+                    "numbers are compared with == != > >= < <=, not `in`".into(),
+                ));
+            }
+        };
+        return Ok(Cond::Num(number, op, want));
+    }
+    if ordering {
+        return Err((
+            pos,
+            format!(
+                "`>` `>=` `<` `<=` compare numbers, and {} is not one",
+                field.name()
+            ),
+        ));
+    }
+    let check_values = |values: &[String]| -> Result<(), CompileError> {
+        for value in values {
+            let valid = match &field {
+                Field::Text(Text::Kind) => Kind::parse(value).is_some(),
+                Field::Text(Text::Day) => weekday_index(value).is_some(),
+                _ => true,
+            };
+            if !valid {
+                let allowed = if field == Field::Text(Text::Kind) {
+                    "stream, hls, playlist or source"
+                } else {
+                    "mon, tue, wed, thu, fri, sat or sun"
+                };
+                return Err((
+                    pos,
+                    format!("{value:?} is not a {}; use {allowed}", field.name()),
+                ));
+            }
+        }
+        Ok(())
+    };
+    let cond = match (field.clone(), membership, right.clone()) {
         (Field::Ip, false, Val::Net(range)) => Cond::Ip(IpTest::Range(range)),
         (Field::Ip, true, Val::IpSet(list)) => Cond::Ip(IpTest::Set(list)),
         (Field::Ip, true, Val::Net(range)) => Cond::Ip(IpTest::Range(range)),
@@ -729,20 +1149,28 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
         (Field::Asn, _, _) => {
             return wrong("write an ASN such as AS16509, a list of them, or `unknown`");
         }
-        (Field::Ua | Field::Mount, false, Val::Str(text)) => {
-            Cond::Str(field, StrTest::Eq(text.into_boxed_str()))
+        (Field::Time, _, _) => {
+            return Err((pos, "check the time with time.between(22:00, 02:00)".into()));
         }
-        (Field::Ua | Field::Mount, true, Val::Strs(texts)) => Cond::Str(
-            field,
-            StrTest::In(texts.into_iter().map(String::into_boxed_str).collect()),
-        ),
-        (Field::Ua | Field::Mount, _, _) => {
+        (Field::Text(text), false, Val::Str(value)) => {
+            check_values(std::slice::from_ref(&value))?;
+            Cond::Str(text, StrTest::Eq(value.into_boxed_str()))
+        }
+        (Field::Text(text), true, Val::Strs(values)) => {
+            check_values(&values)?;
+            Cond::Str(
+                text,
+                StrTest::In(values.into_iter().map(String::into_boxed_str).collect()),
+            )
+        }
+        (Field::Text(_), _, _) => {
             return wrong(if membership {
                 "write a list of strings"
             } else {
                 "write a string in quotes"
             });
         }
+        (Field::Number(_), _, _) => unreachable!("numbers are handled above"),
     };
     Ok(if matches!(op, CmpOp::NotEq | CmpOp::NotIn) {
         Cond::Not(Box::new(cond))
@@ -751,15 +1179,43 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
     })
 }
 
-fn call(target: Val, method: &str, arg: Val, pos: Pos) -> Result<Cond, CompileError> {
-    let field = match target {
-        Val::Field(field @ (Field::Ua | Field::Mount)) => field,
+fn call(target: Val, method: &str, args: Vec<Val>, pos: Pos) -> Result<Cond, CompileError> {
+    if let Val::Field(Field::Time) = target {
+        if method != "between" {
+            return Err((
+                pos,
+                format!("unknown method `time.{method}()`; use time.between(start, end)"),
+            ));
+        }
+        let [Val::Time(start), Val::Time(end)] = args.as_slice() else {
+            return Err((
+                pos,
+                "`time.between()` takes two times, such as (22:00, 02:00)".into(),
+            ));
+        };
+        if start == end {
+            return Err((
+                pos,
+                "`time.between()` needs different start and end times".into(),
+            ));
+        }
+        return Ok(Cond::Time(*start, *end));
+    }
+    let text = match target {
+        Val::Field(Field::Text(text)) => text,
         other => {
             return Err((
                 pos,
-                format!("`.{method}()` works on ua and mount, not {}", other.kind()),
+                format!(
+                    "`.{method}()` works on text fields such as ua, mount or referer, not {}",
+                    other.kind()
+                ),
             ));
         }
+    };
+    let mut args = args.into_iter();
+    let (Some(arg), None) = (args.next(), args.next()) else {
+        return Err((pos, format!("`.{method}()` takes one argument")));
     };
     let texts: Box<[Box<str>]> = match arg {
         Val::Str(text) => Box::new([match_text(text, pos)?]),
@@ -788,7 +1244,7 @@ fn call(target: Val, method: &str, arg: Val, pos: Pos) -> Result<Cond, CompileEr
             ));
         }
     };
-    Ok(Cond::Str(field, test))
+    Ok(Cond::Str(text, test))
 }
 
 struct Built {
@@ -841,6 +1297,8 @@ impl Program {
             remote_count: 0,
             lets: 0,
             let_names: Default::default(),
+            in_source: false,
+            offset: None,
         };
         let mut env = HashMap::new();
         let mut names: HashMap<String, (bool, u32)> = HashMap::new();
@@ -857,10 +1315,15 @@ impl Program {
         )
         .map_err(at)?
         .scope;
-        let source = source_scope.unwrap_or(Scope {
+        let offset = compiler.offset.unwrap_or(0);
+        let mut listener = listener;
+        listener.offset = offset;
+        let mut source = source_scope.unwrap_or(Scope {
             rules: Vec::new(),
             default_allow: true,
+            offset,
         });
+        source.offset = offset;
         let total_rules = listener.rules.len() + source.rules.len();
         if total_rules > MAX_RULES {
             return Err(at((
@@ -896,22 +1359,35 @@ impl Program {
                     ),
                 )));
             }
-            if source_test && expect == Expect::Ban {
-                return Err(at((pos, "source rules cannot ban".into())));
+            if source_test && matches!(expect, Expect::Ban | Expect::Send) {
+                return Err(at((pos, "source rules cannot ban or send".into())));
             }
             cases.push(test_case(source_test, expect, rule, fields, pos).map_err(at)?);
         }
-        let uses = |field| {
-            listener
-                .rules
-                .iter()
-                .chain(&source.rules)
-                .any(|r| r.cond.uses(field))
-        };
-        let needs_asn = uses(Field::Asn);
+        let (mut needs_asn, mut needs_ip_listeners) = (false, false);
+        let mut rate_windows: Vec<u32> = Vec::new();
+        for rule in listener.rules.iter().chain(&source.rules) {
+            rule.cond.visit(&mut |cond| match cond {
+                Cond::Asn(_) => needs_asn = true,
+                Cond::Num(Number::IpListeners, ..) => needs_ip_listeners = true,
+                Cond::Num(Number::IpRate(window), ..) if !rate_windows.contains(window) => {
+                    rate_windows.push(*window)
+                }
+                _ => {}
+            });
+        }
+        if rate_windows.len() > MAX_RATE_WINDOWS {
+            return Err(at((
+                Pos { line: 1, col: 1 },
+                format!("at most {MAX_RATE_WINDOWS} different ip.rate() windows"),
+            )));
+        }
         Ok(Self {
             file: path.to_owned(),
             needs_asn,
+            rate_windows,
+            needs_ip_listeners,
+            offset,
             listener,
             source,
             lists: compiler.lists,
@@ -930,17 +1406,13 @@ impl Program {
     /// Run every `test` block; the first failure is the error.
     pub(crate) fn run_tests(&self, geo: &dyn Geo) -> Result<(), Error> {
         for case in &self.tests {
-            let request = Request::new(case.ip, &case.ua, &case.mount, geo).offline(
-                case.country,
-                case.asn,
-                true,
-            );
             let scope = if case.source {
                 &self.source
             } else {
                 &self.listener
             };
-            let verdict = scope.evaluate(&request, &mut 0, |_, _| {});
+            let outcome = self.decide(scope, &case.probe, geo, true, |_, _| {});
+            let verdict = outcome.verdict;
             let named = |rule: &Rule| {
                 case.rule
                     .as_deref()
@@ -954,6 +1426,7 @@ impl Program {
                     case.rule.is_none() || rule.is_some_and(named)
                 }
                 (Expect::Deny | Expect::Ban, Verdict::Ban(rule, _)) => named(rule),
+                (Expect::Send, Verdict::Send(rule, _)) => named(rule),
                 (Expect::Deny, Verdict::LookupError) => case.rule.is_none(),
                 _ => false,
             };
@@ -966,43 +1439,79 @@ impl Program {
                     "{}:{}: test failed: expected {wanted}, got {}",
                     self.file.display(),
                     case.line,
-                    verdict.describe()
+                    outcome.describe()
                 )));
             }
         }
         Ok(())
     }
 
-    /// The `--explain` report for one visitor.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn explain(
-        &self,
+    /// Evaluate one imaginary visitor offline.
+    fn decide<'p>(
+        &'p self,
+        scope: &'p Scope,
+        probe: &Probe,
         geo: &dyn Geo,
-        ip: IpAddr,
-        ua: &str,
-        mount: &str,
-        country: Option<Option<[u8; 2]>>,
-        asn: Option<Option<u32>>,
-        source: bool,
-    ) -> String {
-        let request = Request::new(ip, ua, mount, geo).offline(country, asn, false);
-        let code = |value: Result<Option<[u8; 2]>, ()>| match value {
+        remote_empty: bool,
+        trace: impl FnMut(&Rule, bool),
+    ) -> Outcome<'p> {
+        let mut fixed = probe.fixed.clone();
+        if probe.time.is_some() || probe.day.is_some() {
+            // Fill whichever of day and time is missing from the probe's own clock.
+            let local = fixed.unix + i64::from(self.offset) * 60;
+            let today = (local.div_euclid(86_400) + 3).rem_euclid(7) as usize;
+            let minute = (local.rem_euclid(86_400) / 60) as u32;
+            fixed.unix = test_clock(
+                probe.day.unwrap_or(today),
+                probe.time.unwrap_or(minute),
+                self.offset,
+            );
+        }
+        let visit = Visit {
+            ip: probe.ip,
+            mount: &probe.mount,
+            kind: probe.kind,
+            headers: &probe.headers,
+            query: &probe.query,
+        };
+        let request =
+            Request::new(visit, geo, &fixed).offline(probe.country, probe.asn, remote_empty);
+        scope.evaluate(&request, trace)
+    }
+
+    /// The `--explain` report for one visitor.
+    pub(crate) fn explain(&self, geo: &dyn Geo, probe: &Probe, source: bool) -> String {
+        let visit = Visit {
+            ip: probe.ip,
+            mount: &probe.mount,
+            kind: probe.kind,
+            headers: &probe.headers,
+            query: &probe.query,
+        };
+        let header =
+            Request::new(visit, geo, &probe.fixed).offline(probe.country, probe.asn, false);
+        let code = match header.country() {
             Ok(Some(c)) => String::from_utf8_lossy(&c).into_owned(),
             Ok(None) => "unknown".into(),
             Err(()) => "lookup-error".into(),
         };
-        let number = match request.asn() {
+        let number = match header.asn() {
             Ok(Some(n)) => format!("AS{n}"),
             Ok(None) => "unknown".into(),
             Err(()) => "lookup-error".into(),
         };
+        let ua = probe
+            .headers
+            .get(http::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
         let mut out = format!(
             "{}ip {}  country {}  asn {}  mount {}  ua {:?}\n",
             if source { "source " } else { "" },
-            request.ip,
-            code(request.country()),
+            header.ip(),
+            code,
             number,
-            mount,
+            probe.mount,
             ua
         );
         let scope = if source { &self.source } else { &self.listener };
@@ -1020,8 +1529,9 @@ impl Program {
             .max()
             .unwrap_or(0);
         let file = self.display_name();
-        let verdict = scope.evaluate(&request, &mut 0, |rule, matched| {
-            out.push_str(&format!(
+        let mut lines = String::new();
+        let outcome = self.decide(scope, probe, geo, false, |rule, matched| {
+            lines.push_str(&format!(
                 "  {:<6} {:<action_width$} {:<name_width$}  {file}:{}\n",
                 if matched { "MATCH" } else { "no" },
                 rule.action.label(),
@@ -1029,7 +1539,8 @@ impl Program {
                 rule.line
             ));
         });
-        out.push_str(&format!("decision: {}\n", verdict.describe()));
+        out.push_str(&lines);
+        out.push_str(&format!("decision: {}\n", outcome.describe()));
         out
     }
 }
@@ -1039,6 +1550,7 @@ fn expect_word(expect: Expect) -> &'static str {
         Expect::Allow => "allow",
         Expect::Deny => "deny",
         Expect::Ban => "ban",
+        Expect::Send => "send",
     }
 }
 
@@ -1051,50 +1563,97 @@ fn test_case(
     fields: Vec<(String, Lit, Pos)>,
     pos: Pos,
 ) -> Result<TestCase, CompileError> {
-    let mut case = TestCase {
-        source,
-        expect,
-        rule,
+    let mut probe = Probe {
         ip: IpAddr::from([0, 0, 0, 0]),
-        ua: String::new(),
         mount: String::new(),
+        kind: if source { Kind::Source } else { Kind::Stream },
+        headers: http::HeaderMap::new(),
+        query: String::new(),
         country: None,
         asn: None,
-        line: pos.line,
+        fixed: Fixed {
+            rate: 1,
+            ip_listeners: 0,
+            mount_listeners: 0,
+            server_listeners: 0,
+            unix: 0,
+        },
+        time: Some(12 * 60),
+        day: Some(0),
     };
     let (mut has_ip, mut has_mount) = (false, false);
     let mut seen = Vec::new();
+    let set_header = |probe: &mut Probe, name: &str, value: &str, at: Pos| {
+        let name = http::HeaderName::from_bytes(name.trim().to_ascii_lowercase().as_bytes())
+            .map_err(|_| (at, format!("{name:?} is not a valid header name")))?;
+        let value = http::HeaderValue::from_str(value.trim())
+            .map_err(|_| (at, "invalid header value".to_owned()))?;
+        probe.headers.append(name, value);
+        Ok::<_, CompileError>(())
+    };
     for (name, lit, at) in fields {
-        if seen.contains(&name) {
+        if name != "header" && seen.contains(&name) {
             return Err((at, format!("`{name}` given twice")));
         }
         seen.push(name.clone());
         match (name.as_str(), lit) {
             ("ip", Lit::Net(range)) => {
-                let ip = match range {
+                probe.ip = match range {
                     IpRange::V4(lo, hi) if lo == hi => IpAddr::from(std::net::Ipv4Addr::from(lo)),
                     IpRange::V6(lo, hi) if lo == hi => IpAddr::from(std::net::Ipv6Addr::from(lo)),
                     _ => return Err((at, "a test's ip is one address, not a range".into())),
                 };
-                case.ip = ip;
                 has_ip = true;
             }
             ("mount", Lit::Str(mount)) => {
-                case.mount = mount;
+                probe.mount = mount;
                 has_mount = true;
             }
-            ("ua", Lit::Str(ua)) => case.ua = ua,
-            ("country", Lit::Country(code)) => case.country = Some(Some(code)),
-            ("country", Lit::Unknown) => case.country = Some(None),
-            ("asn", Lit::Asn(number)) => case.asn = Some(Some(number)),
-            ("asn", Lit::Unknown) => case.asn = Some(None),
-            ("ip" | "mount" | "ua" | "country" | "asn", _) => {
+            ("ua", Lit::Str(value)) => set_header(&mut probe, "user-agent", &value, at)?,
+            ("referer", Lit::Str(value)) => set_header(&mut probe, "referer", &value, at)?,
+            ("host", Lit::Str(value)) => set_header(&mut probe, "host", &value, at)?,
+            ("header", Lit::Str(line)) => {
+                let Some((name, value)) = line.split_once(':') else {
+                    return Err((at, "write a header as \"name: value\"".into()));
+                };
+                set_header(&mut probe, name, value, at)?;
+            }
+            ("query", Lit::Str(query)) => probe.query = query.trim_start_matches('?').into(),
+            ("kind", Lit::Str(kind)) if !source => {
+                probe.kind = Kind::parse(&kind).filter(|k| *k != Kind::Source).ok_or((
+                    at,
+                    "a listener test's kind is stream, hls or playlist".to_owned(),
+                ))?;
+            }
+            ("country", Lit::Country(code)) => probe.country = Some(Some(code)),
+            ("country", Lit::Unknown) => probe.country = Some(None),
+            ("asn", Lit::Asn(number)) => probe.asn = Some(Some(number)),
+            ("asn", Lit::Unknown) => probe.asn = Some(None),
+            ("rate", Lit::Num(n)) => probe.fixed.rate = n,
+            ("ip_listeners", Lit::Num(n)) => probe.fixed.ip_listeners = n,
+            ("mount_listeners", Lit::Num(n)) => probe.fixed.mount_listeners = n,
+            ("server_listeners", Lit::Num(n)) => probe.fixed.server_listeners = n,
+            ("time", Lit::Time(minutes)) => probe.time = Some(minutes),
+            ("day", Lit::Str(day)) => {
+                probe.day = Some(weekday_index(&day).ok_or((
+                    at,
+                    "a day is mon, tue, wed, thu, fri, sat or sun".to_owned(),
+                ))?);
+            }
+            (
+                "ip" | "mount" | "ua" | "referer" | "host" | "header" | "query" | "kind"
+                | "country" | "asn" | "rate" | "ip_listeners" | "mount_listeners"
+                | "server_listeners" | "time" | "day",
+                _,
+            ) => {
                 return Err((at, format!("wrong kind of value for `{name}`")));
             }
             _ => {
                 return Err((
                     at,
-                    format!("unknown test field `{name}`; use ip, mount, ua, country or asn"),
+                    format!(
+                        "unknown test field `{name}`; see the rules reference for the test fields"
+                    ),
                 ));
             }
         }
@@ -1102,7 +1661,13 @@ fn test_case(
     if !has_ip || !has_mount {
         return Err((pos, "a test needs `ip` and `mount`".into()));
     }
-    Ok(case)
+    Ok(TestCase {
+        source,
+        expect,
+        rule,
+        probe,
+        line: pos.line,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1118,7 +1683,9 @@ fn build_scope(
     let mut scope = Scope {
         rules: Vec::new(),
         default_allow: true,
+        offset: 0,
     };
+    compiler.in_source = in_source;
     let mut default_seen: Option<Pos> = None;
     for item in items {
         match item {
@@ -1195,21 +1762,56 @@ fn build_scope(
                         ));
                     }
                 }
-                let action = match *action {
+                let action = match action {
                     ActionAst::Allow => Action::Allow,
                     ActionAst::Deny => Action::Deny,
                     ActionAst::Log => Action::Log,
-                    ActionAst::Ban(_) if in_source => {
-                        return Err((*pos, "`ban` is not allowed in `source { }`".into()));
+                    ActionAst::Ban(_) | ActionAst::Send(_) | ActionAst::Limit(_) if in_source => {
+                        return Err((
+                            *pos,
+                            "`ban`, `send` and `limit` are not allowed in `source { }`".into(),
+                        ));
                     }
                     ActionAst::Ban(seconds) => {
-                        if !(1..=MAX_BAN).contains(&seconds) {
+                        if !(1..=MAX_BAN).contains(seconds) {
                             return Err((*pos, "a ban lasts from 1s to 30d".into()));
                         }
-                        Action::Ban(Duration::from_secs(seconds))
+                        Action::Ban(Duration::from_secs(*seconds))
+                    }
+                    ActionAst::Send(mount) => {
+                        if !crate::protocol::valid_mount_path(mount).unwrap_or(false) {
+                            return Err((
+                                *pos,
+                                format!(
+                                    "{mount:?} is not a mount path such as \"/international.mp3\""
+                                ),
+                            ));
+                        }
+                        Action::Send(mount.clone().into_boxed_str())
+                    }
+                    ActionAst::Limit(seconds) => {
+                        if !(60..=7 * 86_400).contains(seconds) {
+                            return Err((*pos, "a limit is between 1m and 7d".into()));
+                        }
+                        Action::Limit(Duration::from_secs(*seconds))
                     }
                 };
                 let cond = compiler.cond(cond, env)?;
+                if in_source {
+                    let mut per_listener = false;
+                    cond.visit(&mut |c| {
+                        if matches!(c, Cond::Num(Number::IpRate(_) | Number::IpListeners, ..)) {
+                            per_listener = true;
+                        }
+                    });
+                    if per_listener {
+                        return Err((
+                            *pos,
+                            "`ip.rate()` and `ip.listeners` are only available for listeners"
+                                .into(),
+                        ));
+                    }
+                }
                 if let Some((label, _)) = label {
                     names.insert(label.clone(), (in_source, pos.line));
                 }
@@ -1220,6 +1822,12 @@ fn build_scope(
                     line: pos.line,
                     hits: AtomicU64::new(0),
                 });
+            }
+            Item::Timezone { offset, pos } => {
+                if compiler.offset.is_some() {
+                    return Err((*pos, "`timezone` given twice".into()));
+                }
+                compiler.offset = Some(*offset);
             }
             Item::Default { allow, pos } => {
                 if default_seen.is_some() {
@@ -1235,6 +1843,7 @@ fn build_scope(
                 let mut inner = env.clone();
                 let built =
                     build_scope(compiler, items, true, &mut inner, names, tests, &mut None)?;
+                compiler.in_source = false;
                 *source_scope = Some(built.scope);
             }
             Item::Test {
@@ -1293,8 +1902,54 @@ mod tests {
         mount: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let geo = FakeGeo;
-        let request = Request::new(ip.parse()?, ua, mount, &geo);
-        Ok(p.listener.evaluate(&request, &mut 0, |_, _| {}).describe())
+        let headers = with_ua(ua);
+        let request = Request::new(visit(ip.parse()?, mount, &headers, ""), &geo, &NOON);
+        Ok(p.listener.evaluate(&request, |_, _| {}).describe())
+    }
+    /// Monday 12:00 UTC, one connection, nobody listening.
+    const NOON: Fixed = Fixed {
+        rate: 1,
+        ip_listeners: 0,
+        mount_listeners: 0,
+        server_listeners: 0,
+        unix: TEST_MONDAY + 12 * 3600,
+    };
+    fn with_ua(ua: &str) -> http::HeaderMap {
+        let mut headers = http::HeaderMap::new();
+        if let Ok(value) = http::HeaderValue::from_str(ua)
+            && !ua.is_empty()
+        {
+            headers.insert(http::header::USER_AGENT, value);
+        }
+        headers
+    }
+    fn visit<'a>(
+        ip: IpAddr,
+        mount: &'a str,
+        headers: &'a http::HeaderMap,
+        query: &'a str,
+    ) -> Visit<'a> {
+        Visit {
+            ip,
+            mount,
+            kind: Kind::Stream,
+            headers,
+            query,
+        }
+    }
+    fn probe(ip: &str, mount: &str) -> Result<Probe, Box<dyn std::error::Error>> {
+        Ok(Probe {
+            ip: ip.parse()?,
+            mount: mount.into(),
+            kind: Kind::Stream,
+            headers: http::HeaderMap::new(),
+            query: String::new(),
+            country: None,
+            asn: None,
+            fixed: NOON,
+            time: None,
+            day: None,
+        })
     }
 
     const SAMPLE: &str = r#"
@@ -1378,15 +2033,9 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
     #[test]
     fn explain_traces_each_rule() -> TestResult {
         let p = program(SAMPLE)?;
-        let report = p.explain(
-            &FakeGeo,
-            "3.5.140.2".parse()?,
-            "curl/8.4",
-            "/radio.mp3",
-            None,
-            None,
-            false,
-        );
+        let mut visitor = probe("3.5.140.2", "/radio.mp3")?;
+        visitor.headers = with_ua("curl/8.4");
+        let report = p.explain(&FakeGeo, &visitor, false);
         assert!(
             report.starts_with(
                 "ip 3.5.140.2  country US  asn AS16509  mount /radio.mp3  ua \"curl/8.4\"\n"
@@ -1425,7 +2074,7 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
                 "match text must be 1 to 256 bytes",
             ),
             ("x: deny when ua.matches(\"a\")", "unknown method"),
-            ("x: deny when country.has(\"a\")", "works on ua and mount"),
+            ("x: deny when country.has(\"a\")", "works on text fields"),
             ("default deny\nx: deny when true", "after `default`"),
             (
                 "x: deny when true\nx: deny when false",
@@ -1492,6 +2141,121 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
         }
     }
 
+    const MORE: &str = r#"
+timezone +01:00
+let site = "https://myradio.com"
+let home = [GH]
+
+hotlink:    deny   when referer != "" && !referer.starts(site)
+app_only:   deny   when mount == "/app.mp3" && header("x-app-key") != "k1"
+no_token:   deny   when kind == "hls" && query("token") == ""
+wrong_host: deny   when host != "" && host != "radio.example"
+hammer:     ban 1h when ip.rate(1m) > 30
+hoarder:    deny   when ip.listeners >= 3
+busy:       deny   when mount.listeners > 800 && country !in home
+full:       deny   when server.listeners >= 5000
+swap:       send "/international.mp3" when mount == "/radio.mp3" && country !in home
+cap:        limit 2h when country !in home
+late:       deny   when mount == "/late.mp3" && !time.between(22:00, 02:00)
+weekend:    deny   when mount == "/weekday.mp3" && day in ["sat", "sun"]
+
+test allow { ip: 41.1.1.1, mount: "/radio.mp3", referer: "https://myradio.com/player" }
+test deny hotlink { ip: 41.1.1.1, mount: "/radio.mp3", referer: "https://evil.example/" }
+test deny app_only { ip: 41.1.1.1, mount: "/app.mp3", header: "x-app-key: nope" }
+test allow { ip: 41.1.1.1, mount: "/app.mp3", header: "X-App-Key: k1" }
+test deny no_token { ip: 41.1.1.1, mount: "/hls/x", kind: "hls" }
+test allow { ip: 41.1.1.1, mount: "/hls/x", kind: "hls", query: "a=1&token=abc" }
+test deny wrong_host { ip: 41.1.1.1, mount: "/radio.mp3", host: "other.example:8000" }
+test allow { ip: 41.1.1.1, mount: "/radio.mp3", host: "radio.example:8000" }
+test ban hammer { ip: 41.1.1.1, mount: "/radio.mp3", rate: 31 }
+test allow { ip: 41.1.1.1, mount: "/radio.mp3", rate: 30 }
+test deny hoarder { ip: 41.1.1.1, mount: "/radio.mp3", ip_listeners: 3 }
+test deny busy { ip: 3.1.1.1, mount: "/x.mp3", mount_listeners: 801 }
+test allow { ip: 41.1.1.1, mount: "/x.mp3", mount_listeners: 801 }
+test deny full { ip: 41.1.1.1, mount: "/x.mp3", server_listeners: 5000 }
+test send swap { ip: 3.1.1.1, mount: "/radio.mp3" }
+test deny late { ip: 41.1.1.1, mount: "/late.mp3", time: 12:00 }
+test allow { ip: 41.1.1.1, mount: "/late.mp3", time: 23:30 }
+test allow { ip: 41.1.1.1, mount: "/late.mp3", time: 01:59 }
+test deny late { ip: 41.1.1.1, mount: "/late.mp3", time: 02:00 }
+test deny weekend { ip: 41.1.1.1, mount: "/weekday.mp3", day: "sun" }
+test allow { ip: 41.1.1.1, mount: "/weekday.mp3", day: "fri" }
+"#;
+
+    #[test]
+    fn request_behaviour_load_actions_and_time_work() -> TestResult {
+        let p = program(MORE)?;
+        p.run_tests(&FakeGeo)?;
+        assert_eq!(p.rate_windows, [60]);
+        assert!(p.needs_ip_listeners);
+        assert_eq!(p.offset, 60);
+        // A visitor abroad on another mount is allowed, with the session capped.
+        assert_eq!(
+            decide(&p, "3.1.1.1", "VLC", "/other.mp3")?,
+            "allow (default), session limited to 2h by cap"
+        );
+        // Noon UTC is 13:00 in the file's timezone: outside the late show.
+        assert_eq!(decide(&p, "41.1.1.1", "VLC", "/late.mp3")?, "deny by late");
+        Ok(())
+    }
+
+    #[test]
+    fn new_mistakes_are_caught() {
+        for (text, needle) in [
+            ("x: deny when ip.rate(5s) > 1", "between 10s and 1h"),
+            ("x: deny when ip.listeners == \"3\"", "write a number"),
+            ("x: deny when ip.listeners in [GH]", "write a number"),
+            ("x: deny when ip.listeners in 3", "not `in`"),
+            ("x: deny when ua > 3", "compare numbers"),
+            ("x: deny when kind == \"radio\"", "is not a kind"),
+            ("x: deny when day in [\"saturday\"]", "is not a day"),
+            ("x: deny when time == 22:00", "time.between"),
+            (
+                "x: deny when time.between(22:00, 22:00)",
+                "different start and end",
+            ),
+            ("x: deny when time.between(22:00)", "takes two times"),
+            (
+                "source { x: deny when ip.rate(1m) > 3 }",
+                "only available for listeners",
+            ),
+            (
+                "source { x: deny when ip.listeners > 3 }",
+                "only available for listeners",
+            ),
+            (
+                "source { x: send \"/a.mp3\" when true }",
+                "not allowed in `source",
+            ),
+            ("x: send \"nope\" when true", "not a mount path"),
+            ("x: limit 10s when true", "between 1m and 7d"),
+            (
+                "x: deny when header(\"bad header\") == \"\"",
+                "not a valid header name",
+            ),
+            (
+                "x: deny when query(\"a=b\") == \"\"",
+                "query parameter name",
+            ),
+            ("x: deny when foo(\"a\") == \"\"", "unknown function"),
+            ("x: deny when ip.speed > 1", "unknown property"),
+            ("x: deny when server == 1", "server.listeners"),
+            ("timezone +01:00\ntimezone +02:00", "`timezone` given twice"),
+            ("timezone +15:00", "UTC offset"),
+            (
+                "test send { ip: 1.2.3.4, mount: \"/\", kind: \"source\" }",
+                "kind is stream, hls or playlist",
+            ),
+            (
+                "test allow { ip: 1.2.3.4, mount: \"/\", day: \"funday\" }",
+                "a day is",
+            ),
+        ] {
+            let message = error(text);
+            assert!(message.contains(needle), "{text:?} gave {message:?}");
+        }
+    }
+
     #[test]
     fn deep_nesting_is_refused() {
         let text = format!("x: deny when {}true{}", "(".repeat(40), ")".repeat(40));
@@ -1507,8 +2271,9 @@ test source allow { ip: 10.0.0.5, mount: "/radio.mp3" }
         )?;
         let geo = FakeGeo;
         let mut hits = Vec::new();
-        let request = Request::new("10.0.0.1".parse()?, "", "/", &geo);
-        p.listener.evaluate(&request, &mut 0, |rule, matched| {
+        let headers = http::HeaderMap::new();
+        let request = Request::new(visit("10.0.0.1".parse()?, "/", &headers, ""), &geo, &NOON);
+        p.listener.evaluate(&request, |rule, matched| {
             hits.push((rule.display(), matched))
         });
         let matched: Vec<_> = hits
@@ -1607,16 +2372,35 @@ mod bench {
                 "r{i}: deny when ua.has(\"bot{i}\") && country !in home\n"
             ));
         }
-        text.push_str("hosting: deny when asn in hosting\nbig: deny when ip in big\n");
+        text.push_str("block_hosting: deny when asn in hosting\nblock_big: deny when ip in big\n");
         let p = Program::compile(&text, Path::new("bench.qc"), None, None)?;
         let geo = NoGeo;
         let rounds = 1_000_000u32;
         let started = std::time::Instant::now();
         let mut allowed = 0;
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::USER_AGENT,
+            http::HeaderValue::from_static("Mozilla/5.0 (Player)"),
+        );
+        let live = Fixed {
+            rate: 1,
+            ip_listeners: 0,
+            mount_listeners: 0,
+            server_listeners: 0,
+            unix: 0,
+        };
         for i in 0..rounds {
             let ip = IpAddr::from([100, 64, (i % 256) as u8, 1]);
-            let request = Request::new(ip, "Mozilla/5.0 (Player)", "/radio.mp3", &geo);
-            allowed += usize::from(p.listener.evaluate(&request, &mut 0, |_, _| {}).allowed());
+            let visit = Visit {
+                ip,
+                mount: "/radio.mp3",
+                kind: Kind::Stream,
+                headers: &headers,
+                query: "",
+            };
+            let request = Request::new(visit, &geo, &live);
+            allowed += usize::from(p.listener.evaluate(&request, |_, _| {}).verdict.allowed());
         }
         let per = started.elapsed() / rounds;
         println!("20 rules, 10k-entry list: {per:?} per decision ({allowed} allowed)");

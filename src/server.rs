@@ -53,6 +53,8 @@ pub(crate) struct Runtime {
     pub(crate) bans: crate::bans::Bans,
     pub(crate) revocations: crate::bans::Revocations,
     pub(crate) ip_limits: Arc<crate::bans::IpLimiter>,
+    /// Connection rates for the rules file's `ip.rate()`.
+    pub(crate) rule_rates: crate::rules::Rates,
 }
 impl Runtime {
     /// The HLS subsystem while it is enabled. A reload can switch it on or off.
@@ -106,6 +108,45 @@ pub struct ExplainQuery {
     pub asn: Option<String>,
     /// Check the `source { }` section instead of the listener rules.
     pub source: bool,
+    pub referer: Option<String>,
+    pub host: Option<String>,
+    /// Extra request headers, each `name: value`.
+    pub headers: Vec<String>,
+    /// The query string, without `?`.
+    pub query: String,
+    /// `stream`, `hls` or `playlist`; `stream` when omitted.
+    pub kind: Option<String>,
+    /// Values for `ip.rate()`, `ip.listeners`, `mount.listeners`, `server.listeners`.
+    pub rate: Option<u64>,
+    pub ip_listeners: Option<u64>,
+    pub mount_listeners: Option<u64>,
+    pub server_listeners: Option<u64>,
+    /// `HH:MM` and `mon`..`sun` in the rules file's timezone; now when omitted.
+    pub time: Option<String>,
+    pub day: Option<String>,
+}
+impl Default for ExplainQuery {
+    fn default() -> Self {
+        Self {
+            ip: std::net::IpAddr::from([0, 0, 0, 0]),
+            ua: String::new(),
+            mount: "/".into(),
+            country: None,
+            asn: None,
+            source: false,
+            referer: None,
+            host: None,
+            headers: Vec::new(),
+            query: String::new(),
+            kind: None,
+            rate: None,
+            ip_listeners: None,
+            mount_listeners: None,
+            server_listeners: None,
+            time: None,
+            day: None,
+        }
+    }
 }
 
 impl Server {
@@ -142,6 +183,7 @@ impl Server {
             bans: Default::default(),
             revocations: Default::default(),
             ip_limits: Default::default(),
+            rule_rates: Default::default(),
             listeners: Arc::new(Semaphore::new(config.limits.max_listeners)),
             limits: config.limits,
             metrics,
@@ -213,15 +255,80 @@ impl Server {
                     }),
             })
             .transpose()?;
-        Ok(rules.explain(
-            &config.access,
-            query.ip,
-            &query.ua,
-            &query.mount,
+        let bad = |what: &str| Error::AccessConfiguration(what.to_owned());
+        let mut headers = http::HeaderMap::new();
+        let mut put = |name: &str, value: &str| -> Result<(), Error> {
+            let name = http::HeaderName::from_bytes(name.trim().to_ascii_lowercase().as_bytes())
+                .map_err(|_| bad("--header: invalid header name"))?;
+            let value = http::HeaderValue::from_str(value.trim())
+                .map_err(|_| bad("--header: invalid header value"))?;
+            headers.append(name, value);
+            Ok(())
+        };
+        if !query.ua.is_empty() {
+            put("user-agent", &query.ua)?;
+        }
+        if let Some(referer) = &query.referer {
+            put("referer", referer)?;
+        }
+        if let Some(host) = &query.host {
+            put("host", host)?;
+        }
+        for line in &query.headers {
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| bad("--header: write it as \"name: value\""))?;
+            put(name, value)?;
+        }
+        let kind = match query.kind.as_deref() {
+            _ if query.source => crate::rules::Kind::Source,
+            None => crate::rules::Kind::Stream,
+            Some(text) => crate::rules::Kind::parse(text)
+                .filter(|k| *k != crate::rules::Kind::Source)
+                .ok_or_else(|| bad("--kind: use stream, hls or playlist"))?,
+        };
+        let time = query
+            .time
+            .as_deref()
+            .map(|text| {
+                let (h, m) = text
+                    .split_once(':')
+                    .ok_or_else(|| bad("--time: use HH:MM"))?;
+                match (h.parse::<u32>(), m.parse::<u32>()) {
+                    (Ok(h), Ok(m)) if h < 24 && m < 60 && text.len() == 5 => Ok(h * 60 + m),
+                    _ => Err(bad("--time: use HH:MM")),
+                }
+            })
+            .transpose()?;
+        let day = query
+            .day
+            .as_deref()
+            .map(|d| {
+                crate::rules::weekday_index(d)
+                    .ok_or_else(|| bad("--day: use mon, tue, wed, thu, fri, sat or sun"))
+            })
+            .transpose()?;
+        let probe = crate::rules::Probe {
+            ip: query.ip,
+            mount: query.mount.clone(),
+            kind,
+            headers,
+            query: query.query.trim_start_matches('?').to_owned(),
             country,
             asn,
-            query.source,
-        ))
+            fixed: crate::rules::Fixed {
+                rate: query.rate.unwrap_or(1),
+                ip_listeners: query.ip_listeners.unwrap_or(0),
+                mount_listeners: query.mount_listeners.unwrap_or(0),
+                server_listeners: query.server_listeners.unwrap_or(0),
+                unix: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64),
+            },
+            time,
+            day,
+        };
+        Ok(rules.explain(&config.access, &probe, query.source))
     }
     /// Descriptors needed to serve the configured `limits.max_connections` safely.
     pub fn required_descriptors(&self) -> u64 {
@@ -728,13 +835,15 @@ async fn handle(
 
 /// Listener admission by runtime bans, `[access]` TOML rules and then the rules file.
 /// `mount_path` is what the rules file sees as `mount`.
+/// `Ok` carries a session limit set by a `limit` rule.
 fn access_response(
     head: &Head,
     runtime: &Runtime,
     mount: Option<&crate::access::Policy>,
     mount_path: &str,
+    kind: crate::rules::Kind,
     config: &crate::reload::Snapshot,
-) -> Option<Response<HttpBody>> {
+) -> Result<Option<Duration>, Box<Response<HttpBody>>> {
     let ua = head.headers.get("user-agent").and_then(|v| v.to_str().ok());
     let banned = head
         .connection
@@ -747,7 +856,7 @@ fn access_response(
         None => Some(crate::access::Denial::IpNotAllowed),
     };
     let Some(reason) = reason else {
-        return rules_response(head, runtime, mount_path, config);
+        return rules_response(head, runtime, mount_path, kind, config);
     };
     use crate::access::Denial;
     let counter = match reason {
@@ -763,7 +872,7 @@ fn access_response(
     };
     crate::observability::add(counter, 1);
     tracing::debug!(requested_mount = %head.path, ?reason, "listener access rejected");
-    Some(forbidden(head))
+    Err(Box::new(forbidden(head)))
 }
 
 fn forbidden(head: &Head) -> Response<HttpBody> {
@@ -777,41 +886,113 @@ fn forbidden(head: &Head) -> Response<HttpBody> {
     )
 }
 
-/// The rules file's listener decision; `None` lets the request continue.
+/// What the rules file sees of the running server: counted only when a rule reaches it.
+pub(crate) struct LiveView<'a> {
+    pub runtime: &'a Runtime,
+    pub ip: std::net::IpAddr,
+    pub mount: &'a str,
+    pub windows: &'a [u32],
+    pub rates: [u64; crate::rules::rates_capacity()],
+}
+impl crate::rules::Live for LiveView<'_> {
+    fn ip_rate(&self, window: u32) -> u64 {
+        self.windows
+            .iter()
+            .position(|w| *w == window)
+            .map_or(1, |slot| self.rates[slot])
+    }
+    fn ip_listeners(&self) -> u64 {
+        self.runtime.ip_limits.held(self.ip) as u64
+    }
+    fn mount_listeners(&self) -> u64 {
+        self.runtime
+            .mount(self.mount)
+            .ok()
+            .flatten()
+            .map_or(0, |m| m.listener_count() as u64)
+    }
+    fn server_listeners(&self) -> u64 {
+        self.runtime
+            .metrics
+            .active_listeners
+            .load(Ordering::Relaxed)
+    }
+    fn unix_time(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    }
+}
+
+/// The rules file's listener decision. `Ok` lets the request continue, with any session limit.
 fn rules_response(
     head: &Head,
     runtime: &Runtime,
     mount: &str,
+    kind: crate::rules::Kind,
     config: &crate::reload::Snapshot,
-) -> Option<Response<HttpBody>> {
-    let rules = config.rules.as_ref()?;
-    let ip = head.connection.client_ip?;
-    let ua = head
-        .headers
-        .get("user-agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+) -> Result<Option<Duration>, Box<Response<HttpBody>>> {
+    let (Some(rules), Some(ip)) = (config.rules.as_ref(), head.connection.client_ip) else {
+        return Ok(None);
+    };
     let started = std::time::Instant::now();
-    let request = crate::rules::Request::new(ip, ua, mount, &config.access);
-    let mut logged = 0;
-    let verdict = rules.listener.evaluate(&request, &mut logged, |_, _| {});
+    let rates = if rules.rate_windows.is_empty() {
+        [1; crate::rules::rates_capacity()]
+    } else {
+        runtime.rule_rates.hit(ip, &rules.rate_windows, started)
+    };
+    let live = LiveView {
+        runtime,
+        ip,
+        mount,
+        windows: &rules.rate_windows,
+        rates,
+    };
+    let visit = crate::rules::Visit {
+        ip,
+        mount,
+        kind,
+        headers: &head.headers,
+        query: &head.query,
+    };
+    let request = crate::rules::Request::new(visit, &config.access, &live);
+    let outcome = rules.listener.evaluate(&request, |_, _| {});
     let metrics = &runtime.metrics;
     crate::observability::add(&metrics.rules_evaluations, 1);
     crate::observability::add(
         &metrics.rules_evaluation_nanoseconds,
         u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
     );
-    crate::observability::add(&metrics.rules_logged, u64::from(logged));
-    match verdict {
-        crate::rules::Verdict::Allow(_) => return None,
+    crate::observability::add(&metrics.rules_logged, u64::from(outcome.logged));
+    match outcome.verdict {
+        crate::rules::Verdict::Allow(_) => {
+            if outcome.limit.is_some() {
+                crate::observability::add(&metrics.rules_listener_limited, 1);
+            }
+            return Ok(outcome.limit.map(|(cap, _)| cap));
+        }
+        crate::rules::Verdict::Send(rule, target) => {
+            crate::observability::add(&metrics.rules_listener_sent, 1);
+            tracing::debug!(requested_mount = %head.path, remote_ip = %ip, target, rule = %rule.display(), "listener sent elsewhere by rules file");
+            let mut response = finite(StatusCode::FOUND, "");
+            if let Ok(location) = http::HeaderValue::from_str(target) {
+                response
+                    .headers_mut()
+                    .insert(http::header::LOCATION, location);
+            }
+            response
+                .headers_mut()
+                .insert("cache-control", http::HeaderValue::from_static("no-store"));
+            return Err(Box::new(response));
+        }
         crate::rules::Verdict::Ban(rule, ttl) => {
             crate::observability::add(&metrics.rules_listener_banned, 1);
             ban_from_rule(runtime, ip, ttl, &rule.display());
         }
         _ => crate::observability::add(&metrics.rules_listener_denied, 1),
     }
-    tracing::debug!(requested_mount = %head.path, remote_ip = %ip, decision = %verdict.describe(), "listener refused by rules file");
-    Some(forbidden(head))
+    tracing::debug!(requested_mount = %head.path, remote_ip = %ip, decision = %outcome.describe(), "listener refused by rules file");
+    Err(Box::new(forbidden(head)))
 }
 
 /// A `ban` rule matched: ban the address and disconnect its current listeners.
@@ -963,15 +1144,16 @@ async fn route(
         if !admin
             && head.path.starts_with("/hls/")
             && matches!(head.method, Method::GET | Method::HEAD)
-            && let Some(response) = access_response(
+            && let Err(response) = access_response(
                 &head,
                 &runtime,
                 None,
                 &head.path.split('/').take(3).collect::<Vec<_>>().join("/"),
+                crate::rules::Kind::Hls,
                 &config,
             )
         {
-            return response;
+            return *response;
         }
         if !admin
             && head.path.starts_with("/hls/")
@@ -1061,15 +1243,17 @@ async fn route(
     {
         return error_response(&error, &runtime.metrics);
     }
-    if let Some(response) = access_response(
+    let session_limit = match access_response(
         &head,
         &runtime,
         requested.map(|s| &s.access),
         &head.path,
+        crate::rules::Kind::Stream,
         &config,
     ) {
-        return response;
-    }
+        Ok(limit) => limit,
+        Err(response) => return *response,
+    };
     if let Some(settings) = requested {
         match settings
             .listener_auth
@@ -1106,10 +1290,11 @@ async fn route(
     } else {
         // One address may only hold so many listeners, in total and on this mount.
         let ip_permit = match head.connection.client_ip {
-            Some(ip) => match runtime.ip_limits.acquire(
+            Some(ip) => match runtime.ip_limits.acquire_tracked(
                 ip,
                 config.access.global.listeners_per_ip(),
                 requested.map(|s| (head.path.as_str(), s.access.listeners_per_ip())),
+                config.rules.as_ref().is_some_and(|r| r.needs_ip_listeners),
             ) {
                 Ok(permit) => permit,
                 Err(()) => {
@@ -1192,6 +1377,7 @@ async fn route(
             requested,
         )
         .hold(ip_permit)
+        .cap(session_limit)
         .boxed_unsync();
         (body, headers)
     };
@@ -1237,10 +1423,15 @@ fn playlist_response(
         Err(error) => return error_response(&error, &runtime.metrics),
     }
     let settings = config.mounts.get(base);
-    if let Some(response) =
-        access_response(head, runtime, settings.map(|s| &s.access), base, config)
-    {
-        return response;
+    if let Err(response) = access_response(
+        head,
+        runtime,
+        settings.map(|s| &s.access),
+        base,
+        crate::rules::Kind::Playlist,
+        config,
+    ) {
+        return *response;
     }
     // The signature covers the mount, so the same grant opens the playlist and the stream.
     let grant = match settings.map(|s| {

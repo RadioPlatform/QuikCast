@@ -3,7 +3,10 @@ use std::{path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "Usage: quikcast [--config PATH] [--check]
        quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT]
-                [--country CC] [--asn N] [--source]
+                [--country CC] [--asn N] [--source] [--referer URL] [--host NAME]
+                [--header \"NAME: VALUE\"]... [--query TEXT] [--kind KIND]
+                [--rate N] [--ip-listeners N] [--mount-listeners N]
+                [--server-listeners N] [--time HH:MM] [--day DAY]
 
 Options:
   --config PATH   Configuration file (or set QUIKCAST_CONFIG)
@@ -30,14 +33,7 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     let mut path = None;
     let mut check = false;
     let mut explain = false;
-    let mut query = quikcast::server::ExplainQuery {
-        ip: std::net::IpAddr::from([0, 0, 0, 0]),
-        ua: String::new(),
-        mount: "/".into(),
-        country: None,
-        asn: None,
-        source: false,
-    };
+    let mut query = quikcast::server::ExplainQuery::default();
     let mut ip = None;
     let mut args = std::env::args_os().skip(1);
     let text = |args: &mut std::iter::Skip<std::env::ArgsOs>,
@@ -67,6 +63,38 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
             query.asn = Some(text(&mut args, "--asn")?);
         } else if arg == "--source" {
             query.source = true;
+        } else if arg == "--referer" {
+            query.referer = Some(text(&mut args, "--referer")?);
+        } else if arg == "--host" {
+            query.host = Some(text(&mut args, "--host")?);
+        } else if arg == "--header" {
+            query.headers.push(text(&mut args, "--header")?);
+        } else if arg == "--query" {
+            query.query = text(&mut args, "--query")?;
+        } else if arg == "--kind" {
+            query.kind = Some(text(&mut args, "--kind")?);
+        } else if arg == "--time" {
+            query.time = Some(text(&mut args, "--time")?);
+        } else if arg == "--day" {
+            query.day = Some(text(&mut args, "--day")?);
+        } else if let Some(field) = [
+            "--rate",
+            "--ip-listeners",
+            "--mount-listeners",
+            "--server-listeners",
+        ]
+        .iter()
+        .find(|f| arg == **f)
+        {
+            let value: u64 = text(&mut args, field)?
+                .parse()
+                .map_err(|_| format!("{field}: expected a number"))?;
+            match *field {
+                "--rate" => query.rate = Some(value),
+                "--ip-listeners" => query.ip_listeners = Some(value),
+                "--mount-listeners" => query.mount_listeners = Some(value),
+                _ => query.server_listeners = Some(value),
+            }
         } else if arg == "--config" {
             if path.is_some() {
                 return Err("--config given more than once".into());

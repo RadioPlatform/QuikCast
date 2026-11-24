@@ -31,6 +31,14 @@ pub(crate) enum Tok {
     Assign,
     Eq,
     NotEq,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    /// A time of day, `22:00`, in minutes after midnight.
+    Time(u32),
+    /// A UTC offset, `+01:00` or `-05:30`, in minutes.
+    Offset(i32),
     And,
     Or,
     Bang,
@@ -58,6 +66,12 @@ impl Tok {
             Self::Assign => "`=`".into(),
             Self::Eq => "`==`".into(),
             Self::NotEq => "`!=`".into(),
+            Self::Gt => "`>`".into(),
+            Self::Ge => "`>=`".into(),
+            Self::Lt => "`<`".into(),
+            Self::Le => "`<=`".into(),
+            Self::Time(_) => "a time such as 22:00".into(),
+            Self::Offset(_) => "a UTC offset such as +01:00".into(),
             Self::And => "`&&`".into(),
             Self::Or => "`||`".into(),
             Self::Bang => "`!`".into(),
@@ -115,6 +129,10 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
             Some((Tok::And, 2))
         } else if two('|', '|') {
             Some((Tok::Or, 2))
+        } else if two('>', '=') {
+            Some((Tok::Ge, 2))
+        } else if two('<', '=') {
+            Some((Tok::Le, 2))
         } else {
             match c {
                 '[' => Some((Tok::LBrack, 1)),
@@ -126,6 +144,8 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
                 ',' => Some((Tok::Comma, 1)),
                 '=' => Some((Tok::Assign, 1)),
                 '!' => Some((Tok::Bang, 1)),
+                '>' => Some((Tok::Gt, 1)),
+                '<' => Some((Tok::Lt, 1)),
                 _ => None,
             }
         };
@@ -182,6 +202,22 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
             });
             continue;
         }
+        if matches!(c, '+' | '-') {
+            // A UTC offset: +HH:MM or -HH:MM.
+            let text: String = chars[i + 1..].iter().take(5).collect();
+            let Some(minutes) = clock(&text).filter(|m| *m <= 14 * 60) else {
+                return Err((pos, "expected a UTC offset such as +01:00".into()));
+            };
+            for _ in 0..6 {
+                advance!();
+            }
+            let sign = if c == '-' { -1 } else { 1 };
+            tokens.push(Token {
+                tok: Tok::Offset(sign * minutes as i32),
+                pos,
+            });
+            continue;
+        }
         let word_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '/');
         if !word_char(c) {
             return Err((pos, format!("unexpected character {c:?}")));
@@ -200,6 +236,16 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
             }
             tokens.push(Token {
                 tok: Tok::Net(range),
+                pos,
+            });
+            continue;
+        }
+        if let Some(minutes) = clock(&word) {
+            while i < end {
+                advance!();
+            }
+            tokens.push(Token {
+                tok: Tok::Time(minutes),
                 pos,
             });
             continue;
@@ -240,6 +286,19 @@ pub(crate) fn lex(source: &str) -> Result<Vec<Token>, (Pos, String)> {
         pos: Pos { line, col },
     });
     Ok(tokens)
+}
+
+/// `HH:MM` (00:00 to 23:59) as minutes after midnight.
+fn clock(text: &str) -> Option<u32> {
+    let (hours, minutes) = text.split_once(':')?;
+    if hours.len() != 2
+        || minutes.len() != 2
+        || !text.bytes().all(|b| b.is_ascii_digit() || b == b':')
+    {
+        return None;
+    }
+    let (hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
 }
 
 fn classify(word: &str) -> Option<Tok> {
@@ -330,6 +389,25 @@ mod tests {
             ]
         );
         assert_eq!(toks("ip: 1.2.3.4")[1], Tok::Colon);
+    }
+    #[test]
+    fn times_offsets_and_comparisons() {
+        assert_eq!(
+            toks("22:00 +01:00 -05:30 >= > <= <"),
+            vec![
+                Tok::Time(22 * 60),
+                Tok::Offset(60),
+                Tok::Offset(-330),
+                Tok::Ge,
+                Tok::Gt,
+                Tok::Le,
+                Tok::Lt,
+                Tok::Eof
+            ]
+        );
+        // Still an IPv6 address, not a time.
+        assert!(matches!(toks("2001:db8::1")[0], Tok::Net(_)));
+        assert!(lex("24:00").is_err() || toks("24:00").first() != Some(&Tok::Time(1440)));
     }
     #[test]
     fn bad_input_reports_a_position() {

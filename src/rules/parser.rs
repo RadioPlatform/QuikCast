@@ -14,6 +14,8 @@ pub(crate) enum Lit {
     Asn(u32),
     Unknown,
     Bool(bool),
+    /// Minutes after midnight.
+    Time(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,10 @@ pub(crate) enum CmpOp {
     NotEq,
     In,
     NotIn,
+    Gt,
+    Ge,
+    Lt,
+    Le,
 }
 
 #[derive(Clone, Debug)]
@@ -35,10 +41,23 @@ pub(crate) enum Expr {
         right: Box<Expr>,
         pos: Pos,
     },
+    /// `target.method(args)`, such as `ua.has("x")` or `time.between(22:00, 02:00)`.
     Call {
         target: Box<Expr>,
         method: String,
-        arg: Box<Expr>,
+        args: Vec<Expr>,
+        pos: Pos,
+    },
+    /// `target.name`, such as `ip.listeners`.
+    Prop {
+        target: Box<Expr>,
+        name: String,
+        pos: Pos,
+    },
+    /// `name(args)`, such as `header("x-app-key")`.
+    Func {
+        name: String,
+        args: Vec<Expr>,
         pos: Pos,
     },
     Name(String, Pos),
@@ -57,6 +76,8 @@ impl Expr {
             Self::Not(_, pos)
             | Self::Cmp { pos, .. }
             | Self::Call { pos, .. }
+            | Self::Prop { pos, .. }
+            | Self::Func { pos, .. }
             | Self::Name(_, pos)
             | Self::Lit(_, pos)
             | Self::List(_, pos)
@@ -65,19 +86,24 @@ impl Expr {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ActionAst {
     Allow,
     Deny,
     Log,
     /// Seconds.
     Ban(u64),
+    /// Redirect to this mount.
+    Send(String),
+    /// Cap the session at this many seconds.
+    Limit(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Expect {
     Allow,
     Deny,
+    Send,
     Ban,
 }
 
@@ -97,6 +123,11 @@ pub(crate) enum Item {
     },
     Default {
         allow: bool,
+        pos: Pos,
+    },
+    /// `timezone +01:00`: the offset `time` and `day` use.
+    Timezone {
+        offset: i32,
         pos: Pos,
     },
     Source {
@@ -190,13 +221,16 @@ impl Parser {
             self.next();
             return match self.peek().clone() {
                 Tok::Ident(action)
-                    if matches!(action.as_str(), "allow" | "deny" | "log" | "ban") =>
+                    if matches!(
+                        action.as_str(),
+                        "allow" | "deny" | "log" | "ban" | "send" | "limit"
+                    ) =>
                 {
                     let rule_pos = self.pos();
                     self.next();
                     self.rule(&action, Some((word, pos)), rule_pos)
                 }
-                _ => self.error("`allow`, `deny`, `log` or `ban` after the label"),
+                _ => self.error("an action (allow, deny, log, ban, send or limit) after the label"),
             };
         }
         match word.as_str() {
@@ -207,9 +241,19 @@ impl Parser {
                 let value = self.expr(0)?;
                 Ok(Item::Let { name, value, pos })
             }
-            "allow" | "deny" | "log" | "ban" => {
+            "allow" | "deny" | "log" | "ban" | "send" | "limit" => {
                 self.next();
                 self.rule(&word, None, pos)
+            }
+            "timezone" if !in_source => {
+                self.next();
+                match self.peek().clone() {
+                    Tok::Offset(offset) => {
+                        self.next();
+                        Ok(Item::Timezone { offset, pos })
+                    }
+                    _ => self.error("a UTC offset such as +01:00"),
+                }
             }
             "default" => {
                 self.next();
@@ -254,8 +298,10 @@ impl Parser {
                     Expect::Deny
                 } else if self.keyword("ban") {
                     Expect::Ban
+                } else if self.keyword("send") {
+                    Expect::Send
                 } else {
-                    return self.error("`allow`, `deny` or `ban`");
+                    return self.error("`allow`, `deny`, `ban` or `send`");
                 };
                 self.next();
                 let rule = match self.peek().clone() {
@@ -309,6 +355,23 @@ impl Parser {
             "allow" => ActionAst::Allow,
             "deny" => ActionAst::Deny,
             "log" => ActionAst::Log,
+            "send" => match self.peek().clone() {
+                Tok::Str(mount) => {
+                    self.next();
+                    ActionAst::Send(mount)
+                }
+                _ => {
+                    return self
+                        .error("the mount to send to, in quotes, such as \"/international.mp3\"");
+                }
+            },
+            "limit" => match self.peek().clone() {
+                Tok::Dur(seconds) => {
+                    self.next();
+                    ActionAst::Limit(seconds)
+                }
+                _ => return self.error("a session length such as `2h`"),
+            },
             _ => match self.peek().clone() {
                 Tok::Dur(seconds) => {
                     self.next();
@@ -352,6 +415,7 @@ impl Parser {
             Tok::Ident(w) if w == "unknown" => Lit::Unknown,
             Tok::Ident(w) if w == "true" => Lit::Bool(true),
             Tok::Ident(w) if w == "false" => Lit::Bool(false),
+            Tok::Time(minutes) => Lit::Time(minutes),
             _ => return self.error("a value"),
         };
         self.next();
@@ -407,6 +471,10 @@ impl Parser {
         let op = match self.peek() {
             Tok::Eq => CmpOp::Eq,
             Tok::NotEq => CmpOp::NotEq,
+            Tok::Gt => CmpOp::Gt,
+            Tok::Ge => CmpOp::Ge,
+            Tok::Lt => CmpOp::Lt,
+            Tok::Le => CmpOp::Le,
             Tok::Ident(w) if w == "in" => CmpOp::In,
             Tok::Bang if matches!(self.peek_at(1), Tok::Ident(w) if w == "in") => {
                 self.next();
@@ -465,6 +533,18 @@ impl Parser {
                     pos,
                 }
             }
+            Tok::Ident(word)
+                if !matches!(word.as_str(), "unknown" | "true" | "false")
+                    && *self.peek_at(1) == Tok::LParen =>
+            {
+                self.next();
+                let args = self.args(depth)?;
+                Expr::Func {
+                    name: word,
+                    args,
+                    pos,
+                }
+            }
             Tok::Ident(word) if !matches!(word.as_str(), "unknown" | "true" | "false") => {
                 self.next();
                 Expr::Name(word, pos)
@@ -473,17 +553,38 @@ impl Parser {
         };
         if *self.peek() == Tok::Dot {
             let pos = self.next().pos;
-            let (method, _) = self.ident("a method such as `has`")?;
-            self.expect(Tok::LParen, "`(`")?;
-            let arg = self.operand(depth)?;
-            self.expect(Tok::RParen, "`)`")?;
+            let (name, _) =
+                self.ident("a method such as `has` or a property such as `listeners`")?;
+            if *self.peek() != Tok::LParen {
+                return Ok(Expr::Prop {
+                    target: Box::new(base),
+                    name,
+                    pos,
+                });
+            }
+            let args = self.args(depth)?;
             return Ok(Expr::Call {
                 target: Box::new(base),
-                method,
-                arg: Box::new(arg),
+                method: name,
+                args,
                 pos,
             });
         }
         Ok(base)
+    }
+    /// `( operand, operand, … )`
+    fn args(&mut self, depth: usize) -> Result<Vec<Expr>, ParseError> {
+        self.expect(Tok::LParen, "`(`")?;
+        let mut args = Vec::new();
+        while *self.peek() != Tok::RParen {
+            args.push(self.operand(depth)?);
+            if *self.peek() == Tok::Comma {
+                self.next();
+            } else if *self.peek() != Tok::RParen {
+                return self.error("`,` or `)`");
+            }
+        }
+        self.next();
+        Ok(args)
     }
 }

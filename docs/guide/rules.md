@@ -132,6 +132,65 @@ rules_file = "security.qc"
 rules_cache_dir = "/var/lib/quikcast/lists"
 ```
 
+### Stop other sites embedding your stream
+
+```rust
+// Plays straight from a player send no Referer and stay allowed.
+hotlink: deny when referer != "" && !referer.starts("https://myradio.com")
+```
+
+### A stream only your app can play
+
+```rust
+app_only: deny when mount == "/app.mp3" && header("x-app-key") != "s3cret-app-key"
+```
+
+The app sends `X-App-Key: s3cret-app-key` with its request. Anyone who copies the stream URL without the header is refused.
+
+### Catch reconnect loops and stream hoarders
+
+```rust
+hammering: ban 1h when ip.rate(1m) > 30     // 30+ connections a minute from one address
+hoarder:   deny   when ip.listeners >= 2    // already holding two streams
+```
+
+### Keep room for your home audience
+
+```rust
+let home = [GH, NG]
+
+home_first: deny when mount.listeners > 800 && country !in home
+```
+
+When the stream passes 800 listeners, new listeners from abroad are refused, so the remaining slots go to listeners at home.
+
+### Send listeners abroad to another stream
+
+```rust
+let home = [GH]
+
+international: send "/international.mp3" when mount == "/radio.mp3" && country !in home
+```
+
+Listeners outside Ghana who open `/radio.mp3` are redirected to `/international.mp3`, for example a version without local adverts, instead of being refused.
+
+### Cap how long people listen
+
+```rust
+abroad_2h: limit 2h when country !in home
+```
+
+`limit` never refuses anyone. It ends the session after two hours, and the player has to reconnect. Rules below it still run, so a later `deny` still refuses.
+
+### Run a stream on a schedule
+
+```rust
+timezone +00:00
+
+late_show: deny when mount == "/late.mp3" && !time.between(22:00, 02:00)
+weekdays:  deny when mount == "/weekday.mp3" && day in ["sat", "sun"]
+```
+
 ### Lock down encoders
 
 ```rust

@@ -69,6 +69,8 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |
 | `rules_listener_denied_total` | counter | Listeners refused by a `deny` rule or `default deny`. |
 | `rules_listener_banned_total` | counter | Listeners refused and banned by a `ban` rule. |
+| `rules_listener_sent_total` | counter | Listeners redirected to another mount by a `send` rule. |
+| `rules_listener_limited_total` | counter | Listeners admitted with a session limit from a `limit` rule. |
 | `rules_source_denied_total` | counter | Encoders refused by the `source { }` section. |
 | `rules_logged_total` | counter | Hits on `log` rules. |
 | `rules_list_fetches_total` | counter | Downloads of [lists from URLs](/reference/rules#lists-from-urls), including unchanged (`304`) answers. |

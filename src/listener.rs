@@ -99,6 +99,20 @@ impl AudioBody {
         self.ip_permit = permit;
         self
     }
+    /// End the session after `max` from its start, if that is sooner than the mount's own limit.
+    pub(crate) fn cap(mut self, max: Option<std::time::Duration>) -> Self {
+        if let Some(max) = max {
+            let deadline = tokio::time::Instant::from_std(self.lease.record.start() + max);
+            if self
+                .limit
+                .as_ref()
+                .is_none_or(|current| deadline < current.deadline())
+            {
+                self.limit = Some(Box::pin(tokio::time::sleep_until(deadline)));
+            }
+        }
+        self
+    }
     pub(crate) fn new(
         lease: ListenerLease,
         gate: Arc<FlushGate>,

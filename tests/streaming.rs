@@ -4696,10 +4696,86 @@ async fn explain_reports_the_deciding_rule() -> TestResult {
         mount: "/station.mp3".into(),
         country: Some("GH".into()),
         asn: Some("unknown".into()),
-        source: false,
+        ..Default::default()
     })?;
     assert!(report.contains("country GH  asn unknown"), "{report}");
     assert!(report.ends_with("decision: deny by curl\n"), "{report}");
+    std::fs::remove_file(rules)?;
+    Ok(())
+}
+
+const LIVE_RULES: &str = r#"
+hotlink:  deny   when referer != "" && !referer.starts("https://myradio.example")
+swap:     send "/international.mp3" when ua.has("Mover")
+hammer:   ban 1h when ip.rate(1m) > 3
+hoarder:  deny   when ip.listeners >= 1
+cap:      limit 1h when ua.has("Capped")
+"#;
+
+#[tokio::test]
+async fn rules_file_sends_rates_counts_and_limits() -> TestResult {
+    let rules = temp_file("live-rules.qc", LIVE_RULES.as_bytes())?;
+    let mut settings = drain_settings();
+    proxied(&mut settings);
+    settings.access = Some(quikcast::config::AccessConfig {
+        rules_file: Some(rules.clone()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let from = |ip: &str, extra: &str| format!("{FORWARDED}: {ip}\r\n{extra}");
+
+    // Hotlinking from another site is refused; our own site is fine.
+    let embedded = access_request(
+        &server,
+        "GET",
+        "/station.mp3",
+        &from("203.0.113.1", "Referer: https://elsewhere.example/\r\n"),
+    )
+    .await?;
+    assert!(embedded.starts_with(b"HTTP/1.1 403"));
+
+    // `send` redirects to the other mount.
+    let moved = String::from_utf8(
+        access_request(
+            &server,
+            "GET",
+            "/station.mp3",
+            &from("203.0.113.2", "User-Agent: Mover/1\r\n"),
+        )
+        .await?,
+    )?;
+    assert!(moved.starts_with("HTTP/1.1 302"), "{moved}");
+    assert!(
+        moved
+            .to_lowercase()
+            .contains("location: /international.mp3"),
+        "{moved}"
+    );
+    assert_eq!(metric(&server.metrics, "rules_listener_sent_total"), 1);
+
+    // One listener per address; a second from the same address is refused.
+    let first = access_listener(
+        &server,
+        "/station.mp3",
+        &from("203.0.113.3", "User-Agent: Capped/1\r\n"),
+    )
+    .await?;
+    assert_eq!(metric(&server.metrics, "rules_listener_limited_total"), 1);
+    let second = access_request(&server, "GET", "/station.mp3", &from("203.0.113.3", "")).await?;
+    assert!(second.starts_with(b"HTTP/1.1 403"));
+    drop(first);
+
+    // A fourth connection within a minute is banned.
+    for _ in 0..3 {
+        let _ = access_request(&server, "HEAD", "/station.mp3", &from("203.0.113.4", "")).await?;
+    }
+    let fourth = access_request(&server, "HEAD", "/station.mp3", &from("203.0.113.4", "")).await?;
+    assert!(fourth.starts_with(b"HTTP/1.1 403"));
+    assert_eq!(metric(&server.metrics, "rules_listener_banned_total"), 1);
+    let (_, bans) = management(&server, "GET", "/api/bans").await?;
+    assert_eq!(bans["items"][0]["reason"], "rule hammer");
+    server.stop().await?;
     std::fs::remove_file(rules)?;
     Ok(())
 }

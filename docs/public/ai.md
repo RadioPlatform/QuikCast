@@ -1464,6 +1464,65 @@ rules_file = "security.qc"
 rules_cache_dir = "/var/lib/quikcast/lists"
 ```
 
+#### Stop other sites embedding your stream
+
+```rust
+// Plays straight from a player send no Referer and stay allowed.
+hotlink: deny when referer != "" && !referer.starts("https://myradio.com")
+```
+
+#### A stream only your app can play
+
+```rust
+app_only: deny when mount == "/app.mp3" && header("x-app-key") != "s3cret-app-key"
+```
+
+The app sends `X-App-Key: s3cret-app-key` with its request. Anyone who copies the stream URL without the header is refused.
+
+#### Catch reconnect loops and stream hoarders
+
+```rust
+hammering: ban 1h when ip.rate(1m) > 30     // 30+ connections a minute from one address
+hoarder:   deny   when ip.listeners >= 2    // already holding two streams
+```
+
+#### Keep room for your home audience
+
+```rust
+let home = [GH, NG]
+
+home_first: deny when mount.listeners > 800 && country !in home
+```
+
+When the stream passes 800 listeners, new listeners from abroad are refused, so the remaining slots go to listeners at home.
+
+#### Send listeners abroad to another stream
+
+```rust
+let home = [GH]
+
+international: send "/international.mp3" when mount == "/radio.mp3" && country !in home
+```
+
+Listeners outside Ghana who open `/radio.mp3` are redirected to `/international.mp3`, for example a version without local adverts, instead of being refused.
+
+#### Cap how long people listen
+
+```rust
+abroad_2h: limit 2h when country !in home
+```
+
+`limit` never refuses anyone. It ends the session after two hours, and the player has to reconnect. Rules below it still run, so a later `deny` still refuses.
+
+#### Run a stream on a schedule
+
+```rust
+timezone +00:00
+
+late_show: deny when mount == "/late.mp3" && !time.between(22:00, 02:00)
+weekdays:  deny when mount == "/weekday.mp3" && day in ["sat", "sun"]
+```
+
 #### Lock down encoders
 
 ```rust
@@ -3566,7 +3625,7 @@ A reload is all or nothing. Existing listeners and encoders stay connected, and 
 
 ```sh
 quikcast [--config PATH] [--check]
-quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source]
+quikcast [--config PATH] --explain --ip ADDRESS [--mount PATH] [--ua TEXT] [--country CC] [--asn N] [--source] [more visitor options]
 ```
 
 | Option | Meaning |
@@ -3594,6 +3653,13 @@ quikcast --config /etc/quikcast/quikcast.toml --check
 | `--ua TEXT` | The User-Agent. Default empty. |
 | `--country CC`, `--asn N` | Use this country or ASN instead of looking the address up. `unknown` is accepted. |
 | `--source` | Check the `source { }` section, as for an encoder, instead of the listener rules. |
+| `--referer URL`, `--host NAME` | Send that `Referer` or `Host` header. |
+| `--header "NAME: VALUE"` | Send any header. Repeat it for several. |
+| `--query TEXT` | The query string, such as `token=abc`. |
+| `--kind KIND` | `stream`, `hls` or `playlist`. Default `stream`. |
+| `--rate N` | The value of `ip.rate(…)`. Default `1`. |
+| `--ip-listeners N`, `--mount-listeners N`, `--server-listeners N` | Those counts. Default `0`. |
+| `--time HH:MM`, `--day DAY` | The local time and weekday (`mon` … `sun`) in the rules file's timezone. Default: now. |
 
 ```sh
 quikcast --config quikcast.toml --explain --ip 3.5.140.2 --ua "curl/8.4" --mount /radio.mp3
@@ -3693,19 +3759,25 @@ label: deny when asn in hosting
 Read it without the label: *deny when the network is in `hosting`*. The label only names the rule, so you can find it in logs, `/api/rules` (see "Management API"), `--explain` and tests. The visitor never sees it.
 
 ```rust
-allow      when <condition>   // let the visitor through and stop checking
-deny       when <condition>   // refuse with 403 and stop checking
-ban 6h     when <condition>   // refuse, ban the address for 6 hours, kick its listeners
-log        when <condition>   // only record a hit, then keep checking the next rules
-my_label:  deny when <condition>   // any rule can carry a label to name it
+allow                when <condition>   // let the visitor through and stop checking
+deny                 when <condition>   // refuse with 403 and stop checking
+ban 6h               when <condition>   // refuse, ban the address for 6 hours, kick its listeners
+send "/other.mp3"    when <condition>   // redirect the listener to another mount and stop checking
+limit 2h             when <condition>   // cap the session at 2 hours, then keep checking
+log                  when <condition>   // only record a hit, then keep checking
+my_label:  deny      when <condition>   // any rule can carry a label to name it
 ```
 
 | Action | What it does |
 |---|---|
 | `allow` | Lets the visitor through these rules. Later rules are skipped. Signed links and limits still apply. |
 | `deny` | Refuses with `403`. |
-| `ban D` | Refuses with `403`, bans the visitor's address for `D` (from `1s` to `30d`) and disconnects that address's current listeners. Not allowed in `source { }`. |
+| `ban D` | Refuses with `403`, bans the visitor's address for `D` (from `1s` to `30d`) and disconnects that address's current listeners. |
+| `send "/mount"` | Answers `302 Found` with `Location: /mount`, so the player moves to that mount (for example an international version of the stream). The requested mount must exist; a request for a missing mount is a `404` before any rule runs. Make sure the target mount does not send listeners back. |
+| `limit D` | Lets the rules carry on, and if the visitor is admitted, ends the session after `D` (from `1m` to `7d`). When several `limit` rules match, the shortest wins, and a mount's own `max_listener_duration` still applies if it is shorter. Continuous streams only: HLS has no sessions to end. |
 | `log` | Records a hit (in metrics, `/api/rules` and the debug log) and carries on to the next rule. Use it to try a rule on real traffic before enforcing it. |
+
+`allow`, `deny`, `ban` and `send` decide and stop the rules. `limit` and `log` never decide; checking continues with the next rule. `ban`, `send` and `limit` are not allowed in `source { }`.
 
 #### Labels
 
@@ -3721,6 +3793,14 @@ default deny   // refuse anyone no rule allowed (without this line, they are all
 
 What happens when no rule decided. `allow` if omitted. At most one per section, after its last rule.
 
+#### `timezone`
+
+```rust
+timezone +01:00   // `time` and `day` use UTC+1 instead of UTC
+```
+
+The UTC offset that `time` and `day` use, from `-14:00` to `+14:00`. UTC if omitted. At most once per file, outside `source { }`. It is a fixed offset with no daylight saving changes, so for a place that changes its clocks, update it twice a year.
+
 ### Values
 
 | Kind | Examples |
@@ -3730,6 +3810,7 @@ What happens when no rule decided. `allow` if omitted. At most one per section, 
 | ASN | `AS16509` |
 | String | `"curl/"`, `"/radio.mp3"` (escapes: `\"` `\\` `\n` `\t`; at most 256 bytes) |
 | Duration | `30s`, `10m`, `6h`, `7d` |
+| Time of day | `22:00`, `07:30` (24-hour, two digits each) |
 | Number | `50` |
 | Boolean | `true`, `false` |
 | Unknown | `unknown`: a country or ASN the database does not know |
@@ -3750,15 +3831,81 @@ Names start with a lowercase letter or `_`, then letters, digits or `_`. A name 
 
 ### Fields
 
+#### Who is asking
+
 | Field | Kind | Value |
 |---|---|---|
 | `ip` | IP | The visitor's address, after `trusted_proxies` (see "HTTPS and proxies") |
 | `country` | Country | From the GeoIP database. `unknown` for private and unlisted addresses. |
 | `asn` | ASN | From the ASN database. `unknown` for private and unlisted addresses. |
-| `ua` | String | The `User-Agent` header, `""` when missing |
-| `mount` | String | The mount path. For HLS, the stream path such as `/hls/members`. For a playlist, the mount it points at. |
 
 Country and ASN are only looked up when a rule that is reached needs them, at most once per request.
+
+#### What they asked for
+
+| Field | Kind | Value |
+|---|---|---|
+| `mount` | Text | The mount path. For HLS, the stream path such as `/hls/members`. For a playlist, the mount it points at. |
+| `kind` | Text | `"stream"` (a continuous stream), `"hls"`, `"playlist"` (`.m3u` / `.pls`), or `"source"` in `source { }` |
+| `ua` | Text | The `User-Agent` header |
+| `referer` | Text | The `Referer` header: the page that embedded or linked the stream |
+| `host` | Text | The `Host` header without its port, as the client sent it (normally lowercase) |
+| `header("name")` | Text | Any request header, such as `header("x-app-key")`. The name is not case-sensitive. |
+| `query("name")` | Text | A query-string parameter, such as `query("token")` for `?token=abc`. Compared as sent, without decoding `%XX`. |
+
+A missing header or parameter is `""`. A header that is sent several times gives its first value.
+
+```rust
+// Only our own website may embed the stream; direct plays (no Referer) are fine.
+hotlink:  deny when referer != "" && !referer.starts("https://myradio.com")
+
+// The app stream needs our app's key in a header.
+app_only: deny when mount == "/app.mp3" && header("x-app-key") != "s3cret-app-key"
+
+// HLS needs a token in the URL.
+no_token: deny when kind == "hls" && query("token") == ""
+```
+
+#### What the visitor is doing, and how busy the server is
+
+| Field | Kind | Value |
+|---|---|---|
+| `ip.rate(window)` | Number | Connections from this address in the last `window` (from `10s` to `1h`), this one included. IPv6 addresses share one count per /64. |
+| `ip.listeners` | Number | Streams this address is already listening to, across every mount. |
+| `mount.listeners` | Number | Listeners on the requested mount right now (continuous streams; `0` for HLS). |
+| `server.listeners` | Number | Listeners on the whole server right now. |
+
+```rust
+// More than 30 connections a minute from one address: a reconnect loop or a scraper.
+hammering:  ban 1h when ip.rate(1m) > 30
+
+// One address may hold at most two streams.
+hoarder:    deny when ip.listeners >= 2
+
+// When the stream is nearly full, keep the last slots for listeners at home.
+home_first: deny when mount.listeners > 800 && country !in home
+```
+
+`ip.rate` and `ip.listeners` are listener values, so they are not available in `source { }`. Counting only happens when a rule uses them: a file without `ip.rate` keeps no rate counters. The counters hold up to 100,000 addresses; when full, a new address counts as `1` rather than being refused.
+
+#### Time and day
+
+| Field | Kind | Value |
+|---|---|---|
+| `time` | Time | The time of day, in the file's `timezone` |
+| `day` | Text | `"mon"`, `"tue"`, `"wed"`, `"thu"`, `"fri"`, `"sat"` or `"sun"`, in the file's timezone |
+
+```rust
+timezone +00:00
+
+// The late show plays from 22:00 to 02:00 only.
+late_show:   deny when mount == "/late.mp3" && !time.between(22:00, 02:00)
+
+// The weekday stream is off at weekends.
+weekdays:    deny when mount == "/weekday.mp3" && day in ["sat", "sun"]
+```
+
+`time.between(start, end)` includes the start and excludes the end, and wraps past midnight when the end is earlier than the start, as above.
 
 ### Conditions
 
@@ -3769,12 +3916,16 @@ Country and ASN are only looked up when a rule that is reached needs them, at mo
 | `country == GH`, `asn == AS16509` | It is that country or network |
 | `country in home` | It is one of the list |
 | `country == unknown` | The database does not know the address |
-| `ua == "VLC/3.0.20"`, `mount == "/radio.mp3"` | Exact match (case-sensitive) |
-| `mount in ["/a.mp3", "/b.mp3"]` | Exactly one of the list |
-| `ua.has("curl")` | Contains the text |
+| `ua == "VLC/3.0.20"`, `mount == "/radio.mp3"`, `kind == "hls"` | Exact match (case-sensitive) |
+| `mount in ["/a.mp3", "/b.mp3"]`, `day in ["sat", "sun"]` | Exactly one of the list |
+| `ua.has("curl")`, `referer.has("myradio")` | Contains the text |
 | `ua.starts("curl/")`, `mount.starts("/hls/")` | Starts with the text |
 | `mount.ends(".aac")` | Ends with the text |
 | `ua.has(["curl", "wget"])` | Contains any item of the list (`starts` and `ends` take lists too) |
+| `ip.rate(1m) > 30`, `mount.listeners >= 800` | Number comparison: `==` `!=` `>` `>=` `<` `<=` |
+| `time.between(22:00, 02:00)` | The time of day is in that range |
+
+`has`, `starts` and `ends` work on every text field. `kind` and `day` only accept their listed values, so a typo such as `kind == "HLS"` is an error when the file loads.
 
 Every comparison also has a negated form: `!=` and `!in`. Combine conditions with `&&` (and), `||` (or), `!` (not) and parentheses. `!` binds tightest, then comparisons, then `&&`, then `||`.
 
@@ -3853,15 +4004,39 @@ test ban scrapers { ip: 198.51.100.7, mount: "/radio.mp3" }
 // Pretend the address is in Ghana with no known network, instead of looking it up.
 test allow { ip: 203.0.113.9, country: GH, asn: unknown, mount: "/members.mp3" }
 
+// Embedding from another site must be refused.
+test deny hotlink { ip: 154.160.0.1, mount: "/radio.mp3", referer: "https://elsewhere.example/" }
+
+// The 31st connection in a minute is banned.
+test ban hammering { ip: 154.160.0.1, mount: "/radio.mp3", rate: 31 }
+
+// A listener abroad is sent to the international stream by the rule labelled `international`.
+test send international { ip: 3.5.140.2, mount: "/radio.mp3" }
+
+// The late show is closed at noon and open at 23:30.
+test deny late_show { ip: 154.160.0.1, mount: "/late.mp3", time: 12:00 }
+test allow { ip: 154.160.0.1, mount: "/late.mp3", time: 23:30, day: "sat" }
+
 // An encoder from outside the studio must be refused by the `studio_only` source rule.
 test source deny studio_only { ip: 198.51.100.1, mount: "/radio.mp3" }
 ```
 
 Tests run at startup, with `--check`, and on every reload. If one fails, Quikcast refuses to start, or a reload keeps the previous rules, and the message names the test's line.
 
-- `allow`, `deny` or `ban` checks the decision; a label after it also checks which rule decided. `deny` without a name also accepts a ban.
-- `ip` and `mount` are required. `ua` defaults to `""`.
-- `country` and `asn` override the database lookup (`unknown` is allowed). Without them, the configured databases are used.
+- `allow`, `deny`, `ban` or `send` checks the decision; a label after it also checks which rule decided. `deny` without a label also accepts a ban.
+- `ip` and `mount` are required. Everything else is optional:
+
+| Test field | Sets | Default |
+|---|---|---|
+| `ua`, `referer`, `host` | That header | not sent |
+| `header: "name: value"` | Any header; repeat the field for several | none |
+| `query: "a=1&token=x"` | The query string | empty |
+| `kind` | `"stream"`, `"hls"` or `"playlist"` | `"stream"` (`"source"` in `test source`) |
+| `country`, `asn` | The lookup result; `unknown` is allowed | looked up in the configured databases |
+| `rate` | `ip.rate(…)` for every window | `1` |
+| `ip_listeners`, `mount_listeners`, `server_listeners` | Those counts | `0` |
+| `time`, `day` | The local time and weekday | `12:00`, `"mon"` |
+
 - Lists from URLs are treated as empty in tests, so a test never depends on the network. Check those rules with `--explain` (see "Command line and signals").
 
 ### Limits
@@ -3875,6 +4050,7 @@ Tests run at startup, with `--check`, and on every reload. If one fails, Quikcas
 | Nesting depth of a condition | 32 |
 | Items in an inline list | 10,000 |
 | Lists loaded with `load` | 64, of which 32 from URLs |
+| Different `ip.rate()` windows | 8 |
 | Entries per list | 1,000,000 |
 
 Anything over a limit is an error when the file loads.
@@ -3897,7 +4073,7 @@ security.qc:3:26: country is compared with a string; write a country code such a
 
 ### Performance
 
-The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. An IP lookup in a list of any size takes about 50 ns. Without `rules_file`, none of this runs.
+The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. Counters such as `ip.rate` and `ip.listeners` are only kept when a rule uses them. An IP lookup in a list of any size takes about 50 ns. Without `rules_file`, none of this runs.
 
 ## Management API
 
@@ -5306,6 +5482,8 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |
 | `rules_listener_denied_total` | counter | Listeners refused by a `deny` rule or `default deny`. |
 | `rules_listener_banned_total` | counter | Listeners refused and banned by a `ban` rule. |
+| `rules_listener_sent_total` | counter | Listeners redirected to another mount by a `send` rule. |
+| `rules_listener_limited_total` | counter | Listeners admitted with a session limit from a `limit` rule. |
 | `rules_source_denied_total` | counter | Encoders refused by the `source { }` section. |
 | `rules_logged_total` | counter | Hits on `log` rules. |
 | `rules_list_fetches_total` | counter | Downloads of lists from URLs (see "Rules language"), including unchanged (`304`) answers. |

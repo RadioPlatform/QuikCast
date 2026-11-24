@@ -47,15 +47,24 @@ pub(crate) fn admit(
     if let Some(rules) = &config.rules
         && let Some(ip) = head.connection.client_ip
     {
-        let ua = head
-            .headers
-            .get(http::header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
         let started = Instant::now();
-        let request = crate::rules::Request::new(ip, ua, &head.path, &config.access);
-        let mut logged = 0;
-        let verdict = rules.source.evaluate(&request, &mut logged, |_, _| {});
+        let live = crate::server::LiveView {
+            runtime,
+            ip,
+            mount: &head.path,
+            windows: &[],
+            rates: [1; crate::rules::rates_capacity()],
+        };
+        let visit = crate::rules::Visit {
+            ip,
+            mount: &head.path,
+            kind: crate::rules::Kind::Source,
+            headers: &head.headers,
+            query: &head.query,
+        };
+        let request = crate::rules::Request::new(visit, &config.access, &live);
+        let outcome = rules.source.evaluate(&request, |_, _| {});
+        let (verdict, logged) = (outcome.verdict, outcome.logged);
         let metrics = &runtime.metrics;
         crate::observability::add(&metrics.rules_evaluations, 1);
         crate::observability::add(

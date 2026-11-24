@@ -1,6 +1,6 @@
 # Rules language: design spec
 
-Status: stage 1, implemented in `src/rules/`. User-facing reference: `docs/reference/rules.md`.
+Status: stages 1 and 2, implemented in `src/rules/`. User-facing reference: `docs/reference/rules.md`.
 This file records the decisions and the reasons behind them, for whoever changes the language next.
 
 ## Goal
@@ -14,8 +14,7 @@ code-like language, with tests and a trace tool, without costing measurable perf
 - General programming: no loops, recursion, user functions, assignment, arithmetic, I/O at run time.
 - Regex. It needs a dependency and some patterns backtrack badly. `has` / `starts` / `ends` cover
   User-Agent matching.
-- Rate rules (`ip.rate`), time windows, redirects, per-ASN listener caps. Firewalls, CDNs and the
-  existing `listeners_per_ip` cover most of this; revisit with real demand.
+- Per-ASN listener caps, full timezone database (daylight saving), regex.
 - Replacing `[access]`. TOML rules keep working and run first.
 
 ## Shape
@@ -127,6 +126,24 @@ Names must be defined before use, are never redefined, and cannot shadow fields 
 Accepted line format: optional comment after `#` or `;`, then the first whitespace-separated token
 is an IP or CIDR. Blank lines ignored. Stored as merged, sorted ranges (`u32` / `u128` pairs) with
 binary search: ~0.1 µs per lookup, ~16 B (v4) / 32 B (v6) per range.
+
+## Stage 2
+
+Added because stage 1 could only ask *who* the visitor is:
+
+- **Request fields:** `referer`, `host` (port stripped), `kind` (`stream`/`hls`/`playlist`/`source`),
+  `header("name")`, `query("name")` (raw, first value). All text; `kind` and `day` values are checked
+  at load. User-Agent, Referer and Host are cached per request after the first lookup.
+- **Numbers:** `ip.rate(window)` (sliding-window estimate per address and window, IPv6 per /64,
+  100k entries, fail open when full, only kept when a rule uses it; listener scope only),
+  `ip.listeners` (the per-address limiter also counts when a rule needs it), `mount.listeners`,
+  `server.listeners`. Compared with `== != > >= < <=`.
+- **Actions:** `send "/mount"` (302 with `Location`, decisive) and `limit D` (non-decisive, shortest
+  wins, caps the stream session; HLS unaffected). Neither is allowed in `source { }`.
+- **Time:** `time.between(a, b)` (half-open, wraps midnight) and `day`, in a fixed `timezone ±HH:MM`
+  (UTC by default). No tz database: it would be a large dependency, and the main audience is on UTC.
+- Tests can set every new value; the clock defaults to Monday 12:00 local.
+- Measured: ~0.5 µs per decision for 20 rules (release build).
 
 ## Tests and tools
 

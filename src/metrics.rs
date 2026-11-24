@@ -22,6 +22,8 @@ pub struct Metrics {
     pub(crate) rules_evaluation_nanoseconds: AtomicU64,
     pub(crate) rules_listener_denied: AtomicU64,
     pub(crate) rules_listener_banned: AtomicU64,
+    pub(crate) rules_listener_sent: AtomicU64,
+    pub(crate) rules_listener_limited: AtomicU64,
     pub(crate) rules_source_denied: AtomicU64,
     pub(crate) rules_logged: AtomicU64,
     pub(crate) rules_list_fetches: AtomicU64,
@@ -279,6 +281,16 @@ impl Metrics {
                 "counter",
             ),
             (
+                "rules_listener_sent_total",
+                get(&self.rules_listener_sent),
+                "counter",
+            ),
+            (
+                "rules_listener_limited_total",
+                get(&self.rules_listener_limited),
+                "counter",
+            ),
+            (
                 "rules_source_denied_total",
                 get(&self.rules_source_denied),
                 "counter",
@@ -531,7 +543,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            77
+            79
         );
     }
 }

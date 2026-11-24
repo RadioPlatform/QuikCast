@@ -187,18 +187,45 @@ pub(crate) fn address_key(ip: IpAddr) -> IpAddr {
     }
 }
 impl IpLimiter {
+    /// Live listeners from this address across all mounts, when they are being counted.
+    pub(crate) fn held(&self, ip: IpAddr) -> usize {
+        let key = (Arc::from(""), address_key(ip));
+        self.counts
+            .lock()
+            .map_or(0, |counts| counts.get(&key).copied().unwrap_or(0))
+    }
     /// `global` and `mount` are limits where 0 means unlimited. `Ok(None)` means
     /// nothing is limited. `Err(())` means a limit is reached.
+    #[cfg(test)]
     pub(crate) fn acquire(
         self: &Arc<Self>,
         ip: IpAddr,
         global: usize,
         mount: Option<(&str, usize)>,
     ) -> Result<Option<IpPermit>, ()> {
+        self.acquire_tracked(ip, global, mount, false)
+    }
+    /// Like `acquire`; `track` also counts the address across all mounts with no
+    /// limit (for the rules file's `ip.listeners`), skipping it when the table is full.
+    pub(crate) fn acquire_tracked(
+        self: &Arc<Self>,
+        ip: IpAddr,
+        global: usize,
+        mount: Option<(&str, usize)>,
+        track: bool,
+    ) -> Result<Option<IpPermit>, ()> {
         let ip = address_key(ip);
         let mut wanted: Vec<((Arc<str>, IpAddr), usize)> = Vec::new();
         if global > 0 {
             wanted.push(((Arc::from(""), ip), global));
+        } else if track {
+            let key = (Arc::from(""), ip);
+            let room = self.counts.lock().is_ok_and(|counts| {
+                counts.contains_key(&key) || counts.len() < MAX_TRACKED_ADDRESSES
+            });
+            if room {
+                wanted.push((key, usize::MAX));
+            }
         }
         if let Some((path, limit)) = mount
             && limit > 0
