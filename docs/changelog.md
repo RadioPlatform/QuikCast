@@ -2,6 +2,25 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **A rules language for access control.** Point `[access] rules_file` at a file of named rules written in a small, code-like language, for logic the TOML lists cannot express, such as "block curl, but not from home" or "this stream only from Ghana". Rules run top to bottom and the first match decides. They run after the TOML `[access]` rules, which keep working as before, and a `source { }` section guards encoders before the password check. The file is compiled once when it loads, and a decision takes about half a microsecond. See [Write security rules](/guide/rules) and the [rules language reference](/reference/rules).
+
+  ```rust
+  let home = [GH, NG, KE]
+
+  datacenters:   deny   when asn in [AS16509, AS14061]
+  hotlink:       deny   when referer != "" && !referer.starts("https://myradio.com")
+  hammering:     ban 1h when ip.rate(1m) > 30
+  international: send "/international.mp3" when mount == "/radio.mp3" && country !in home
+  ```
+
+- **Rules can see more than the address.** Conditions read the IP, country and network (ASN), the player, `referer`, `host`, any header or query parameter, and whether the request is a stream, HLS or a playlist. They can also check how the visitor behaves (`ip.rate(1m)`, `ip.listeners`), how busy the server is (`mount.listeners`, `server.listeners`), and the time of day or weekday in a fixed `timezone`.
+- **Rules can do more than refuse.** Besides `allow` and `deny`: `ban 6h` bans the address and disconnects its listeners, `send "/mount"` redirects the listener to another stream, `limit 2h` ends the session after a set time, and `log` records a hit without acting, so you can try a rule on real traffic first.
+- **IP lists from files or URLs.** `load("lists/blocked.txt")` reads a list on every reload. `load("https://…", every: 1h)` downloads one in the background, never making a listener wait. It keeps the last good copy when a download fails or shrinks suspiciously (`max_drop`), only connects to public HTTPS addresses, and with `rules_cache_dir` survives restarts. Lists of up to a million entries are looked up in about 50 ns.
+- **Tests that guard your rules.** `test` blocks in the same file run at startup, with `--check` and on every reload. A failing test, like any error in the file, stops startup or makes a reload keep the previous rules. Errors give the file, line and column.
+- **See why a visitor was refused.** `quikcast --explain --ip … --ua … --mount …` prints every rule it reached and the decision. `GET /api/rules` shows hits for each rule and the state of each list, and new `rules_*` counters in `/metrics` count decisions, bans, redirects and list downloads. Listeners still only see a plain `403`.
+
 ## 0.3.3 (2026-11-19)
 
 - **The mount limit is configurable.** `limits.max_mounts` replaces the fixed cap of 64 static mounts. The default stays 64 and it accepts up to 1,024; raise `retained_audio_budget` along with it. Replicas follow the same setting. See [Limits](/reference/limits).
