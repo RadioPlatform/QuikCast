@@ -4,9 +4,9 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## 0.3.5 (2026-11-24)
 
-- **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It holds the same binary as the release download and runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Docker](/guide/installation#docker) and [Deploy on Dokploy](/guide/dokploy).
-- **Images are checked and signed.** Each image is smoke-tested and scanned for fixable vulnerabilities before it is published, and carries build provenance and an SBOM. Verify one with `gh attestation verify oci://ghcr.io/radioplatform/quikcast:0.3.5 --repo RadioPlatform/QuikCast`.
-- **`docker compose up` now pulls the published image.** To build from your checkout instead, add `-f docker-compose.build.yml`.
+- **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It holds the same binary as the release download and runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Run with Docker](/guide/docker) and [Deploy on Dokploy](/guide/dokploy).
+- **Images are tested and scanned.** Each image is smoke-tested and scanned for fixable vulnerabilities before it is published, and carries build provenance and an SBOM, which `docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5` lists.
+- **`docker compose up` now pulls the published image.**
 
 ## 0.3.4 (2026-11-24)
 

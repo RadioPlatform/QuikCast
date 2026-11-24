@@ -16,7 +16,7 @@ Quikcast is a standalone audio streaming server for internet radio and live broa
 
 ## Get started
 
-1. Install on Linux with `curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh`. It installs `quikcast` and the `qc` update helper into `/usr/local/bin` (see [Install](docs/guide/installation.md)). You can also run the [Docker image](docs/guide/installation.md#docker).
+1. Install on Linux with `curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh`. It installs `quikcast` and the `qc` update helper into `/usr/local/bin` (see [Install](docs/guide/installation.md)). You can also run the [Docker image](docs/guide/docker.md).
 2. Create a password file and a three-line `quikcast.toml`:
 
    ```toml

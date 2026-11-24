@@ -51,7 +51,7 @@ Logs go to the journal automatically: `journalctl -u quikcast -f`.
 
 ### Docker
 
-The repository's `docker-compose.yml` is a good starting point. In your own setup remember:
+See [Run with Docker](/guide/docker) for the full steps. The published image and the repository's `docker-compose.yml` are the best starting points. In your own setup remember:
 
 - `listen = "0.0.0.0:8000"` inside the container, and publish only port `8000`.
 - Mount your config at `/etc/quikcast/quikcast.toml` and secrets at `/etc/quikcast/secrets/`, read-only.

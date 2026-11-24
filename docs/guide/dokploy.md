@@ -1,6 +1,6 @@
 # Deploy on Dokploy
 
-[Dokploy](https://dokploy.com) is a self-hosted platform that runs Docker apps behind Traefik with automatic HTTPS. This guide deploys Quikcast on it with a domain, your own config and secrets, and a health check, in about 15 minutes (mostly the first build). You need a server with Dokploy, a domain pointing at it, and the Quikcast repository or image.
+[Dokploy](https://dokploy.com) is a self-hosted platform that runs Docker apps behind Traefik with automatic HTTPS. This guide deploys Quikcast on it with a domain, your own config and secrets, and a health check, in about 15 minutes. You need a server with Dokploy and a domain pointing at it.
 
 ## How the pieces fit
 
@@ -17,9 +17,7 @@ Traefik terminates HTTPS and forwards plain HTTP to port `8000`. The private adm
 ## 1. Create the application
 
 1. In Dokploy, open a **Project** and choose **Create Service → Application**.
-2. Under **Provider** pick how Dokploy gets the code:
-   - **GitHub / Git:** connect the Quikcast repository, pick the branch, and set **Build Type** to **Dockerfile** with path `./Dockerfile`. The first build compiles Rust and takes several minutes; later builds reuse the dependency cache.
-   - **Docker:** enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. This is the fastest route and avoids compiling on the server.
+2. Under **Provider** choose **Docker** and enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. Nothing is compiled on the server. The [Docker guide](/guide/docker) explains tags and updates.
 
 Do **not** deploy yet. It needs a config first.
 
@@ -163,4 +161,4 @@ All runtime state is in memory. Keep a copy of your config and secrets, which li
 
 ## Compose instead of an application
 
-Prefer **Compose**? Create a Compose service, paste the repository's `docker-compose.yml`, add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.
+Prefer **Compose**? Create a Compose service, paste the Compose file from the [Docker guide](/guide/docker#quick-start), add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.

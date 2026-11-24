@@ -329,7 +329,9 @@ jobs:
           build-args: |
             VERSION=${{ inputs.version }}
             REVISION=${{ github.sha }}
-          provenance: mode=max
+          # mode=min: the image is public but the source repository is not, and mode=max would
+          # publish the Dockerfile text, build arguments and workflow details inside the image.
+          provenance: mode=min
           sbom: true
       - name: Attest build provenance
         # GitHub attestations are not available to private repositories on this plan; the step

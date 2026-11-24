@@ -47,6 +47,7 @@ export default withMermaid(defineConfig({
           items: [
             { text: 'What is Quikcast?', link: '/guide/introduction' },
             { text: 'Install', link: '/guide/installation' },
+            { text: 'Run with Docker', link: '/guide/docker' },
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'Connect an encoder', link: '/guide/connect-encoder' },
           ],
