@@ -22,7 +22,9 @@ LABEL org.opencontainers.image.title="Quikcast" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
+# Upgrade first so Debian security fixes land even when the pinned base digest is older.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --no-create-home --shell /usr/sbin/nologin --user-group quikcast \
