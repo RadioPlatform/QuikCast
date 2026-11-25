@@ -2,7 +2,7 @@
 //! immutable apart from hit counters; evaluating it allocates nothing.
 use super::{
     lexer::Pos,
-    lists::{IpRange, RangeSet, Remote},
+    lists::{IpRange, ListData, ListKind, RangeSet, Remote},
     parser::{ActionAst, CmpOp, Expect, Expr, Item, Lit},
 };
 use crate::error::Error;
@@ -135,15 +135,36 @@ impl Field {
 
 #[derive(Clone)]
 pub(crate) enum ListRef {
-    Local(Arc<RangeSet>),
+    Local(Arc<ListData>),
     Remote(Arc<Remote>),
 }
 impl ListRef {
-    fn contains(&self, ip: IpAddr, remote_empty: bool) -> bool {
+    /// Run `f` on the list's current contents. A remote list that is empty in tests
+    /// (`remote_empty`) answers `empty`.
+    fn read<R>(&self, remote_empty: bool, empty: R, f: impl FnOnce(&ListData) -> R) -> R {
         match self {
-            Self::Local(set) => set.contains(ip),
-            Self::Remote(_) if remote_empty => false,
-            Self::Remote(remote) => remote.data.load().contains(ip),
+            Self::Local(data) => f(data),
+            Self::Remote(_) if remote_empty => empty,
+            Self::Remote(remote) => f(&remote.data.load()),
+        }
+    }
+    fn contains(&self, ip: IpAddr, remote_empty: bool) -> bool {
+        self.read(remote_empty, false, |data| data.has_ip(ip))
+    }
+}
+/// A set of strings for `in`, `has`, `starts` and `ends`: written in the rules file, or loaded.
+#[derive(Clone)]
+pub(crate) enum TextSet {
+    Inline(Box<[Box<str>]>),
+    List(ListRef),
+}
+impl TextSet {
+    fn any(&self, remote_empty: bool, mut test: impl FnMut(&str) -> bool) -> bool {
+        match self {
+            Self::Inline(items) => items.iter().any(|s| test(s)),
+            Self::List(list) => list.read(remote_empty, false, |data| {
+                data.text().iter().any(|s| test(s))
+            }),
         }
     }
 }
@@ -170,10 +191,10 @@ impl<T: PartialEq + Copy> CodeTest<T> {
 #[derive(Clone)]
 pub(crate) enum StrTest {
     Eq(Box<str>),
-    In(Box<[Box<str>]>),
-    Has(Box<[Box<str>]>),
-    Starts(Box<[Box<str>]>),
-    Ends(Box<[Box<str>]>),
+    In(TextSet),
+    Has(TextSet),
+    Starts(TextSet),
+    Ends(TextSet),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumOp {
@@ -193,6 +214,10 @@ pub(crate) enum Cond {
     Ip(IpTest),
     Country(CodeTest<[u8; 2]>),
     Asn(CodeTest<u32>),
+    /// `country in list` for a loaded list.
+    CountryList(ListRef),
+    /// `asn in list` for a loaded list.
+    AsnList(ListRef),
     Str(Text, StrTest),
     Num(Number, NumOp, u64),
     /// Local time of day in `[start, end)`, in minutes; wraps past midnight when `end < start`.
@@ -239,14 +264,21 @@ impl Cond {
             Self::Ip(IpTest::Set(list)) => list.contains(request.visit.ip, request.remote_empty),
             Self::Country(test) => test.eval(request.country()?),
             Self::Asn(test) => test.eval(request.asn()?),
+            Self::CountryList(list) => request.country()?.is_some_and(|code| {
+                list.read(request.remote_empty, false, |data| data.has_country(code))
+            }),
+            Self::AsnList(list) => request.asn()?.is_some_and(|number| {
+                list.read(request.remote_empty, false, |data| data.has_asn(number))
+            }),
             Self::Str(text, test) => {
                 let value = request.text(text);
+                let empty = request.remote_empty;
                 match test {
                     StrTest::Eq(want) => value == &**want,
-                    StrTest::In(set) => set.iter().any(|s| value == &**s),
-                    StrTest::Has(set) => set.iter().any(|s| value.contains(&**s)),
-                    StrTest::Starts(set) => set.iter().any(|s| value.starts_with(&**s)),
-                    StrTest::Ends(set) => set.iter().any(|s| value.ends_with(&**s)),
+                    StrTest::In(set) => set.any(empty, |s| value == s),
+                    StrTest::Has(set) => set.any(empty, |s| value.contains(s)),
+                    StrTest::Starts(set) => set.any(empty, |s| value.starts_with(s)),
+                    StrTest::Ends(set) => set.any(empty, |s| value.ends_with(s)),
                 }
             }
             Self::Num(number, op, want) => {
@@ -684,6 +716,9 @@ enum Val {
     Asn(u32),
     Unknown,
     IpSet(ListRef),
+    AsnList(ListRef),
+    CountryList(ListRef),
+    TextList(ListRef),
     Countries(Vec<[u8; 2]>),
     Asns(Vec<u32>),
     Strs(Vec<String>),
@@ -702,6 +737,9 @@ impl Val {
             Self::Asn(_) => "an ASN".into(),
             Self::Unknown => "`unknown`".into(),
             Self::IpSet(_) => "an IP list".into(),
+            Self::AsnList(_) => "an ASN list".into(),
+            Self::CountryList(_) => "a country list".into(),
+            Self::TextList(_) => "a text list".into(),
             Self::Countries(_) => "a list of countries".into(),
             Self::Asns(_) => "a list of ASNs".into(),
             Self::Strs(_) => "a list of strings".into(),
@@ -906,7 +944,9 @@ impl Compiler<'_> {
                     };
                     ranges.push(*range);
                 }
-                Ok(Val::IpSet(ListRef::Local(Arc::new(RangeSet::new(&ranges)))))
+                Ok(Val::IpSet(ListRef::Local(Arc::new(ListData::Ip(
+                    RangeSet::new(&ranges),
+                )))))
             }
             Lit::Country(_) => {
                 let mut codes = Vec::new();
@@ -961,12 +1001,26 @@ impl Compiler<'_> {
         if source.starts_with("http://") {
             return Err((pos, "lists from URLs must use https://".into()));
         }
+        let mut kind = ListKind::Ip;
+        for (option, lit, at) in options {
+            if option == "as" {
+                let Lit::Str(word) = lit else {
+                    return Err((*at, "`as` takes a name in quotes, such as \"asn\"".into()));
+                };
+                kind = ListKind::parse(word).ok_or((
+                    *at,
+                    format!(
+                        "unknown list type {word:?}; use \"ip\", \"asn\", \"country\" or \"text\""
+                    ),
+                ))?;
+            }
+        }
         if !source.starts_with("https://") {
-            if let Some((option, _, at)) = options.first() {
+            if let Some((option, _, at)) = options.iter().find(|(option, _, _)| option != "as") {
                 return Err((*at, format!("`{option}` only applies to lists from URLs")));
             }
-            let path = self.base.join(source);
-            let set = super::lists::read_file(&path).map_err(|e| (pos, e.to_string()))?;
+            let path = confine(self.base, source).map_err(|message| (pos, message))?;
+            let set = super::lists::read_file(&path, kind).map_err(|e| (pos, e.to_string()))?;
             let entries = set.len();
             self.lists.push(ListInfo {
                 name: name.into(),
@@ -974,7 +1028,7 @@ impl Compiler<'_> {
                 remote: None,
                 local_entries: entries,
             });
-            return Ok(Val::IpSet(ListRef::Local(Arc::new(set))));
+            return Ok(typed_list(kind, ListRef::Local(Arc::new(set))));
         }
         if self.remote_count >= MAX_REMOTE_LISTS {
             return Err((
@@ -990,6 +1044,7 @@ impl Compiler<'_> {
         let mut token = None;
         for (option, lit, at) in options {
             match (option.as_str(), lit) {
+                ("as", _) => {}
                 ("every", Lit::Dur(seconds)) => {
                     if !(300..=7 * 86_400).contains(seconds) {
                         return Err((*at, "`every` must be between 5m and 7d".into()));
@@ -1024,13 +1079,13 @@ impl Compiler<'_> {
                 _ => {
                     return Err((
                         *at,
-                        format!("unknown option `{option}`; use every, token_file or max_drop"),
+                        format!("unknown option `{option}`; use as, every, token_file or max_drop"),
                     ));
                 }
             }
         }
         let every = Duration::from_secs(every);
-        let key = Remote::key(source, every, max_drop, token.as_deref());
+        let key = Remote::key(source, kind, every, max_drop, token.as_deref());
         let reused = self.old.and_then(|old| {
             old.lists
                 .iter()
@@ -1041,7 +1096,7 @@ impl Compiler<'_> {
         let remote = match reused {
             Some(remote) => remote,
             None => Arc::new(
-                Remote::new(source.into(), every, max_drop, token, self.cache_dir)
+                Remote::new(source.into(), kind, every, max_drop, token, self.cache_dir)
                     .map_err(|e| (pos, e.to_string()))?,
             ),
         };
@@ -1052,7 +1107,39 @@ impl Compiler<'_> {
             remote: Some(remote.clone()),
             local_entries: 0,
         });
-        Ok(Val::IpSet(ListRef::Remote(remote)))
+        Ok(typed_list(kind, ListRef::Remote(remote)))
+    }
+}
+
+/// Resolve a `load()` path and require it to stay inside the rules file's folder. The real
+/// path is checked, so `..`, absolute paths elsewhere and symlinks that leave the folder
+/// are all refused.
+fn confine(base: &Path, source: &str) -> Result<PathBuf, String> {
+    let base = if base.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        base
+    };
+    let root = std::fs::canonicalize(base)
+        .map_err(|e| format!("load: cannot resolve the rules file's folder: {e}"))?;
+    let wanted = base.join(source);
+    let real = std::fs::canonicalize(&wanted)
+        .map_err(|e| format!("load: failed to read {}: {e}", wanted.display()))?;
+    if !real.starts_with(&root) {
+        return Err(format!(
+            "load: {source:?} is outside the rules file's folder ({}); keep lists next to the rules file or in a sub-folder",
+            root.display()
+        ));
+    }
+    Ok(real)
+}
+
+fn typed_list(kind: ListKind, list: ListRef) -> Val {
+    match kind {
+        ListKind::Ip => Val::IpSet(list),
+        ListKind::Asn => Val::AsnList(list),
+        ListKind::Country => Val::CountryList(list),
+        ListKind::Text => Val::TextList(list),
     }
 }
 
@@ -1136,6 +1223,7 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
         (Field::Country, true, Val::Countries(codes)) => {
             Cond::Country(CodeTest::In(codes.into_boxed_slice()))
         }
+        (Field::Country, true, Val::CountryList(list)) => Cond::CountryList(list),
         (Field::Country, true, Val::Country(code)) => Cond::Country(CodeTest::Eq(code)),
         (Field::Country, _, _) => {
             return wrong("write a country code such as GH, a list of them, or `unknown`");
@@ -1145,6 +1233,7 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
         (Field::Asn, true, Val::Asns(numbers)) => {
             Cond::Asn(CodeTest::In(numbers.into_boxed_slice()))
         }
+        (Field::Asn, true, Val::AsnList(list)) => Cond::AsnList(list),
         (Field::Asn, true, Val::Asn(number)) => Cond::Asn(CodeTest::Eq(number)),
         (Field::Asn, _, _) => {
             return wrong("write an ASN such as AS16509, a list of them, or `unknown`");
@@ -1160,8 +1249,16 @@ fn compare(left: Val, op: CmpOp, right: Val, pos: Pos) -> Result<Cond, CompileEr
             check_values(&values)?;
             Cond::Str(
                 text,
-                StrTest::In(values.into_iter().map(String::into_boxed_str).collect()),
+                StrTest::In(TextSet::Inline(
+                    values.into_iter().map(String::into_boxed_str).collect(),
+                )),
             )
+        }
+        (Field::Text(text), true, Val::TextList(list)) => {
+            if matches!(text, Text::Kind | Text::Day) {
+                return wrong("a loaded list cannot be used with `kind` or `day`");
+            }
+            Cond::Str(text, StrTest::In(TextSet::List(list)))
         }
         (Field::Text(_), _, _) => {
             return wrong(if membership {
@@ -1217,12 +1314,15 @@ fn call(target: Val, method: &str, args: Vec<Val>, pos: Pos) -> Result<Cond, Com
     let (Some(arg), None) = (args.next(), args.next()) else {
         return Err((pos, format!("`.{method}()` takes one argument")));
     };
-    let texts: Box<[Box<str>]> = match arg {
-        Val::Str(text) => Box::new([match_text(text, pos)?]),
-        Val::Strs(texts) => texts
-            .into_iter()
-            .map(|t| match_text(t, pos))
-            .collect::<Result<_, _>>()?,
+    let texts = match arg {
+        Val::Str(text) => TextSet::Inline(Box::new([match_text(text, pos)?])),
+        Val::Strs(texts) => TextSet::Inline(
+            texts
+                .into_iter()
+                .map(|t| match_text(t, pos))
+                .collect::<Result<_, _>>()?,
+        ),
+        Val::TextList(list) => TextSet::List(list),
         other => {
             return Err((
                 pos,
@@ -2308,6 +2408,213 @@ test allow { ip: 41.1.1.1, mount: "/weekday.mp3", day: "fri" }
             .unwrap_or_default();
         assert!(message.contains("bad.txt:1: invalid IP/CIDR"), "{message}");
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn asn_country_and_text_lists_load_from_files() -> TestResult {
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let dir = std::env::temp_dir().join(format!("quikcast-rules-{}", u64::from_le_bytes(id)));
+        std::fs::create_dir_all(dir.join("lists"))?;
+        std::fs::write(
+            dir.join("lists/asns.txt"),
+            "# hosting\nAS16509\n14061 ; DO\nas64500\n",
+        )?;
+        std::fs::write(dir.join("lists/home.txt"), "gh\nNG\nke # Kenya\n")?;
+        std::fs::write(
+            dir.join("lists/uas.txt"),
+            "# bots\npython-requests\nMozilla/5.0 (X11; Linux)\n",
+        )?;
+        let path = dir.join("security.qc");
+        let p = Program::compile(
+            r#"
+let hosting = load("lists/asns.txt", as: "asn")
+let home    = load("lists/home.txt", as: "country")
+let bots    = load("lists/uas.txt", as: "text")
+
+datacenters: deny when asn in hosting
+abroad:      deny when country !in home
+bot:         deny when ua.has(bots)
+exact:       deny when ua in bots
+"#,
+            &path,
+            None,
+            None,
+        )?;
+        let entries: Vec<usize> = p.lists.iter().map(|l| l.local_entries).collect();
+        assert_eq!(entries, [3, 3, 2]);
+        assert_eq!(decide(&p, "3.1.1.1", "VLC", "/r")?, "deny by datacenters");
+        assert_eq!(decide(&p, "41.1.1.1", "VLC", "/r")?, "allow (default)");
+        assert_eq!(
+            decide(&p, "41.1.1.1", "python-requests/2.31", "/r")?,
+            "deny by bot"
+        );
+        assert_eq!(
+            decide(&p, "41.1.1.1", "Mozilla/5.0 (X11; Linux) Gecko", "/r")?,
+            "deny by bot"
+        );
+        assert_eq!(decide(&p, "10.1.1.1", "VLC", "/r")?, "deny by abroad");
+        let exact = Program::compile(
+            "let bots = load(\"lists/uas.txt\", as: \"text\")\nexact: deny when ua in bots\n",
+            &path,
+            None,
+            None,
+        )?;
+        assert_eq!(
+            decide(&exact, "41.1.1.1", "python-requests", "/r")?,
+            "deny by exact"
+        );
+        assert_eq!(
+            decide(&exact, "41.1.1.1", "python-requests/2", "/r")?,
+            "allow (default)"
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn load_paths_cannot_leave_the_rules_folder() -> TestResult {
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let root = std::env::temp_dir().join(format!("quikcast-rules-{}", u64::from_le_bytes(id)));
+        let dir = root.join("etc");
+        std::fs::create_dir_all(dir.join("lists/nested"))?;
+        std::fs::write(root.join("outside.txt"), "203.0.113.0/24\n")?;
+        std::fs::write(dir.join("lists/nested/ok.txt"), "203.0.113.0/24\n")?;
+        let path = dir.join("security.qc");
+        let compile = |text: &str| {
+            Program::compile(text, &path, None, None)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        // Sub-folders, `./`, harmless `..` that stays inside, and absolute paths inside are fine.
+        compile("let a = load(\"lists/nested/ok.txt\")")?;
+        compile("let a = load(\"./lists/../lists/nested/ok.txt\")")?;
+        let inside = dir.join("lists/nested/ok.txt");
+        compile(&format!("let a = load({:?})", inside.display().to_string()))?;
+        // Leaving the folder is refused, however it is spelled.
+        let outside = root.join("outside.txt");
+        for source in [
+            "../outside.txt".to_owned(),
+            "lists/../../outside.txt".to_owned(),
+            outside.display().to_string(),
+        ] {
+            let message = compile(&format!("let a = load({source:?})"))
+                .err()
+                .unwrap_or_default();
+            assert!(
+                message.contains("outside the rules file's folder"),
+                "{source}: {message}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, dir.join("lists/link.txt"))?;
+            let message = compile("let a = load(\"lists/link.txt\")")
+                .err()
+                .unwrap_or_default();
+            assert!(
+                message.contains("outside the rules file's folder"),
+                "{message}"
+            );
+        }
+        let message = compile("let a = load(\"lists/missing.txt\")")
+            .err()
+            .unwrap_or_default();
+        assert!(message.contains("failed to read"), "{message}");
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn typed_lists_report_mistakes() -> TestResult {
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let dir = std::env::temp_dir().join(format!("quikcast-rules-{}", u64::from_le_bytes(id)));
+        std::fs::create_dir_all(dir.join("lists"))?;
+        std::fs::write(dir.join("lists/asns.txt"), "AS16509\nnope\n")?;
+        let path = dir.join("security.qc");
+        let fails = |text: &str| {
+            Program::compile(text, &path, None, None)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        };
+        let message = fails("let a = load(\"lists/asns.txt\", as: \"asn\")");
+        assert!(message.contains("asns.txt:2: invalid ASN"), "{message}");
+        // The same file read as IPs is wrong too, and says so.
+        let message = fails("let a = load(\"lists/asns.txt\")");
+        assert!(message.contains("asns.txt:1: invalid IP/CIDR"), "{message}");
+        let message = fails("let a = load(\"lists/asns.txt\", as: \"bogus\")");
+        assert!(message.contains("unknown list type"), "{message}");
+        let message = fails("let a = load(\"lists/asns.txt\", as: 5)");
+        assert!(message.contains("`as` takes a name in quotes"), "{message}");
+        let message = fails("let a = load(\"lists/asns.txt\", as: \"asn\", every: 1h)");
+        assert!(
+            message.contains("`every` only applies to lists from URLs"),
+            "{message}"
+        );
+        std::fs::write(dir.join("lists/asns.txt"), "AS16509\n")?;
+        // A list compares only with its own field.
+        let message =
+            fails("let a = load(\"lists/asns.txt\", as: \"asn\")\nwrong: deny when country in a\n");
+        assert!(
+            message.contains("country is compared with an ASN list"),
+            "{message}"
+        );
+        let message =
+            fails("let a = load(\"lists/asns.txt\", as: \"asn\")\nwrong: deny when ua.has(a)\n");
+        assert!(
+            message.contains("takes a string or a list of strings, not an ASN list"),
+            "{message}"
+        );
+        let message =
+            fails("let a = load(\"lists/asns.txt\", as: \"text\")\nwrong: deny when kind in a\n");
+        assert!(
+            message.contains("cannot be used with `kind` or `day`"),
+            "{message}"
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn remote_typed_lists_fill_in_after_download() -> TestResult {
+        let text = "let feed = load(\"https://lists.example/asns.txt\", as: \"asn\", every: 1h)\nblock: deny when asn in feed\ntest allow { ip: 3.1.1.1, mount: \"/\" }\n";
+        let p = program(text)?;
+        // Lists from URLs are empty in tests, so the rule matches nothing yet.
+        p.run_tests(&FakeGeo)?;
+        assert_eq!(decide(&p, "3.1.1.1", "VLC", "/r")?, "allow (default)");
+        let Some(remote) = &p.lists[0].remote else {
+            return Err("remote list missing".into());
+        };
+        let now = std::time::Instant::now();
+        assert!(remote.claim(now));
+        remote.apply(
+            super::super::lists::Download::Body {
+                bytes: bytes::Bytes::from_static(b"AS16509\n"),
+                etag: None,
+                last_modified: None,
+            },
+            now,
+        );
+        assert_eq!(decide(&p, "3.1.1.1", "VLC", "/r")?, "deny by block");
+        assert_eq!(decide(&p, "41.1.1.1", "VLC", "/r")?, "allow (default)");
+        // The same URL read as another kind is a different list.
+        let other = Program::compile(
+            &text.replace("\"asn\"", "\"text\""),
+            Path::new("/etc/quikcast/security.qc"),
+            None,
+            Some(&p),
+        );
+        assert!(other.is_err(), "asn rule on a text list must not compile");
+        let same_kind =
+            Program::compile(text, Path::new("/etc/quikcast/security.qc"), None, Some(&p))?;
+        let Some(again) = &same_kind.lists[0].remote else {
+            return Err("remote list missing".into());
+        };
+        assert!(Arc::ptr_eq(remote, again));
         Ok(())
     }
 

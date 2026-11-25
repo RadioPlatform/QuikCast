@@ -122,6 +122,9 @@ let home     = [GH, NG, KE]                       // a list of countries: use wi
 let members  = "/members.mp3"                     // a single value: use with `mount == members`
 let bot      = ua.has(["python-requests", "Go-http-client"]) || ua.starts("curl/")   // a condition: use as `deny when bot`
 let blocked  = load("lists/blocked.txt")          // an IP list from a file: use with `ip in blocked`
+let hosting  = load("lists/asns.txt", as: "asn")      // an ASN list: use with `asn in hosting`
+let allowed  = load("lists/countries.txt", as: "country")   // a country list: use with `country in allowed`
+let bad_ua   = load("lists/agents.txt", as: "text")   // a text list: use with `ua.has(bad_ua)`
 ```
 
 Names start with a lowercase letter or `_`, then letters, digits or `_`. A name must be defined before it is used, cannot be defined twice, and cannot be a field name or keyword. A `let` holding a condition can be used wherever a condition can: `block_bots: deny when bot`. A name cannot also be used as a rule's label.
@@ -237,7 +240,34 @@ let blocked = load("lists/blocked.txt")
 block_listed: deny when ip in blocked   // refuse anyone on the list
 ```
 
-A path is relative to the rules file. The file is read at startup and on every reload. One IP address or range per line; blank lines are ignored, and anything after `#` or `;` is a comment. Any other line is an error that names the file and line. At most 1,000,000 entries and 16 MiB.
+A path is relative to the rules file and must stay inside the rules file's folder: sub-folders such as `lists/blocked.txt` are fine, but `../blocked.txt`, an absolute path elsewhere, or a symlink that leads out of the folder is refused when the file loads. The file is read at startup and on every reload. One IP address or range per line; blank lines are ignored, and anything after `#` or `;` is a comment. Any other line is an error that names the file and line. At most 1,000,000 entries and 16 MiB.
+
+## List types
+
+`load()` reads IP addresses unless you say otherwise. Add `as:` to load another kind of list, from a file or from a URL:
+
+```rust
+let hosting = load("lists/asns.txt",      as: "asn")       // networks
+let allowed = load("lists/countries.txt", as: "country")   // countries
+let bad_ua  = load("lists/agents.txt",    as: "text")      // pieces of a User-Agent (or any text)
+
+datacenters: deny when asn in hosting
+abroad:      deny when country !in allowed
+bots:        deny when ua.has(bad_ua)
+```
+
+| `as:` | One entry per line | Use it with |
+|---|---|---|
+| `"ip"` (default) | `203.0.113.7` or `203.0.113.0/24` | `ip in list` |
+| `"asn"` | `AS16509` or `16509` | `asn in list` |
+| `"country"` | `GH` (any case) | `country in list` |
+| `"text"` | The whole line, as written | `ua.has(list)`, `ua.starts(list)`, `ua.ends(list)`, `ua in list`, and the same on `mount`, `referer`, `host`, `header(...)` and `query(...)` |
+
+- **Comments.** In IP, ASN and country files, anything after `#` or `;` is ignored, as is a blank line. In **text** files, only a line that **starts** with `#` is a comment, because user agents contain `;`. Spaces at the ends of a text line are trimmed.
+- **Strict.** A line that is not valid for the type is an error naming the file and line. Country codes must be real ISO 3166-1 codes. Duplicates are removed.
+- **Limits.** ASN and country lists hold up to 1,000,000 entries like IP lists. Text lists hold up to **10,000** entries of at most 256 bytes each, because every entry is compared with the visitor on each check.
+- **A list only fits its own field.** `ip in hosting` or `ua.has(hosting)` is an error when the file loads, with a message saying what the list holds. A text list cannot be used with `kind` or `day`.
+- **The same behaviour as IP lists** for everything else: [lists from URLs](#lists-from-urls) with `every`, `token_file`, `max_drop` and caching, reload handling, and an empty list matching nothing.
 
 ## Lists from URLs
 
@@ -255,6 +285,7 @@ block_feed: deny when ip in feed   // refuse anyone on the downloaded blocklist
 
 | Option | Default | Meaning |
 |---|---|---|
+| `as` | `"ip"` | What the list holds: `"ip"`, `"asn"`, `"country"` or `"text"`. See [List types](#list-types). |
 | `every` | `1h` | How often to check for a new version, `5m` to `7d`. Each check is spread by up to ±10 %. |
 | `token_file` | none | A file holding a token, sent as `Authorization: Bearer <token>`. Never sent to a different host after a redirect. |
 | `max_drop` | `50` | Refuse a new version that has more than this percentage fewer entries than the current one. `100` turns the guard off. |
@@ -269,7 +300,7 @@ How a remote list behaves:
 - **It survives restarts** when [`rules_cache_dir`](/reference/configuration#rules-cache-dir) is set: the last good copy is saved there and used immediately at startup. Without it, the list starts empty and fills a few seconds after startup.
 - **It carries over on reload.** A list with the same URL and options keeps its data.
 
-**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true. A blocklist therefore lets traffic through until it loads, and `deny when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
+**An empty or not-yet-loaded list matches nothing.** `ip in list` is false and `ip !in list` is true, and the same goes for ASN, country and text lists. A blocklist therefore lets traffic through until it loads, and `deny when ip !in partners` refuses everyone until it loads. Write rules with that in mind.
 
 ## Encoder rules
 
@@ -349,6 +380,7 @@ Tests run at startup, with `--check`, and on every reload. If one fails, Quikcas
 | Lists loaded with `load` | 64, of which 32 from URLs |
 | Different `ip.rate()` windows | 8 |
 | Entries per list | 1,000,000 |
+| Entries per text list | 10,000 |
 
 Anything over a limit is an error when the file loads.
 
@@ -370,4 +402,4 @@ security.qc:3:26: country is compared with a string; write a country code such a
 
 ## Performance
 
-The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. Counters such as `ip.rate` and `ip.listeners` are only kept when a rule uses them. An IP lookup in a list of any size takes about 50 ns. Without `rules_file`, none of this runs.
+The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. Counters such as `ip.rate` and `ip.listeners` are only kept when a rule uses them. An IP lookup in a list of any size takes about 50 ns, and ASN and country lists are looked up the same way. Text lists are compared entry by entry, so keep them to a few thousand lines. Without `rules_file`, none of this runs.

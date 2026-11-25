@@ -101,6 +101,187 @@ impl RangeSet {
     }
 }
 
+/// What a list holds. IP lists are the default; `as:` in `load()` picks the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListKind {
+    Ip,
+    Asn,
+    Country,
+    Text,
+}
+/// Text lists are checked entry by entry on every request, so they stay small.
+pub(crate) const MAX_TEXT_ENTRIES: usize = 10_000;
+/// The longest text entry, as for the inline `ua.has([...])` strings.
+pub(crate) const MAX_TEXT_BYTES: usize = 256;
+impl ListKind {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "ip" => Self::Ip,
+            "asn" => Self::Asn,
+            "country" => Self::Country,
+            "text" => Self::Text,
+            _ => return None,
+        })
+    }
+    fn max_entries(self) -> usize {
+        match self {
+            Self::Text => MAX_TEXT_ENTRIES,
+            _ => MAX_LIST_ENTRIES,
+        }
+    }
+}
+
+/// The contents of a loaded list. ASNs and countries are sorted for binary search.
+#[derive(Debug)]
+pub(crate) enum ListData {
+    Ip(RangeSet),
+    Asn(Box<[u32]>),
+    Country(Box<[[u8; 2]]>),
+    Text(Box<[Box<str>]>),
+}
+impl ListData {
+    pub(crate) fn empty(kind: ListKind) -> Self {
+        match kind {
+            ListKind::Ip => Self::Ip(RangeSet::default()),
+            ListKind::Asn => Self::Asn(Box::default()),
+            ListKind::Country => Self::Country(Box::default()),
+            ListKind::Text => Self::Text(Box::default()),
+        }
+    }
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Ip(set) => set.len(),
+            Self::Asn(items) => items.len(),
+            Self::Country(items) => items.len(),
+            Self::Text(items) => items.len(),
+        }
+    }
+    pub(crate) fn has_ip(&self, ip: IpAddr) -> bool {
+        matches!(self, Self::Ip(set) if set.contains(ip))
+    }
+    pub(crate) fn has_asn(&self, asn: u32) -> bool {
+        matches!(self, Self::Asn(items) if items.binary_search(&asn).is_ok())
+    }
+    pub(crate) fn has_country(&self, code: [u8; 2]) -> bool {
+        matches!(self, Self::Country(items) if items.binary_search(&code).is_ok())
+    }
+    pub(crate) fn text(&self) -> &[Box<str>] {
+        match self {
+            Self::Text(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// Parse a list of the given kind. IP lists are described on [`parse_list`]. ASN and
+/// country lists take one value per line (`AS16509` or `16509`, `GH`), with `#` and `;`
+/// comments. Text lists take the whole line as one entry and only `#` at the start of a
+/// line is a comment, because user agents contain `;`.
+pub(crate) fn parse_typed(text: &str, origin: &str, kind: ListKind) -> Result<ListData, Error> {
+    if kind == ListKind::Ip {
+        return Ok(ListData::Ip(RangeSet::new(&parse_list(text, origin)?)));
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let max = kind.max_entries();
+    let error = |line: usize, message: String| {
+        Error::AccessConfiguration(format!("{origin}:{line}: {message}"))
+    };
+    let too_many = || Error::AccessConfiguration(format!("{origin}: more than {max} entries"));
+    let first_word = |raw: &str| {
+        raw.split(['#', ';'])
+            .next()
+            .and_then(|line| line.split_ascii_whitespace().next())
+            .map(str::to_owned)
+    };
+    match kind {
+        ListKind::Ip => unreachable!("handled above"),
+        ListKind::Asn => {
+            let mut items = Vec::new();
+            for (index, raw) in text.lines().enumerate() {
+                let Some(word) = first_word(raw) else {
+                    continue;
+                };
+                let digits = word
+                    .strip_prefix("AS")
+                    .or_else(|| word.strip_prefix("as"))
+                    .unwrap_or(&word);
+                let number = (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| digits.parse::<u32>().ok())
+                    .flatten()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| {
+                        error(
+                            index + 1,
+                            format!("invalid ASN {:?}; write AS16509 or 16509", truncate(&word)),
+                        )
+                    })?;
+                if items.len() >= max {
+                    return Err(too_many());
+                }
+                items.push(number);
+            }
+            items.sort_unstable();
+            items.dedup();
+            Ok(ListData::Asn(items.into_boxed_slice()))
+        }
+        ListKind::Country => {
+            let mut items = Vec::new();
+            // Each distinct code is checked once, so a feed of a million repeated lines
+            // costs one table lookup per line, not a scan of every country code.
+            let mut seen = [false; 26 * 26];
+            for (index, raw) in text.lines().enumerate() {
+                let Some(word) = first_word(raw) else {
+                    continue;
+                };
+                let invalid = || {
+                    error(
+                        index + 1,
+                        format!(
+                            "invalid country code {:?}; write two letters such as GH",
+                            truncate(&word)
+                        ),
+                    )
+                };
+                let upper = word.to_ascii_uppercase();
+                let [a @ b'A'..=b'Z', b @ b'A'..=b'Z'] = *upper.as_bytes() else {
+                    return Err(invalid());
+                };
+                let slot = usize::from(a - b'A') * 26 + usize::from(b - b'A');
+                if seen[slot] {
+                    continue;
+                }
+                crate::access::country_code(&upper).ok_or_else(invalid)?;
+                seen[slot] = true;
+                items.push([a, b]);
+            }
+            items.sort_unstable();
+            Ok(ListData::Country(items.into_boxed_slice()))
+        }
+        ListKind::Text => {
+            let mut items: Vec<Box<str>> = Vec::new();
+            for (index, raw) in text.lines().enumerate() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if line.len() > MAX_TEXT_BYTES {
+                    return Err(error(
+                        index + 1,
+                        format!("a text entry is at most {MAX_TEXT_BYTES} bytes"),
+                    ));
+                }
+                if items.len() >= max {
+                    return Err(too_many());
+                }
+                items.push(line.into());
+            }
+            items.sort_unstable();
+            items.dedup();
+            Ok(ListData::Text(items.into_boxed_slice()))
+        }
+    }
+}
+
 /// Parse list text strictly: one address or CIDR per line, `#` and `;` start comments,
 /// and only the first word of a line counts (so `1.2.3.0/24 ; SBL123` is accepted).
 pub(crate) fn parse_list(text: &str, origin: &str) -> Result<Vec<IpRange>, Error> {
@@ -133,7 +314,7 @@ fn truncate(word: &str) -> &str {
         None => word,
     }
 }
-fn decode(bytes: &[u8], origin: &str) -> Result<RangeSet, Error> {
+fn decode(bytes: &[u8], origin: &str, kind: ListKind) -> Result<ListData, Error> {
     if bytes.len() > MAX_LIST_BYTES {
         return Err(Error::AccessConfiguration(format!(
             "{origin}: larger than {MAX_LIST_BYTES} bytes"
@@ -141,12 +322,12 @@ fn decode(bytes: &[u8], origin: &str) -> Result<RangeSet, Error> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::AccessConfiguration(format!("{origin}: not valid UTF-8")))?;
-    Ok(RangeSet::new(&parse_list(text, origin)?))
+    parse_typed(text, origin, kind)
 }
-pub(crate) fn read_file(path: &Path) -> Result<RangeSet, Error> {
+pub(crate) fn read_file(path: &Path, kind: ListKind) -> Result<ListData, Error> {
     let origin = path.display().to_string();
     let bytes = crate::secrets::read(path, "load", MAX_LIST_BYTES)?;
-    decode(&bytes, &origin)
+    decode(&bytes, &origin, kind)
 }
 
 /// What a download produced, before it is applied to a [`Remote`].
@@ -184,8 +365,9 @@ pub(crate) struct Remote {
     pub(crate) max_drop: u8,
     token: Option<http::HeaderValue>,
     pub(crate) key: [u8; 32],
+    pub(crate) kind: ListKind,
     cache: Option<PathBuf>,
-    pub(crate) data: ArcSwap<RangeSet>,
+    pub(crate) data: ArcSwap<ListData>,
     state: Mutex<RemoteState>,
 }
 #[derive(serde::Serialize)]
@@ -197,10 +379,16 @@ pub(crate) struct RemoteInfo {
     pub last_error: Option<String>,
 }
 impl Remote {
-    pub(crate) fn key(url: &str, every: Duration, max_drop: u8, token: Option<&[u8]>) -> [u8; 32] {
+    pub(crate) fn key(
+        url: &str,
+        kind: ListKind,
+        every: Duration,
+        max_drop: u8,
+        token: Option<&[u8]>,
+    ) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(url.as_bytes());
-        hash.update([0]);
+        hash.update([0, kind as u8]);
         hash.update(every.as_secs().to_le_bytes());
         hash.update([max_drop]);
         if let Some(token) = token {
@@ -211,12 +399,13 @@ impl Remote {
     }
     pub(crate) fn new(
         url: String,
+        kind: ListKind,
         every: Duration,
         max_drop: u8,
         token: Option<Vec<u8>>,
         cache_dir: Option<&Path>,
     ) -> Result<Self, Error> {
-        let key = Self::key(&url, every, max_drop, token.as_deref());
+        let key = Self::key(&url, kind, every, max_drop, token.as_deref());
         let token = token
             .map(|t| {
                 let mut value = http::HeaderValue::from_bytes(&[b"Bearer ", t.as_slice()].concat())
@@ -227,17 +416,25 @@ impl Remote {
             .transpose()?;
         let cache = cache_dir.map(|dir| {
             let name: [u8; 32] = Sha256::digest(url.as_bytes()).into();
-            dir.join(format!("list-{}.txt", hex(&name[..12])))
+            // IP lists keep their original file name; other kinds get a suffix so the same
+            // URL used two ways never shares a cache file.
+            let suffix = match kind {
+                ListKind::Ip => "",
+                ListKind::Asn => "-asn",
+                ListKind::Country => "-country",
+                ListKind::Text => "-text",
+            };
+            dir.join(format!("list-{}{suffix}.txt", hex(&name[..12])))
         });
         let (data, loaded_at) = match cache.as_deref().filter(|p| p.exists()) {
-            Some(path) => match read_file(path) {
+            Some(path) => match read_file(path, kind) {
                 Ok(set) => (set, Some(crate::management::unix_ms())),
                 Err(error) => {
                     tracing::warn!(list = %redact(&url), %error, "ignoring unreadable cached list");
-                    (RangeSet::default(), None)
+                    (ListData::empty(kind), None)
                 }
             },
-            None => (RangeSet::default(), None),
+            None => (ListData::empty(kind), None),
         };
         Ok(Self {
             url,
@@ -245,6 +442,7 @@ impl Remote {
             max_drop,
             token,
             key,
+            kind,
             cache,
             data: ArcSwap::from_pointee(data),
             state: Mutex::new(RemoteState {
@@ -295,7 +493,7 @@ impl Remote {
                 bytes,
                 etag,
                 last_modified,
-            } => match decode(&bytes, "download") {
+            } => match decode(&bytes, "download", self.kind) {
                 Err(error) => (Applied::Failed, Some(error.to_string())),
                 Ok(set) => {
                     let old = self.data.load().len();
@@ -512,6 +710,149 @@ mod tests {
     }
 
     #[test]
+    fn asn_lists_accept_both_spellings_and_dedupe() -> TestResult {
+        let data = parse_typed(
+            "\u{feff}# hosting\nAS16509\n14061 ; DigitalOcean\nas64500\n16509\n\n",
+            "t",
+            ListKind::Asn,
+        )?;
+        assert_eq!(data.len(), 3);
+        assert!(data.has_asn(16509) && data.has_asn(14061) && data.has_asn(64500));
+        assert!(!data.has_asn(1) && !data.has_ip("1.2.3.4".parse()?));
+        for bad in ["AS", "AS0", "ASx1", "12.5", "4294967296"] {
+            let error = parse_typed(&format!("AS1\n{bad}\n"), "x.txt", ListKind::Asn)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(error.contains("x.txt:2: invalid ASN"), "{bad}: {error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn country_lists_ignore_case_and_reject_unknown_codes() -> TestResult {
+        let data = parse_typed("gh\nNG # Nigeria\nKE\nGH\n", "t", ListKind::Country)?;
+        assert_eq!(data.len(), 3);
+        assert!(data.has_country(*b"GH") && data.has_country(*b"KE"));
+        assert!(!data.has_country(*b"US"));
+        for bad in ["USA", "G", "ZZ", "1A"] {
+            let error = parse_typed(&format!("GH\n{bad}\n"), "c.txt", ListKind::Country)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(
+                error.contains("c.txt:2: invalid country code"),
+                "{bad}: {error}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hostile_list_content_is_refused_safely() {
+        let hostile = [
+            "\u{1b}[31mred\u{1b}[0m\n",
+            "AS1\n$(touch /tmp/pwned)\n",
+            "GH\n`id`\n",
+            "AS1\n\0\n",
+            "1.2.3.4\r\nnot-an-ip\u{202e}\n",
+            "ａｂｃ\n",
+            &"x".repeat(100_000),
+        ];
+        for kind in [ListKind::Ip, ListKind::Asn, ListKind::Country] {
+            for text in hostile {
+                let outcome = parse_typed(text, "hostile.txt", kind);
+                // Whatever the verdict, an error message never carries raw control or
+                // bidirectional characters into logs or the management API.
+                if let Err(error) = outcome {
+                    let message = error.to_string();
+                    assert!(
+                        !message.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                        "{kind:?}: {message:?}"
+                    );
+                    assert!(
+                        message.len() < 300,
+                        "{kind:?}: message is {} bytes",
+                        message.len()
+                    );
+                }
+            }
+        }
+        // Text lists treat everything as data to match against, never as a command.
+        let data = parse_typed(
+            "$(touch /tmp/pwned)\n`id`\n; rm -rf /\n",
+            "t",
+            ListKind::Text,
+        );
+        assert_eq!(data.map(|d| d.len()).ok(), Some(3));
+        // Bytes that are not UTF-8 are refused before any parsing.
+        assert!(decode(b"AS1\n\xff\xfe\n", "bin.txt", ListKind::Asn).is_err());
+        assert!(decode(&vec![b'A'; MAX_LIST_BYTES + 1], "big.txt", ListKind::Text).is_err());
+    }
+
+    #[test]
+    fn repeated_country_lines_are_cheap() -> TestResult {
+        let text = "GH\n".repeat(MAX_LIST_ENTRIES + 10);
+        let started = Instant::now();
+        let data = parse_typed(&text, "t", ListKind::Country)?;
+        assert_eq!(data.len(), 1);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        Ok(())
+    }
+
+    #[test]
+    fn text_lists_keep_semicolons_and_only_hash_lines_are_comments() -> TestResult {
+        let data = parse_typed(
+            "# bots\n\n  python-requests  \nMozilla/5.0 (X11; Linux x86_64)\nGo-http-client\n",
+            "t",
+            ListKind::Text,
+        )?;
+        let items: Vec<&str> = data.text().iter().map(|s| &**s).collect();
+        assert_eq!(
+            items,
+            [
+                "Go-http-client",
+                "Mozilla/5.0 (X11; Linux x86_64)",
+                "python-requests"
+            ]
+        );
+        let long = "x".repeat(MAX_TEXT_BYTES + 1);
+        let error = parse_typed(&format!("ok\n{long}\n"), "u.txt", ListKind::Text)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(error.contains("u.txt:2"), "{error}");
+        let many: String = (0..=MAX_TEXT_ENTRIES)
+            .map(|i| format!("agent{i}\n"))
+            .collect();
+        assert!(parse_typed(&many, "u.txt", ListKind::Text).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn remote_asn_list_swaps_in_new_data() -> TestResult {
+        let remote = Remote::new(
+            "https://lists.example/asn".into(),
+            ListKind::Asn,
+            Duration::from_secs(3600),
+            50,
+            None,
+            None,
+        )?;
+        let now = Instant::now();
+        assert!(remote.claim(now));
+        let body = Download::Body {
+            bytes: bytes::Bytes::from_static(b"AS16509\nAS14061\n"),
+            etag: None,
+            last_modified: None,
+        };
+        assert_eq!(remote.apply(body, now), Applied::Updated);
+        assert!(remote.data.load().has_asn(14061));
+        assert_eq!(remote.info().entries, 2);
+        Ok(())
+    }
+
+    #[test]
     fn invalid_lines_name_their_line() {
         let error = parse_list("192.0.2.1\nnot-an-ip\n", "lists/x.txt")
             .err()
@@ -524,6 +865,7 @@ mod tests {
     fn remote_keeps_old_copy_on_failure_and_large_drops() -> TestResult {
         let remote = Remote::new(
             "https://lists.example/x".into(),
+            ListKind::Ip,
             Duration::from_secs(3600),
             50,
             None,
@@ -574,6 +916,7 @@ mod tests {
         let make = || {
             Remote::new(
                 "https://lists.example/y".into(),
+                ListKind::Ip,
                 Duration::from_secs(3600),
                 50,
                 None,
@@ -591,7 +934,7 @@ mod tests {
             Instant::now(),
         );
         let second = make()?;
-        assert!(second.data.load().contains("203.0.113.9".parse()?));
+        assert!(second.data.load().has_ip("203.0.113.9".parse()?));
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

@@ -2,6 +2,11 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.3.6 (2026-11-25)
+
+- **Load ASN, country and text lists in rules.** `load()` could only read IP addresses. Add `as:` to load networks, countries or text from a file or URL: `load("lists/asns.txt", as: "asn")`, `as: "country"`, or `as: "text"` for user agents and other strings used with `ua.has(list)`, `ua.starts(list)` and `ua in list`. Lists from URLs refresh, cache and shrink-check exactly like IP lists. Text lists hold up to 10,000 entries. See [List types](/reference/rules#list-types).
+- **`load()` stays inside the rules folder.** A list file must now be in the rules file's folder or a sub-folder. A path such as `../lists.txt`, an absolute path elsewhere, or a symlink pointing out of the folder is refused when the rules load. Move such lists next to the rules file before updating.
+
 ## 0.3.5 (2026-11-24)
 
 - **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It holds the same binary as the release download and runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Run with Docker](/guide/docker) and [Deploy on Dokploy](/guide/dokploy).

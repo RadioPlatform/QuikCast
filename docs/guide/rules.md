@@ -132,6 +132,22 @@ rules_file = "security.qc"
 rules_cache_dir = "/var/lib/quikcast/lists"
 ```
 
+### Keep lists of networks, countries or bots in files
+
+IP lists are not the only kind. Add `as:` to load networks (ASNs), countries or text such as user agents from a file or a URL:
+
+```rust
+let hosting = load("lists/hosting-asns.txt", as: "asn")
+let allowed = load("lists/countries.txt",    as: "country")
+let bad_ua  = load("https://lists.example.com/bad-agents.txt", as: "text", every: 6h)
+
+datacenters: deny when asn in hosting
+abroad:      deny when country !in allowed
+bots:        deny when ua.has(bad_ua)
+```
+
+Each file has one entry per line: `AS16509` for an ASN, `GH` for a country, and a piece of text such as `python-requests` for a user agent. A text line is matched anywhere in the user agent with `has`, at the start with `starts` and at the end with `ends`. See [List types](/reference/rules#list-types) for the rules and limits.
+
 ### Stop other sites embedding your stream
 
 ```rust
