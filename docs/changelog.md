@@ -2,6 +2,13 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.3.7 (2026-11-26)
+
+- **Playlist links use `https://` behind an HTTPS proxy.** `.m3u`, `.pls` and `.xspf` files pointed at `http://` when a reverse proxy handled TLS. Quikcast now follows `X-Forwarded-Proto` from [`trusted_proxies`](/reference/configuration#trusted-proxies). With nginx, add `proxy_set_header X-Forwarded-Proto $scheme;`. See [Playlist links behind a proxy](/guide/https-and-proxies#playlist-links-behind-a-proxy).
+- **Play works behind a reverse proxy domain.** Without `[ui] public_url`, a status page or console opened at a proxy's domain built stream links with the internal port, such as `http://radio.example.com:8000`. A page served by the public listener now uses the address it was opened at. A console on the admin address still adds the `listen` port.
+- **Security: a crafted `X-Forwarded-For` could get around address rules.** Behind a trusted proxy that adds to the client's header, one bad entry, an extra header line, more than 16 entries or more than 1,024 bytes made Quikcast discard the whole header and use the proxy's own address. A visitor could use this to get past bans, IP, country and network rules, encoder `source_access` and per-address listener limits. Quikcast now reads the header from the right and stops at the first address it does not trust, so what the client sends cannot spoil it, and reads repeated header lines as one list. Visitors who were previously counted as the proxy now appear under their own address, so check any rule that relied on that. See [`trusted_proxies`](/reference/configuration#ips).
+- **Exempt trusted clients from the failed-login limit.** `[management] throttle_exempt_ips` takes IP addresses and CIDR ranges that are never rate limited on the management API or the Icecast-compatible admin API, so a control panel that briefly sends an old token is not locked out. They still have to authenticate. It needs `allow_remote = true`, is empty by default and applies on reload. See [`throttle_exempt_ips`](/reference/configuration#throttle-exempt-ips).
+
 ## 0.3.6 (2026-11-25)
 
 - **Load ASN, country and text lists in rules.** `load()` could only read IP addresses. Add `as:` to load networks, countries or text from a file or URL: `load("lists/asns.txt", as: "asn")`, `as: "country"`, or `as: "text"` for user agents and other strings used with `ua.has(list)`, `ua.starts(list)` and `ua in list`. Lists from URLs refresh, cache and shrink-check exactly like IP lists. Text lists hold up to 10,000 entries. See [List types](/reference/rules#list-types).

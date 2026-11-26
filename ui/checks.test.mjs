@@ -508,6 +508,20 @@ test("listen address comes from public_url, else the listen port, never a guess 
     "http://[::1]:8000",
   );
 });
+test("a page from the streaming listener plays from its own address, whatever the listen port", () => {
+  const h = harness("private");
+  const proxied = {
+    origin: "https://radio.example.com",
+    hostname: "radio.example.com",
+    port: "",
+    protocol: "https:",
+  };
+  const facts = { listen_port: 8000, tls: false, public_listener: true };
+  assert.equal(
+    h.context.publicBase(facts, proxied),
+    "https://radio.example.com",
+  );
+});
 test("now playing text prefers the track title and describes the station", () => {
   const h = harness("private");
   const mount = {

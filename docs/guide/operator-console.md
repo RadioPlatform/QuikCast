@@ -67,7 +67,7 @@ The play icon starts the stream in a player bar at the bottom of the console. It
 
 ### Copy the right address
 
-The console guesses the public address from the page you are on and the `listen` port. Behind a reverse proxy, a CDN or another domain, set it:
+Opened on the public address, directly or through a reverse proxy, the console builds stream links from the address in your browser. Opened on the admin address, it adds the `listen` port to that host name. If listeners use a different address, such as a CDN or another domain, set it:
 
 ```toml
 [ui]
@@ -96,9 +96,9 @@ mode = "public"
 
 It lists every mount by default, including streams that encoders create on the fly with [dynamic mounts](/reference/configuration#allow-dynamic-mounts). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with [`hide_listener_count = true`](/reference/configuration#hide-listener-count)). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
-Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from [`public_url`](/reference/configuration#public-url) when set.
+Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from [`public_url`](/reference/configuration#public-url) when set, and otherwise from the address the page was opened at.
 
-`/console/status` returns the same information as JSON, in every mode and without signing in, so you can feed a status widget on your website. It also includes `public_url`, `listen_port` and `tls`.
+`/console/status` returns the same information as JSON, in every mode and without signing in, so you can feed a status widget on your website. It also includes `public_url`, `listen_port`, `tls` and `public_listener` (whether the request reached the public listener).
 
 ### Status page and console together
 

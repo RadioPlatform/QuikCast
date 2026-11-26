@@ -780,6 +780,7 @@ You can add or remove a `[[mounts]]` block while the server runs: edit the file 
 Add `.m3u`, `.pls` or `.xspf` to any mount path to get a playlist that points at the stream. `/stations/jazz.m3u` returns a one-entry playlist for `/stations/jazz`, ready to open in VLC, iTunes or a phone.
 
 - The stream URL is built from the request's `Host` header, using `https` when TLS is enabled. A request without a usable `Host` gets `400`.
+- Behind a reverse proxy that handles HTTPS, have it keep the `Host` header and send `X-Forwarded-Proto`, and list it in `trusted_proxies` (see "Configuration reference"). Playlists then use the scheme it reports. See "HTTPS and proxies".
 - Playlists follow the mount's access rules and signed-URL auth. A valid `expires` and `sig` on the playlist URL are carried into the stream URL inside it, so the same signed link works for both.
 - A mount literally named `/jazz.m3u` takes priority over the playlist rule.
 
@@ -2060,6 +2061,7 @@ location /radio.mp3 {
     proxy_set_header Host $host;
     proxy_set_header Connection "";
     proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 
     proxy_buffering off;
     proxy_cache off;
@@ -2089,7 +2091,17 @@ List the proxies you control. Quikcast then reads the `X-Forwarded-For` header, 
 ips = ["127.0.0.1", "10.0.0.0/8"]
 ```
 
-Anyone else sending that header is ignored. Quikcast reads the header from right to left and stops at the first address that is not trusted, so a visitor cannot invent their own address. Configure your proxy to *replace* an incoming `X-Forwarded-For` or *append* to it.
+Anyone else sending that header is ignored. Quikcast reads the header from right to left and stops at the first address that is not trusted, so a visitor cannot invent their own address. Configure your proxy to *replace* an incoming `X-Forwarded-For` or *append* to it, and to write plain IP addresses without ports. The exact rules are in the `trusted_proxies` reference (see "Configuration reference").
+
+#### Playlist links behind a proxy
+
+The `.m3u`, `.pls` and `.xspf` playlist files (see "Streams and mounts") contain a full stream URL. When your proxy handles HTTPS, Quikcast only knows to write `https://` if the proxy says so:
+
+- Keep the visitor's `Host` header.
+- Send `X-Forwarded-Proto` with `http` or `https`, replacing any value the visitor sent (in nginx, `proxy_set_header X-Forwarded-Proto $scheme;`).
+- List the proxy in `trusted_proxies`.
+
+Forward the playlist paths too: an nginx `location /radio.mp3` block already covers `/radio.mp3.m3u`.
 
 #### Serving the console under a path prefix
 
@@ -2193,7 +2205,7 @@ The play icon starts the stream in a player bar at the bottom of the console. It
 
 #### Copy the right address
 
-The console guesses the public address from the page you are on and the `listen` port. Behind a reverse proxy, a CDN or another domain, set it:
+Opened on the public address, directly or through a reverse proxy, the console builds stream links from the address in your browser. Opened on the admin address, it adds the `listen` port to that host name. If listeners use a different address, such as a CDN or another domain, set it:
 
 ```toml
 [ui]
@@ -2220,9 +2232,9 @@ mode = "public"
 
 It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference")). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
-Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set.
+Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set, and otherwise from the address the page was opened at.
 
-`/console/status` returns the same information as JSON, in every mode and without signing in, so you can feed a status widget on your website. It also includes `public_url`, `listen_port` and `tls`.
+`/console/status` returns the same information as JSON, in every mode and without signing in, so you can feed a status widget on your website. It also includes `public_url`, `listen_port`, `tls` and `public_listener` (whether the request reached the public listener).
 
 #### Status page and console together
 
@@ -2885,7 +2897,13 @@ proxy_protocol = false
 
 IP addresses or CIDR networks (IPv4 or IPv6) of your proxies. When a connection comes from one of these, Quikcast reads the `X-Forwarded-For` header and walks it right to left, stopping at the first address that is not itself trusted. Bare addresses mean a single host (`/32` or `/128`). Hostnames and ports are rejected. Errors name the entry, for example `trusted_proxies.ips[1]`.
 
-The same trust decision applies to `X-Forwarded-Prefix`, which lets the operator console work behind a proxy that mounts it under a path prefix.
+The walk reads only as far as it needs to:
+
+- Anything left of the first untrusted address came from the client and is ignored, even if it is not a valid address.
+- Several `X-Forwarded-For` lines are read as one list in the order received, so a proxy may append its own line. A proxy must add its entry at the end, never in front of the client's.
+- An entry that is not a plain IP address (empty, `unknown`, or with a port) ends the walk if it is reached, as does a seventeenth entry. The client address is then the last one reached, which belongs to a trusted proxy. Make sure your proxy writes plain IP addresses.
+
+The same trust decision applies to `X-Forwarded-Prefix`, which lets the operator console work behind a proxy that mounts it under a path prefix, and to `X-Forwarded-Proto`. A single `X-Forwarded-Proto` of `http` or `https` from a trusted peer sets the scheme of the stream URL in playlist files (see "Streams and mounts"). A missing, repeated or other value, and any value from an untrusted peer, leaves the scheme to `[tls]`.
 
 #### `providers`
 
@@ -2959,6 +2977,22 @@ When it is `true`, validation (`quikcast --check` included) also requires a `[ma
 
 Only with `allow_remote = true`. IP addresses or CIDR ranges (same syntax as `[trusted_proxies]`, at most 64 entries) allowed to connect to the admin listener. Other peers are dropped before any bytes are read. Empty means any peer that holds the token. The check uses the TCP peer address, never `X-Forwarded-For`. Setting it without `allow_remote` is a configuration error.
 
+#### `throttle_exempt_ips`
+
+> **Type** `array of strings` · **Default** `[]` · **Applies** reload
+
+Only with `allow_remote = true`. IP addresses or CIDR ranges (same syntax as `allowed_ips`, IPv4 and IPv6, at most 64 entries) of trusted clients, such as a control panel, that the failed-authentication limit never applies to. Their failures are not counted and they never get `429`. An IPv4-mapped IPv6 address matches its IPv4 form. Setting it without `allow_remote` is a configuration error.
+
+```toml
+throttle_exempt_ips = ["203.0.113.10", "2001:db8:42::/64"]
+```
+
+- **Authentication still applies.** A wrong or missing credential gets `401`, and `allowed_ips` is checked as usual.
+- It covers every route that shares the limit: the management API and the Icecast-compatible admin API. The Icecast routes are limited with or without `allow_remote`, but exempting a client from them needs `allow_remote = true`.
+- A reload applies changes at once, including to a client that is currently blocked.
+- Unlike `allowed_ips`, which checks the TCP peer, this matches the client address the limit counts. Behind a proxy listed in `[trusted_proxies]`, that is the address from `X-Forwarded-For` (or `CF-Connecting-IP` from Cloudflare); with `proxy_protocol`, the public listener starts from the address the proxy announces. Forwarded headers from any other peer are ignored. A request whose `X-Forwarded-For` walk ends early, at an unusable or seventeenth entry, is counted against the proxy address it stopped at and is never exempt.
+- **An exempt client can guess credentials without limit.** List only addresses you control, keep ranges narrow and use a long random token. Do not list your proxy's own address or a range that contains it: any request the proxy forwards without a client address would be exempt. Trust a proxy only if it appends to or overwrites `X-Forwarded-For`; one that passes the client's header through lets the client claim any address.
+
 #### `tls`
 
 > **Type** `bool` · **Default** `false` · **Applies** reload
@@ -2974,14 +3008,15 @@ admin_listen = "0.0.0.0:8001"
 token_file = "secrets/management-token"  # openssl rand -hex 32
 allow_remote = true
 allowed_ips = ["203.0.113.10"]           # the management client
+throttle_exempt_ips = ["203.0.113.10"]   # never rate limited, still authenticates
 tls = true                               # needs [tls]
 ```
 
 What Quikcast enforces once `allow_remote = true`:
 
 - A token of at least 32 bytes, compared in constant time (padded fixed-size comparison). There are no accounts and no lockout of the token itself.
-- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. The table holds 4096 clients; if it is full of active entries, new clients are not tracked. A successful call clears the client's counter. Without `allow_remote`, nothing is throttled, as before.
-- Optional peer allow-list (`allowed_ips`) and optional TLS (`tls`).
+- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. The table holds 4096 clients; if it is full of active entries, new clients are not tracked. A successful call clears the client's counter. Addresses in `throttle_exempt_ips` are not limited. Without `allow_remote`, the management API is not throttled; the Icecast-compatible admin API always is.
+- Optional peer allow-list (`allowed_ips`), throttling exemptions (`throttle_exempt_ips`) and optional TLS (`tls`).
 - A startup warning in the log that the API is reachable beyond loopback.
 
 What it does not do:
@@ -3011,7 +3046,7 @@ password_file = "secrets/icecast-admin"
 | `/admin/killclient?mount=/radio.mp3&id=…` | Disconnects that listener |
 | `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
 
-A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`.
+A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as remote management, so `throttle_exempt_ips` applies here too.
 
 #### `username`
 
@@ -3092,7 +3127,12 @@ session_duration = 28800 # stay signed in for 8 hours
 
 > **Type** `string` · **Default** none · **Applies** reload
 
-The address listeners use to reach your streams, for example `"https://radio.example.com"`. The console uses it for the **Copy URL** buttons and the built-in test player. Without it, the console guesses: it reuses the address of the page you are on and the public port from `listen`. That guess is right for a direct setup and wrong behind a proxy, a CDN or a different domain, so set it in those cases.
+The address listeners use to reach your streams, for example `"https://radio.example.com"`. The console and the status page use it for **Play**, and the console for **Copy URL**. Without it:
+
+- A page opened on the public listener, directly or through a reverse proxy, uses the address it was opened at (plus any `X-Forwarded-Prefix`).
+- A console opened on the admin address uses that host name with the public port from `listen`.
+
+Set it when streams are reached at a different address from the page, for example on a CDN or another domain, or when a proxy sends the console to the admin address.
 
 It must be an `http://` or `https://` origin: no path, query, fragment or user name. A trailing slash is removed. Changing it signs out console sessions on the next reload, like any other console setting.
 
@@ -5241,9 +5281,9 @@ An unsupported method returns **405 Method Not Allowed**, with the allowed metho
 
 A direct peer matched to the enabled `cloudflare` provider may supply one plain IP in `CF-Connecting-IP`. Otherwise the existing bounded `X-Forwarded-For` chain is used for peers matched by `trusted_proxies.ips` or provider networks. Untrusted peers cannot override their client IP, and manually trusted proxies do not gain Cloudflare header authority. IPv4-mapped IPv6 addresses normalize to IPv4 consistently. All inspection uses this shared resolved identity.
 
-For a trusted peer, accept exactly one header, at most 1024 bytes, containing at most 16 comma-separated plain IP addresses. Starting from the socket peer, walk right to left while the current hop is trusted; the first untrusted hop becomes the client address. Never skip past that untrusted hop to an attacker-supplied leftmost address. If all hops are trusted, the leftmost address is selected. Empty, malformed, oversized, overlong-chain, duplicate, port-bearing, or non-IP entries invalidate the whole header and fall back to the socket peer. No RFC Forwarded, X-Real-IP, or PROXY protocol is interpreted.
+For a trusted peer, all `X-Forwarded-For` lines form one comma-separated list in the order received. Starting from the socket peer, walk it right to left while the current hop is trusted; the first untrusted hop becomes the client address. Entries further left are never read, so nothing there can change the result. If all hops are trusted, the leftmost address is selected. An empty, port-bearing or non-IP entry, or a seventeenth entry, ends the walk if it is reached, and the last address reached is kept. No RFC Forwarded or X-Real-IP is interpreted. `proxy_protocol` (see "Configuration reference") can replace the socket peer on the public listener.
 
-How to configure your proxy safely is covered in "HTTPS and proxies". This identity is for operational inspection; it does not change authentication or admission policy.
+How to configure your proxy safely is covered in "HTTPS and proxies". The same address is used by IP, country and network rules, bans, per-address listener limits and the failed-authentication limit. It never replaces a credential, and `[management] allowed_ips` checks the TCP peer instead.
 
 ### Continuous relay operations
 
@@ -6387,6 +6427,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 #                       # RESTART to change. Requires a >= 32-byte token; failed auths are throttled
 #                       # per client (10 per 60 s -> 429). /health and /metrics on that port stay open.
 # allowed_ips = []      # (reload) peer IP/CIDR allow-list, e.g. ["203.0.113.10"]; empty = any peer with the token
+# throttle_exempt_ips = [] # (reload) client IPs/CIDRs never rate limited; they must still authenticate.
 # tls = false           # (reload) serve the admin listener over TLS with the top-level [tls] certificate.
 #                       # Without TLS the token travels in clear text: use a TLS proxy, VPN or firewall.
 

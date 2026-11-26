@@ -190,6 +190,35 @@ async fn administrative_admission_survives_public_handshake_and_connection_satur
 }
 
 #[tokio::test]
+async fn pages_learn_whether_they_came_from_the_streaming_listener() -> Result {
+    let password = File::new()?;
+    let c = config(UiConfig {
+        enabled: true,
+        mode: UiMode::Both,
+        username: "admin".into(),
+        password_file: Some(password.0.clone()),
+        ..UiConfig::default()
+    });
+    let server = Server::new(c)?.bind().await?;
+    let addr = server.address()?;
+    let admin = server.admin_address()?;
+    let stop = server.shutdown_token();
+    let task = tokio::spawn(server.run());
+    for (listener, public) in [(addr, true), (admin, false)] {
+        let auth = format!("Cookie: {}\r\n", cookie(&login(listener, PASSWORD).await?)?);
+        for (path, headers) in [("/console/status", ""), ("/console/session", auth.as_str())] {
+            let r = request(listener, "GET", path, headers, "").await?;
+            assert_eq!(r.status, 200, "{path}");
+            let body: serde_json::Value = serde_json::from_str(&r.body)?;
+            assert_eq!(body["public_listener"], public, "{path}");
+        }
+    }
+    stop.cancel();
+    timeout(Duration::from_secs(3), task).await???;
+    Ok(())
+}
+
+#[tokio::test]
 async fn login_rate_limits_use_trusted_client_identity_without_global_lockout() -> Result {
     let password = File::new()?;
     for trusted in [false, true] {
@@ -369,6 +398,7 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                     "listen_port",
                     "listeners",
                     "mounts",
+                    "public_listener",
                     "public_url",
                     "state",
                     "tls",

@@ -828,6 +828,26 @@ mod tests {
         bad.allowed_ips = vec!["192.0.2.0/33".into()];
         config.management = Some(bad);
         assert!(config.validate().is_err());
+        let mut exempt = remote(Some(token));
+        exempt.throttle_exempt_ips = vec![
+            "192.0.2.1".into(),
+            "192.0.2.0/24".into(),
+            "2001:db8::/32".into(),
+            "::ffff:198.51.100.0/120".into(),
+        ];
+        config.management = Some(exempt);
+        assert!(config.validate().is_ok());
+        for entries in [
+            vec!["localhost".to_owned()],
+            vec![String::new()],
+            vec!["192.0.2.1".to_owned(); 65],
+        ] {
+            let mut bad = remote(Some(token));
+            bad.throttle_exempt_ips = entries;
+            config.management = Some(bad);
+            let message = config.validate().err().map(|e| e.to_string());
+            assert!(message.is_some_and(|m| m.contains("management.throttle_exempt_ips")));
+        }
         let mut tls = remote(Some(token));
         tls.tls = true;
         config.management = Some(tls);
@@ -838,6 +858,11 @@ mod tests {
             ManagementConfig {
                 token: Some(token.into()),
                 allowed_ips: vec!["192.0.2.1".into()],
+                ..Default::default()
+            },
+            ManagementConfig {
+                token: Some(token.into()),
+                throttle_exempt_ips: vec!["192.0.2.1".into()],
                 ..Default::default()
             },
             ManagementConfig {
@@ -879,6 +904,9 @@ pub struct ManagementConfig {
     pub allow_remote: bool,
     /// Optional peer IP/CIDR allow-list for the admin listener (only with `allow_remote`).
     pub allowed_ips: Vec<String>,
+    /// Client IPs/CIDRs exempt from the failed-authentication limit (only with
+    /// `allow_remote`). They must still authenticate.
+    pub throttle_exempt_ips: Vec<String>,
     /// Serve the admin listener over TLS using the top-level `[tls]` certificate
     /// (only with `allow_remote`).
     pub tls: bool,
@@ -888,6 +916,10 @@ impl ManagementConfig {
         if !self.allow_remote {
             for (set, field) in [
                 (!self.allowed_ips.is_empty(), "management.allowed_ips"),
+                (
+                    !self.throttle_exempt_ips.is_empty(),
+                    "management.throttle_exempt_ips",
+                ),
                 (self.tls, "management.tls"),
             ] {
                 if set {
@@ -908,22 +940,26 @@ impl ManagementConfig {
                 "requires a top-level [tls] certificate and key",
             ));
         }
-        self.networks().map(|_| ())
+        self.allowed_networks()?;
+        self.throttle_exempt_networks().map(|_| ())
     }
-    pub(crate) fn networks(&self) -> Result<Vec<crate::client::Network>, Error> {
-        if self.allowed_ips.len() > 64 {
-            return Err(Error::validation(
-                "management.allowed_ips",
-                "maximum 64 entries",
-            ));
+    pub(crate) fn allowed_networks(&self) -> Result<Vec<crate::client::Network>, Error> {
+        Self::networks(&self.allowed_ips, "management.allowed_ips")
+    }
+    pub(crate) fn throttle_exempt_networks(&self) -> Result<Vec<crate::client::Network>, Error> {
+        Self::networks(&self.throttle_exempt_ips, "management.throttle_exempt_ips")
+    }
+    fn networks(values: &[String], field: &str) -> Result<Vec<crate::client::Network>, Error> {
+        if values.len() > 64 {
+            return Err(Error::validation(field, "maximum 64 entries"));
         }
-        self.allowed_ips
+        values
             .iter()
             .enumerate()
             .map(|(index, value)| {
                 crate::client::Network::parse(value).map_err(|e| {
                     e.context(format!(
-                        "management.allowed_ips[{index}]: invalid IP address or CIDR {value:?}"
+                        "{field}[{index}]: invalid IP address or CIDR {value:?}"
                     ))
                 })
             })

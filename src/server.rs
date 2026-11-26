@@ -1109,7 +1109,7 @@ async fn route(
             && head.method == Method::GET
             && config.ui.as_ref().is_some_and(|ui| ui.serves_public_page()))
     {
-        return crate::ui::route(request, &head, &runtime).await;
+        return crate::ui::route(request, &head, &runtime, !admin).await;
     }
     // Source-authenticated metadata lives on the streaming listener, separately
     // from the management-token API on the administration listener.
@@ -1448,9 +1448,13 @@ fn playlist_response(
         Some(Ok(Some(grant))) => grant.query,
         _ => String::new(),
     };
-    let Some(body) =
-        crate::playlist::render(format, base, &grant, &head.headers, config.tls.is_some())
-    else {
+    let https = crate::playlist::reached_over_https(
+        head.connection.remote_address,
+        &head.headers,
+        &config.trusted_proxies,
+        config.tls.is_some(),
+    );
+    let Some(body) = crate::playlist::render(format, base, &grant, &head.headers, https) else {
         return error_response(&Error::MalformedRequest, &runtime.metrics);
     };
     let mut response = finite(StatusCode::OK, body);

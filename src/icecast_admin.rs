@@ -106,7 +106,7 @@ pub(crate) fn handle(
         return error_response(&Error::MalformedRequest, &runtime.metrics);
     }
     if route != Route::StatusJson
-        && let Some(refusal) = authenticate(head, runtime, credential)
+        && let Some(refusal) = authenticate(head, runtime, config, credential)
     {
         return refusal;
     }
@@ -131,6 +131,7 @@ pub(crate) fn handle(
 fn authenticate(
     head: &Head,
     runtime: &Runtime,
+    config: &crate::reload::Snapshot,
     credential: &crate::auth::Credential,
 ) -> Option<Response<HttpBody>> {
     let client = head
@@ -138,9 +139,14 @@ fn authenticate(
         .client_ip
         .or(head.connection.remote_address.map(|a| a.ip()))
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
-    if let Some(retry) = runtime
-        .admin_failures
-        .locked_out(client, std::time::Instant::now())
+    let exempt = config
+        .management_remote
+        .as_ref()
+        .is_some_and(|remote| remote.throttle_exempt(&head.connection, client));
+    if !exempt
+        && let Some(retry) = runtime
+            .admin_failures
+            .locked_out(client, std::time::Instant::now())
     {
         runtime.metrics.rejected(&Error::Unauthorized);
         let mut response = finite(
@@ -153,9 +159,11 @@ fn authenticate(
         return Some(response);
     }
     if !credential.accepts(head.headers.get("authorization")) {
-        runtime
-            .admin_failures
-            .record_failure(client, std::time::Instant::now());
+        if !exempt {
+            runtime
+                .admin_failures
+                .record_failure(client, std::time::Instant::now());
+        }
         runtime.metrics.rejected(&Error::Unauthorized);
         let mut response = finite(StatusCode::UNAUTHORIZED, "You need to authenticate\n");
         response.headers_mut().insert(

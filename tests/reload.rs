@@ -646,6 +646,45 @@ async fn proxy_reload_changes_new_admissions_without_reinterpreting_recorded_ide
 }
 
 #[tokio::test]
+async fn reload_adds_and_removes_a_throttle_exemption_for_a_blocked_client() -> Result {
+    const WRONG: &str = "wrong-management-token-0123456789abcdef";
+    let files = Files::new()?;
+    let with = |list: &str| {
+        config("").replace(
+            "[management]\n",
+            &format!("[management]\nallow_remote=true\nthrottle_exempt_ips=[{list}]\n"),
+        )
+    };
+    files.write(&with(""))?;
+    let server = Harness::start(&files).await?;
+    let status =
+        async |token: &str| -> Result<u16> { Ok(server.api("GET", "/api/server", token).await?.0) };
+    for _ in 0..10 {
+        assert_eq!(status(WRONG).await?, 401);
+    }
+    assert_eq!(status(TOKEN).await?, 429);
+    // An invalid list is refused and leaves the client blocked.
+    files.write(&with("'127.0.0.1/33'"))?;
+    assert!(server.reload.reload().await.is_err());
+    assert_eq!(status(TOKEN).await?, 429);
+    // Adding the exemption releases the blocked client at once.
+    files.write(&with("'127.0.0.1'"))?;
+    server.reload.reload().await?;
+    for _ in 0..12 {
+        assert_eq!(status(WRONG).await?, 401);
+    }
+    assert_eq!(status(TOKEN).await?, 200);
+    // Removing it restores the limit.
+    files.write(&with(""))?;
+    server.reload.reload().await?;
+    for _ in 0..10 {
+        assert_eq!(status(WRONG).await?, 401);
+    }
+    assert_eq!(status(TOKEN).await?, 429);
+    server.stop().await
+}
+
+#[tokio::test]
 async fn failover_reload_invalid_append_remove_and_secret_rotation_are_atomic() -> Result {
     let files = Files::new()?;
     let a = TcpListener::bind("127.0.0.1:0").await?;

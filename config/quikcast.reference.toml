@@ -52,6 +52,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 #                       # RESTART to change. Requires a >= 32-byte token; failed auths are throttled
 #                       # per client (10 per 60 s -> 429). /health and /metrics on that port stay open.
 # allowed_ips = []      # (reload) peer IP/CIDR allow-list, e.g. ["203.0.113.10"]; empty = any peer with the token
+# throttle_exempt_ips = [] # (reload) client IPs/CIDRs never rate limited; they must still authenticate.
 # tls = false           # (reload) serve the admin listener over TLS with the top-level [tls] certificate.
 #                       # Without TLS the token travels in clear text: use a TLS proxy, VPN or firewall.
 

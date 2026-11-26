@@ -20,7 +20,12 @@ let renderedRevision = -1;
 const filters = { Mounts: "", Relays: "" };
 const expanded = new Set();
 // Facts from the session endpoint: where listeners actually reach this server.
-let facts = { public_url: null, listen_port: 0, tls: false };
+let facts = {
+  public_url: null,
+  listen_port: 0,
+  tls: false,
+  public_listener: false,
+};
 let historyMinutes = 60;
 const historyCache = new Map();
 const THEMES = {
@@ -673,10 +678,12 @@ function stationName(mount) {
 }
 
 // ---- listen links and the test player ----------------------------------
-// The console may be open on the private admin address, so the public stream
-// address comes from `[ui] public_url` or is derived from the listen port.
+// `[ui] public_url` wins. A page from the streaming listener is already at an
+// address that reaches the streams, including a proxy's domain whose port differs
+// from `listen`. Only a page on the private admin address needs the listen port.
 function publicBase(info = facts, here = location) {
   if (info.public_url) return info.public_url;
+  if (info.public_listener) return (here.origin || "") + uiPrefix;
   const port = String(info.listen_port || "");
   const current = here.port || (here.protocol === "https:" ? "443" : "80");
   if (!port || port === current) return (here.origin || "") + uiPrefix;
@@ -1158,6 +1165,7 @@ async function render() {
       public_url: s.public_url || null,
       listen_port: Number(s.listen_port) || 0,
       tls: Boolean(s.tls),
+      public_listener: Boolean(s.public_listener),
     };
     const live = new Set(
       s.mounts.filter((m) => m.available).map((m) => m.mount),
@@ -1187,9 +1195,7 @@ async function render() {
       side.append(
         element(
           "span",
-          m.available && m.listeners != null
-            ? m.listeners + " listening"
-            : "",
+          m.available && m.listeners != null ? m.listeners + " listening" : "",
           "stream-count",
         ),
       );
@@ -1216,6 +1222,7 @@ async function render() {
       public_url: session.public_url || null,
       listen_port: Number(session.listen_port) || 0,
       tls: Boolean(session.tls),
+      public_listener: Boolean(session.public_listener),
     };
   }
   if (page === "Overview") {
@@ -1372,7 +1379,9 @@ async function render() {
           why ||
             (facts.public_url
               ? "Using the public address from the server configuration."
-              : "Address guessed from this page. Behind a proxy or a different domain, set public_url in [ui] so these links are right."),
+              : facts.public_listener
+                ? "Using the address of this page. If listeners use a different one, set public_url in [ui]."
+                : "Address guessed from the listen port. Behind a proxy or a different domain, set public_url in [ui] so these links are right."),
           "hint",
         ),
       );

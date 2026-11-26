@@ -36,6 +36,7 @@ Give each stream its own secret file. Then a leaked password only lets someone t
 Add `.m3u`, `.pls` or `.xspf` to any mount path to get a playlist that points at the stream. `/stations/jazz.m3u` returns a one-entry playlist for `/stations/jazz`, ready to open in VLC, iTunes or a phone.
 
 - The stream URL is built from the request's `Host` header, using `https` when TLS is enabled. A request without a usable `Host` gets `400`.
+- Behind a reverse proxy that handles HTTPS, have it keep the `Host` header and send `X-Forwarded-Proto`, and list it in [`trusted_proxies`](/reference/configuration#trusted-proxies). Playlists then use the scheme it reports. See [HTTPS and proxies](/guide/https-and-proxies#playlist-links-behind-a-proxy).
 - Playlists follow the mount's access rules and signed-URL auth. A valid `expires` and `sig` on the playlist URL are carried into the stream URL inside it, so the same signed link works for both.
 - A mount literally named `/jazz.m3u` takes priority over the playlist rule.
 

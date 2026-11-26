@@ -2820,6 +2820,36 @@ async fn access_uses_trusted_resolved_address_and_ignores_spoofing() -> TestResu
     Ok(())
 }
 #[tokio::test]
+async fn access_client_supplied_forwarded_data_cannot_hide_a_denied_address() -> TestResult {
+    let mut settings = config();
+    proxied(&mut settings);
+    settings.access = Some(global_access("ip_deny=['203.0.113.9']")?);
+    let server = TestServer::start(settings).await?;
+    let _encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut admitted = Vec::new();
+    // What an appending proxy forwards when the client sends its own X-Forwarded-For.
+    let line = |value: &str| format!("{FORWARDED}: {value}\r\n");
+    for headers in [
+        line("garbage, 203.0.113.9"),
+        line("\u{e9}, 203.0.113.9"),
+        line(&format!("{}203.0.113.9", "198.51.100.1, ".repeat(16))),
+        line(&format!("{}, 203.0.113.9", "x".repeat(1100))),
+        // HAProxy appends its own header line after the client's.
+        line("garbage") + &line("203.0.113.9"),
+        line("198.51.100.1") + &line("203.0.113.9"),
+    ] {
+        let response = access_request(&server, "HEAD", "/station.mp3", &headers).await?;
+        if !response.starts_with(b"HTTP/1.1 403") {
+            admitted.push(headers.chars().take(60).collect::<String>());
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "denied address admitted: {admitted:#?}"
+    );
+    server.stop().await
+}
+#[tokio::test]
 async fn access_bundled_country_without_global_table_ipv4_ipv6() -> TestResult {
     let mut settings = drain_settings();
     settings.trusted_proxies.ips = vec!["127.0.0.0/8".into()];
@@ -3990,6 +4020,29 @@ async fn playlists_point_at_the_mount_and_inherit_its_signed_auth() -> TestResul
     Ok(())
 }
 
+#[tokio::test]
+async fn playlists_use_the_scheme_a_trusted_proxy_reports() -> TestResult {
+    for (trusted, scheme) in [(true, "https"), (false, "http")] {
+        let mut settings = config();
+        if trusted {
+            proxied(&mut settings);
+        }
+        let server = TestServer::start(settings).await?;
+        let reply = request(
+            server.address,
+            b"GET /station.mp3.m3u HTTP/1.0\r\nHost: radio.example\r\nX-Forwarded-Proto: https\r\n\r\n",
+        )
+        .await?;
+        assert_eq!(
+            std::str::from_utf8(response_body(&reply)?)?,
+            format!("{scheme}://radio.example/station.mp3\n"),
+            "trusted proxy: {trusted}"
+        );
+        server.stop().await?;
+    }
+    Ok(())
+}
+
 fn temp_file(name: &str, bytes: &[u8]) -> TestResult<std::path::PathBuf> {
     let mut id = [0u8; 8];
     getrandom::fill(&mut id)?;
@@ -4139,6 +4192,160 @@ async fn remote_management_allow_list_drops_other_peers() -> TestResult {
     let server = TestServer::start(settings).await?;
     let good = format!("Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
     assert!(status_of(&server, &good, "/api/stats").await.is_err());
+    server.stop().await
+}
+const WRONG_TOKEN: &str = "Authorization: Bearer wrong-wrong-wrong-wrong-wrong-wrong-wrong\r\n";
+/// Remote management behind a loopback proxy, so `X-Forwarded-For` picks the client.
+fn throttle_exempting(entries: &[&str]) -> Config {
+    let mut settings = config();
+    proxied(&mut settings);
+    let mut management = remote_management(&[]);
+    management.throttle_exempt_ips = entries.iter().map(|ip| (*ip).into()).collect();
+    settings.management = Some(management);
+    settings
+}
+/// Fails authentication past the limit, then reports the status for the correct token.
+async fn after_failures(server: &TestServer, headers: &str) -> TestResult<u16> {
+    for attempt in 0..12 {
+        let status = status_of(server, &format!("{headers}{WRONG_TOKEN}"), "/api/stats").await?;
+        assert!(
+            status == 401 || (attempt >= 10 && status == 429),
+            "{headers:?} attempt {attempt}: {status}"
+        );
+    }
+    let good = format!("{headers}Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    status_of(server, &good, "/api/stats").await
+}
+fn forwarded(ip: &str) -> String {
+    format!("{FORWARDED}: {ip}\r\n")
+}
+#[tokio::test]
+async fn throttle_exempt_client_is_never_limited_but_must_authenticate() -> TestResult {
+    let server = TestServer::start(throttle_exempting(&["203.0.113.10"])).await?;
+    let listed = forwarded("203.0.113.10");
+    for _ in 0..25 {
+        let wrong = format!("{listed}{WRONG_TOKEN}");
+        assert_eq!(status_of(&server, &wrong, "/api/stats").await?, 401);
+        assert_eq!(status_of(&server, &listed, "/api/stats").await?, 401);
+    }
+    assert_eq!(after_failures(&server, &listed).await?, 200);
+    // Everyone else keeps the ten-failure budget.
+    let other = forwarded("203.0.113.11");
+    for _ in 0..10 {
+        let wrong = format!("{other}{WRONG_TOKEN}");
+        assert_eq!(status_of(&server, &wrong, "/api/stats").await?, 401);
+    }
+    let good = format!("{other}Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    assert_eq!(status_of(&server, &good, "/api/stats").await?, 429);
+    server.stop().await
+}
+#[tokio::test]
+async fn throttle_exemption_matches_cidr_ipv6_and_mapped_addresses() -> TestResult {
+    let server = TestServer::start(throttle_exempting(&[
+        "198.51.100.0/24",
+        "2001:db8:1::/48",
+        "2001:db8:2::5",
+        "::ffff:192.0.2.7",
+    ]))
+    .await?;
+    for (ip, expected) in [
+        ("198.51.100.200", 200),
+        ("::ffff:198.51.100.9", 200),
+        ("198.51.101.1", 429),
+        ("2001:db8:1:ffff::1", 200),
+        ("2001:db8:3::1", 429),
+        // Failures share a /64, but the exemption covers only the listed address.
+        ("2001:db8:2::6", 429),
+        ("2001:db8:2::5", 200),
+        ("192.0.2.7", 200),
+        ("::ffff:192.0.2.7", 200),
+        ("::ffff:192.0.2.8", 429),
+    ] {
+        assert_eq!(
+            after_failures(&server, &forwarded(ip)).await?,
+            expected,
+            "{ip}"
+        );
+    }
+    server.stop().await
+}
+#[tokio::test]
+async fn forwarded_headers_cannot_claim_a_throttle_exemption() -> TestResult {
+    let claim = format!(
+        "{}CF-Connecting-IP: 203.0.113.10\r\n",
+        forwarded("203.0.113.10")
+    );
+    // Without a trusted proxy both headers are ignored.
+    let mut settings = throttle_exempting(&["203.0.113.10"]);
+    settings.trusted_proxies = Default::default();
+    let server = TestServer::start(settings).await?;
+    assert_eq!(after_failures(&server, &claim).await?, 429);
+    server.stop().await?;
+    // A proxy appends the real client after whatever the client sent.
+    let server = TestServer::start(throttle_exempting(&["203.0.113.10"])).await?;
+    let spoofed = forwarded("203.0.113.10, 198.51.100.66");
+    assert_eq!(after_failures(&server, &spoofed).await?, 429);
+    server.stop().await?;
+    // An unusable nearest entry resolves to the proxy's own address. Listing that
+    // address must not exempt such requests.
+    for headers in [
+        forwarded("198.51.100.66, garbage"),
+        forwarded("198.51.100.66:4000"),
+        forwarded("198.51.100.66") + &forwarded(""),
+    ] {
+        let server = TestServer::start(throttle_exempting(&["127.0.0.0/8"])).await?;
+        assert_eq!(after_failures(&server, &headers).await?, 429, "{headers}");
+        // The proxy host's own requests carry no header and stay exempt.
+        assert_eq!(after_failures(&server, "").await?, 200);
+        server.stop().await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn throttle_exemption_does_not_bypass_the_admin_allow_list() -> TestResult {
+    let mut settings = throttle_exempting(&["127.0.0.0/8"]);
+    if let Some(management) = &mut settings.management {
+        management.allowed_ips = vec!["192.0.2.0/24".into()];
+    }
+    let server = TestServer::start(settings).await?;
+    let good = format!("Authorization: Bearer {MANAGEMENT_TOKEN}\r\n");
+    assert!(status_of(&server, &good, "/api/stats").await.is_err());
+    server.stop().await
+}
+#[tokio::test]
+async fn icecast_admin_honours_the_throttle_exemption() -> TestResult {
+    let mut settings = throttle_exempting(&["203.0.113.10"]);
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some("icecast-admin-password".into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    for (ip, expected) in [("203.0.113.10", "200"), ("203.0.113.11", "429")] {
+        for _ in 0..10 {
+            let wrong = format!(
+                "{}Authorization: Basic {}\r\n",
+                forwarded(ip),
+                auth("wrong-machine-secret")
+            );
+            let reply = access_request(&server, "GET", "/admin/stats", &wrong).await?;
+            assert!(reply.starts_with(b"HTTP/1.1 401"), "{ip}");
+        }
+        for (headers, status) in [
+            // Past the limit a wrong password is still only unauthenticated for the exempt client.
+            (forwarded(ip), if expected == "200" { "401" } else { "429" }),
+            (
+                format!("{}Authorization: Basic {}\r\n", forwarded(ip), admin_auth()),
+                expected,
+            ),
+        ] {
+            let reply = access_request(&server, "GET", "/admin/stats", &headers).await?;
+            assert!(
+                reply.starts_with(format!("HTTP/1.1 {status}").as_bytes()),
+                "{ip}: {}",
+                String::from_utf8_lossy(&reply)
+            );
+        }
+    }
     server.stop().await
 }
 #[tokio::test]

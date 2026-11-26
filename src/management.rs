@@ -316,7 +316,14 @@ pub(crate) fn route(
             .client_ip
             .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
     });
+    let exempt = throttled_client.is_some_and(|ip| {
+        config
+            .management_remote
+            .as_ref()
+            .is_some_and(|remote| remote.throttle_exempt(&head.connection, ip))
+    });
     if let Some(ip) = throttled_client
+        && !exempt
         && let Some(retry) = runtime
             .admin_failures
             .locked_out(ip, std::time::Instant::now())
@@ -337,7 +344,9 @@ pub(crate) fn route(
         .as_ref()
         .is_none_or(|auth| !auth.accepts(&head.headers))
     {
-        if let Some(ip) = throttled_client {
+        if let Some(ip) = throttled_client
+            && !exempt
+        {
             runtime
                 .admin_failures
                 .record_failure(ip, std::time::Instant::now());

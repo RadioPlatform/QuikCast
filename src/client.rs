@@ -7,6 +7,10 @@ pub(crate) struct ConnectionInfo {
     pub remote_address: Option<SocketAddr>,
     pub client_ip: Option<IpAddr>,
     pub user_agent: Option<String>,
+    /// The walk of a trusted proxy's `X-Forwarded-For` broke off at an unusable or
+    /// excess entry, so `client_ip` is a trusted hop rather than the client.
+    #[serde(skip)]
+    pub forwarding_rejected: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Network {
@@ -202,12 +206,15 @@ pub(crate) fn canonical_ip(ip: IpAddr) -> IpAddr {
         _ => ip,
     }
 }
+/// Trusted hops followed through `X-Forwarded-For` before giving up.
+const MAX_FORWARDED_HOPS: usize = 16;
 pub(crate) fn connection(
     peer: SocketAddr,
     headers: &http::HeaderMap,
     trusted: &crate::trusted_proxies::TrustedProxies,
 ) -> ConnectionInfo {
     let mut client = canonical_ip(peer.ip());
+    let mut forwarding_rejected = false;
     // Provider authority depends only on the independently verified transport peer.
     let cloudflare_client = if trusted.is_cloudflare(client) {
         let mut values = headers.get_all("cf-connecting-ip").iter();
@@ -228,39 +235,30 @@ pub(crate) fn connection(
     if let Some(ip) = cloudflare_client {
         client = ip;
     } else if trusted.contains(client) {
-        let values = headers.get_all("x-forwarded-for");
-        let mut iter = values.iter();
-        if let Some(header) = iter.next()
-            && iter.next().is_none()
-            && header.as_bytes().len() <= 1024
-            && let Ok(value) = header.to_str()
+        // Repeated field lines form one list in order; some proxies append their own line.
+        let mut entries = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .rev()
+            .flat_map(|line| line.as_bytes().rsplit(|byte| *byte == b','));
+        // Walk from the transport peer toward the client and stop at the first untrusted
+        // hop. Anything further left is the client's own and is never read, so it cannot
+        // spoil the addresses the proxies added.
+        let mut hops = 0;
+        while trusted.contains(client)
+            && let Some(entry) = entries.next()
         {
-            let mut addresses = [peer.ip(); 16];
-            let mut count = 0;
-            let mut valid = true;
-            for part in value.split(',') {
-                if count == addresses.len() {
-                    valid = false;
+            let address = std::str::from_utf8(entry.trim_ascii())
+                .ok()
+                .and_then(|text| text.parse::<IpAddr>().ok());
+            match address {
+                Some(ip) if hops < MAX_FORWARDED_HOPS => {
+                    client = canonical_ip(ip);
+                    hops += 1;
+                }
+                _ => {
+                    forwarding_rejected = true;
                     break;
-                }
-                match part.trim().parse::<IpAddr>() {
-                    Ok(ip) => {
-                        addresses[count] = ip;
-                        count += 1;
-                    }
-                    Err(_) => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            if valid {
-                // Walk from the transport peer toward the client. Stop at the first untrusted hop.
-                for ip in addresses[..count].iter().rev() {
-                    if !trusted.contains(client) {
-                        break;
-                    }
-                    client = canonical_ip(*ip);
                 }
             }
         }
@@ -272,6 +270,7 @@ pub(crate) fn connection(
             .get("user-agent")
             .and_then(|v| v.to_str().ok())
             .map(|s| s.chars().take(256).collect()),
+        forwarding_rejected,
     }
 }
 #[cfg(test)]
@@ -316,6 +315,7 @@ mod tests {
             connection(peer, &headers, &trusted).client_ip,
             Some("1.2.3.4".parse()?)
         );
+        assert!(!connection(peer, &headers, &trusted).forwarding_rejected);
         assert_eq!(
             connection(peer, &headers, &Default::default()).client_ip,
             Some(peer.ip())
@@ -325,19 +325,61 @@ mod tests {
             connection(peer, &headers, &trusted).client_ip,
             Some("2.3.4.5".parse()?)
         );
-        for value in ["1.2.3.4, bad", "", "1.2.3.4:80"] {
+        // An unusable entry written by the nearest proxy leaves the proxy's own address.
+        for value in ["1.2.3.4, bad", "", "1.2.3.4:80", "1.2.3.4,"] {
             headers.insert("x-forwarded-for", value.parse()?);
-            assert_eq!(
-                connection(peer, &headers, &trusted).client_ip,
-                Some(peer.ip())
-            );
+            let info = connection(peer, &headers, &trusted);
+            assert_eq!(info.client_ip, Some(peer.ip()), "{value:?}");
+            assert!(info.forwarding_rejected, "{value:?}");
+            // An untrusted peer's header is ignored, not rejected.
+            assert!(!connection(peer, &headers, &Default::default()).forwarding_rejected);
         }
-        headers.insert("x-forwarded-for", "1.2.3.4".parse()?);
-        headers.append("x-forwarded-for", "5.6.7.8".parse()?);
+        // Whatever sits left of the first untrusted hop is never read.
+        for value in [
+            "bad, 203.0.113.9".to_owned(),
+            ", 203.0.113.9".to_owned(),
+            "1.2.3.4:80, 203.0.113.9, 10.0.0.1".to_owned(),
+            format!("{}203.0.113.9", "1.2.3.4, ".repeat(40)),
+            format!("{}, 203.0.113.9", "x".repeat(2000)),
+        ] {
+            headers.insert("x-forwarded-for", value.parse()?);
+            let info = connection(peer, &headers, &trusted);
+            assert_eq!(info.client_ip, Some("203.0.113.9".parse()?), "{value:?}");
+            assert!(!info.forwarding_rejected);
+        }
+        headers.insert(
+            "x-forwarded-for",
+            http::HeaderValue::from_bytes(b"\xff, 203.0.113.9")?,
+        );
         assert_eq!(
             connection(peer, &headers, &trusted).client_ip,
-            Some(peer.ip())
+            Some("203.0.113.9".parse()?)
         );
+        // A break between trusted hops keeps the last address the walk reached.
+        headers.insert("x-forwarded-for", "1.2.3.4, bad, 10.0.0.1".parse()?);
+        let info = connection(peer, &headers, &trusted);
+        assert_eq!(info.client_ip, Some("10.0.0.1".parse()?));
+        assert!(info.forwarding_rejected);
+        // Repeated lines are one list, last line nearest.
+        for (lines, expected) in [
+            (["1.2.3.4", "5.6.7.8"], "5.6.7.8"),
+            (["bad", "203.0.113.9"], "203.0.113.9"),
+            (["1.2.3.4, 203.0.113.9", "10.0.0.1"], "203.0.113.9"),
+        ] {
+            headers.insert("x-forwarded-for", lines[0].parse()?);
+            headers.append("x-forwarded-for", lines[1].parse()?);
+            let info = connection(peer, &headers, &trusted);
+            assert_eq!(info.client_ip, Some(expected.parse()?), "{lines:?}");
+            assert!(!info.forwarding_rejected);
+        }
+        // Sixteen trusted hops are followed; a longer chain stops there.
+        for (length, expected, rejected) in [(16, "10.0.0.1", false), (17, "10.0.0.2", true)] {
+            let chain: Vec<_> = (1..=length).map(|n| format!("10.0.0.{n}")).collect();
+            headers.insert("x-forwarded-for", chain.join(",").parse()?);
+            let info = connection(peer, &headers, &trusted);
+            assert_eq!(info.client_ip, Some(expected.parse()?), "{length}");
+            assert_eq!(info.forwarding_rejected, rejected, "{length}");
+        }
         let v6peer: SocketAddr = "[::1]:1234".parse()?;
         let v6trusted =
             crate::trusted_proxies::TrustedProxies::manual(vec![Network::parse("::1/128")?]);
@@ -347,17 +389,6 @@ mod tests {
             connection(v6peer, &headers, &v6trusted).client_ip,
             Some("2001:db8::1".parse()?)
         );
-        for value in [
-            "1.2.3.4,".to_owned(),
-            vec!["1.2.3.4"; 17].join(","),
-            "x".repeat(1025),
-        ] {
-            headers.insert("x-forwarded-for", value.parse()?);
-            assert_eq!(
-                connection(peer, &headers, &trusted).client_ip,
-                Some(peer.ip())
-            );
-        }
         assert!(Network::parse("::1/129").is_err());
         Ok(())
     }

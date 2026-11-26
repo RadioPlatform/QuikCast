@@ -654,6 +654,7 @@ mgmt_apply() { # mode ips port tls  (mode: local|ips|any)
   if [ "$mode" = local ]; then
     set_table_key "$TMPD/c.toml" management allow_remote false
     del_table_key "$TMPD/c.toml" management allowed_ips
+    del_table_key "$TMPD/c.toml" management throttle_exempt_ips
     del_table_key "$TMPD/c.toml" management tls
   else
     set_table_key "$TMPD/c.toml" management allow_remote true

@@ -212,6 +212,39 @@ fn acl_entries_include_scope_index_value_and_reason() -> Result {
             vec!["trusted_proxies.ips[0]", "127.0.0.1/99", "prefix"],
         ),
         (
+            format!(
+                "{BASE}[management]\ntoken='{SECRET}{SECRET}'\nallow_remote=true\nthrottle_exempt_ips=['10.0.0.1','10.0.0.999']"
+            ),
+            vec![
+                "management.throttle_exempt_ips[1]",
+                "10.0.0.999",
+                "invalid IP",
+            ],
+        ),
+        (
+            format!(
+                "{BASE}[management]\ntoken='{SECRET}{SECRET}'\nallow_remote=true\nthrottle_exempt_ips=['2001:db8::/129']"
+            ),
+            vec![
+                "management.throttle_exempt_ips[0]",
+                "2001:db8::/129",
+                "prefix",
+            ],
+        ),
+        (
+            format!(
+                "{BASE}[management]\ntoken='{SECRET}{SECRET}'\nallow_remote=true\nthrottle_exempt_ips=['::ffff:192.0.2.0/95']"
+            ),
+            vec!["management.throttle_exempt_ips[0]", "prefix >= 96"],
+        ),
+        (
+            format!("{BASE}[management]\ntoken='{SECRET}'\nthrottle_exempt_ips=['10.0.0.1']"),
+            vec![
+                "management.throttle_exempt_ips",
+                "requires management.allow_remote = true",
+            ],
+        ),
+        (
             format!("{BASE}[access]\ncountries_allow=['US','ZZ']"),
             vec!["access.countries_allow[1]", "ZZ", "invalid country"],
         ),

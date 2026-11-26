@@ -65,7 +65,25 @@ pub(crate) struct Snapshot {
 /// Reloadable policy of an admin listener that `allow_remote` exposed.
 pub(crate) struct RemoteAdmin {
     pub allowed: Vec<crate::client::Network>,
+    throttle_exempt: Vec<crate::client::Network>,
     pub tls: bool,
+}
+impl RemoteAdmin {
+    /// Whether the failed-authentication limit skips this client. `ip` is the address
+    /// the limiter keys on. A trusted proxy's own address, resolved because its
+    /// `X-Forwarded-For` was unusable, never qualifies: the client controls that header.
+    pub(crate) fn throttle_exempt(
+        &self,
+        connection: &crate::client::ConnectionInfo,
+        ip: std::net::IpAddr,
+    ) -> bool {
+        let ip = crate::client::canonical_ip(ip);
+        !connection.forwarding_rejected
+            && self
+                .throttle_exempt
+                .iter()
+                .any(|network| network.contains(ip))
+    }
 }
 
 /// No secrets are retained in the restart comparison. Every top-level/mount field
@@ -330,7 +348,8 @@ impl Snapshot {
                 .filter(|m| m.allow_remote)
                 .map(|m| {
                     Ok::<_, Error>(RemoteAdmin {
-                        allowed: m.networks()?,
+                        allowed: m.allowed_networks()?,
+                        throttle_exempt: m.throttle_exempt_networks()?,
                         tls: m.tls,
                     })
                 })

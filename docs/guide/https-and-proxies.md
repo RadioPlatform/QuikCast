@@ -56,6 +56,7 @@ location /radio.mp3 {
     proxy_set_header Host $host;
     proxy_set_header Connection "";
     proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
 
     proxy_buffering off;
     proxy_cache off;
@@ -85,7 +86,17 @@ List the proxies you control. Quikcast then reads the `X-Forwarded-For` header, 
 ips = ["127.0.0.1", "10.0.0.0/8"]
 ```
 
-Anyone else sending that header is ignored. Quikcast reads the header from right to left and stops at the first address that is not trusted, so a visitor cannot invent their own address. Configure your proxy to *replace* an incoming `X-Forwarded-For` or *append* to it.
+Anyone else sending that header is ignored. Quikcast reads the header from right to left and stops at the first address that is not trusted, so a visitor cannot invent their own address. Configure your proxy to *replace* an incoming `X-Forwarded-For` or *append* to it, and to write plain IP addresses without ports. The exact rules are in the [`trusted_proxies` reference](/reference/configuration#ips).
+
+### Playlist links behind a proxy
+
+The `.m3u`, `.pls` and `.xspf` [playlist files](/guide/mounts#playlist-files) contain a full stream URL. When your proxy handles HTTPS, Quikcast only knows to write `https://` if the proxy says so:
+
+- Keep the visitor's `Host` header.
+- Send `X-Forwarded-Proto` with `http` or `https`, replacing any value the visitor sent (in nginx, `proxy_set_header X-Forwarded-Proto $scheme;`).
+- List the proxy in `trusted_proxies`.
+
+Forward the playlist paths too: an nginx `location /radio.mp3` block already covers `/radio.mp3.m3u`.
 
 ### Serving the console under a path prefix
 

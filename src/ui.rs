@@ -429,12 +429,15 @@ struct PublicStatus {
     public_url: Option<String>,
     listen_port: u16,
     tls: bool,
+    /// The request reached the streaming listener, so the streams share the page's address.
+    public_listener: bool,
     mounts: Vec<PublicMount>,
 }
 fn status(
     ui: &Console,
     runtime: &Runtime,
     config: &crate::reload::Snapshot,
+    public_listener: bool,
 ) -> Result<Response<HttpBody>, Error> {
     use std::sync::atomic::Ordering::Relaxed;
     let mut infos = Vec::new();
@@ -507,6 +510,7 @@ fn status(
         public_url: ui.public_url.clone(),
         listen_port: runtime.static_config.listen_port(),
         tls: config.tls.is_some(),
+        public_listener,
         mounts,
     })
 }
@@ -514,10 +518,11 @@ pub(crate) async fn route(
     request: hyper::Request<hyper::body::Incoming>,
     head: &Head,
     runtime: &Runtime,
+    public_listener: bool,
 ) -> Response<HttpBody> {
     // Resolve the current snapshot, including for a connection accepted before HUP.
     let config = runtime.config.load_full();
-    match inner(request, head, runtime, &config).await {
+    match inner(request, head, runtime, &config, public_listener).await {
         Ok(r) => r,
         Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -530,6 +535,7 @@ async fn inner(
     head: &Head,
     runtime: &Runtime,
     config: &crate::reload::Snapshot,
+    public_listener: bool,
 ) -> Result<Response<HttpBody>, Error> {
     let Some(ui) = config.ui.as_ref() else {
         return Ok(error(StatusCode::NOT_FOUND, "Not found"));
@@ -573,7 +579,7 @@ async fn inner(
             };
             return Ok(response(StatusCode::OK, body, mime));
         }
-        "/console/status" if get => return status(ui, runtime, config),
+        "/console/status" if get => return status(ui, runtime, config, public_listener),
         "/" if get && ui.mode.has_public_page() => {
             return Ok(page(include_bytes!("../ui/public.html"), &prefix, true));
         }
@@ -663,6 +669,7 @@ async fn inner(
             "public_url": ui.public_url,
             "listen_port": runtime.static_config.listen_port(),
             "tls": config.tls.is_some(),
+            "public_listener": public_listener,
         }));
     }
     if !get
@@ -870,7 +877,7 @@ mod tests {
         )?;
         let config = runtime.config.load_full();
         let ui = config.ui.as_ref().ok_or("ui")?;
-        let response = status(ui, &runtime, &config)?;
+        let response = status(ui, &runtime, &config, true)?;
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         Ok(data["mounts"]
@@ -901,7 +908,7 @@ mod tests {
             let runtime = crate::server::Server::new(config)?.runtime;
             let config = runtime.config.load_full();
             let ui = config.ui.as_ref().ok_or("ui")?;
-            let response = status(ui, &runtime, &config)?;
+            let response = status(ui, &runtime, &config, true)?;
             Ok(serde_json::from_slice(
                 &response.into_body().collect().await?.to_bytes(),
             )?)
@@ -995,13 +1002,13 @@ mod tests {
         let ui = config.ui.as_ref().ok_or("ui")?;
         let mount = runtime.mount("/radio")?.ok_or("mount")?;
         let mut source = mount.claim(crate::protocol::SourceMetadata::default())?;
-        let response = status(ui, &runtime, &config)?;
+        let response = status(ui, &runtime, &config, true)?;
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         assert_eq!(data["mounts"][0]["available"], false);
         assert!(data["mounts"][0]["bitrate_kbps"].is_null());
         source.start()?;
-        let response = status(ui, &runtime, &config)?;
+        let response = status(ui, &runtime, &config, true)?;
         let data: serde_json::Value =
             serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
         assert_eq!(data["mounts"][0]["available"], true);
