@@ -179,13 +179,25 @@ fn parse_title(
     let decoded = crate::charset::decode(encoding, &block[..end]).ok_or(())?;
     let mut text = decoded.as_str();
     let mut title = None;
+    let mut first = true;
+    // As in icecast-kh, a value ends at its first `';`, so `StreamTitle='a';b';` is
+    // titled "a". What follows a field and is not itself a `key='` field (the rest of a
+    // value that held `';`) is skipped up to its next `';`, or to the end. Only the first
+    // field must be well formed.
     while !text.trim().is_empty() {
         text = text.trim_start();
-        let (key, rest) = text.split_once("='").ok_or(())?;
-        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(());
-        }
-        let (value, rest) = rest.split_once("';").ok_or(())?;
+        let field = text
+            .split_once("='")
+            .filter(|(key, _)| is_key(key))
+            .and_then(|(key, rest)| Some((key, rest.split_once("';")?)));
+        let Some((key, (value, rest))) = field else {
+            if first {
+                return Err(());
+            }
+            text = text.split_once("';").map_or("", |(_, rest)| rest);
+            continue;
+        };
+        first = false;
         if key == "StreamTitle" {
             if title.is_some() {
                 return Err(());
@@ -200,6 +212,9 @@ fn parse_title(
     }
     Ok(title)
 }
+fn is_key(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 
 #[cfg(test)]
 mod tests {
@@ -210,7 +225,8 @@ mod tests {
         let mut wire = Vec::new();
         for block in [
             b"StreamTitle='Track';".as_slice(),
-            b"StreamTitle='bad;title';".as_slice(),
+            b"StreamTitle='bad\ttitle';".as_slice(),
+            b"StreamTitle='Aso; Khadisma - Little Windy';".as_slice(),
             b"StreamTitle='';".as_slice(),
             b"".as_slice(),
         ] {
@@ -236,8 +252,16 @@ mod tests {
                 })?;
             }
             demux.finish()?;
-            assert_eq!(audio, b"abcabcabcabc");
-            assert_eq!(titles, vec![icy::block("Track")?, icy::empty_block()]);
+            assert_eq!(audio, b"abcabcabcabcabc");
+            // A relayed ";" is kept and served unchanged.
+            assert_eq!(
+                titles,
+                vec![
+                    icy::block("Track")?,
+                    icy::block("Aso; Khadisma - Little Windy")?,
+                    icy::empty_block()
+                ]
+            );
             assert_eq!(rejected, 1);
         }
         Ok(())
@@ -267,6 +291,54 @@ mod tests {
             parse_title(b"StreamUrl='https://station.test';", encoding_rs::UTF_8),
             Ok(None)
         );
+        Ok(())
+    }
+    #[test]
+    fn relayed_title_ends_at_the_first_quote_semicolon() -> Result<(), Error> {
+        // As in icecast-kh: the title ends at its first `';` and the block is kept.
+        let utf8 = encoding_rs::UTF_8;
+        for (wire, title) in [
+            (b"StreamTitle='a';b';".as_slice(), "a"),
+            (b"StreamTitle='a';b';\0\0\0", "a"),
+            (b"StreamTitle='a';b", "a"),
+            (b"StreamTitle='a';\nb';", "a"),
+            (b"StreamTitle='a';x y='b';", "a"),
+            (b"StreamTitle='a';StreamUrl='x", "a"),
+            (b"StreamTitle='It';s Mine';StreamUrl='x';", "It"),
+            (b"StreamUrl='x';StreamTitle='a';b';c';", "a"),
+            (
+                b"StreamTitle='a';b';  StreamUrl='https://s.test/?a=1';",
+                "a",
+            ),
+            (
+                b"StreamTitle='Aso; Khadisma - Little Windy';",
+                "Aso; Khadisma - Little Windy",
+            ),
+            (b"StreamTitle='';StreamUrl='x';", ""),
+        ] {
+            let expected = if title.is_empty() {
+                icy::empty_block()
+            } else {
+                icy::block(title)?
+            };
+            assert_eq!(parse_title(wire, utf8), Ok(Some(expected)), "{wire:?}");
+        }
+        for wire in [
+            b"StreamUrl='a';b';".as_slice(),
+            b"StreamUrl='x';StreamTitle='a",
+        ] {
+            assert_eq!(parse_title(wire, utf8), Ok(None), "{wire:?}");
+        }
+        // Still rejected: a malformed first field, a duplicate title, control text.
+        for wire in [
+            b"StreamTitle='a'".as_slice(),
+            b"Stream Title='a';",
+            b"StreamTitle='a';StreamTitle='b';",
+            b"StreamTitle='a';b';StreamTitle='c';",
+            b"StreamTitle='a\tb';",
+        ] {
+            assert_eq!(parse_title(wire, utf8), Err(()), "{wire:?}");
+        }
         Ok(())
     }
     #[test]

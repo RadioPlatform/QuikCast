@@ -571,6 +571,22 @@ async fn icecast_admin_metadata_aliases_match_api_metadata() -> TestResult {
             "mount=%2Fstation.mp3&mode=updinfo&artist=Artist&title=Title",
             "Artist - Title",
         ),
+        // AzuraCast joins artists with "; ", encoded or not; it is served unchanged.
+        (
+            "/admin/metadata",
+            "mount=%2Fstation.mp3&mode=updinfo&song=Aso%3B+Khadisma+-+Little+Windy",
+            "Aso; Khadisma - Little Windy",
+        ),
+        (
+            "/admin/metadata.xsl",
+            "mount=%2Fstation.mp3&mode=updinfo&song=M+e+a+d+o+w;+Drxnk;+Satyr+-+Leaves",
+            "M e a d o w; Drxnk; Satyr - Leaves",
+        ),
+        (
+            "/admin/metadata",
+            "mount=%2Fstation.mp3&mode=updinfo&artist=Odd+Panda;+Hikari&title=Idyllic+Delight",
+            "Odd Panda; Hikari - Idyllic Delight",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -716,7 +732,7 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
     assert!(cross.starts_with(b"HTTP/1.1 401"));
     for query in [
         "song=A%00B",
-        "song=A%3BB",
+        "song=A%0AB",
         "song=%FF",
         "song=%ZZ",
         "song=A&song=B",
@@ -752,6 +768,50 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
             .await?
             .starts_with(b"HTTP/1.1 400")
     );
+    // ";" is part of the value, raw or as %3B, and is served unchanged. Only the ";"
+    // of "';" becomes ",", so the title cannot end the field early.
+    // Titles differ so each update is sent: an unchanged title sends no block.
+    for (seed, query, title) in [
+        (
+            8,
+            "song=Aso;+Khadisma+-+Little+Windy",
+            "Aso; Khadisma - Little Windy",
+        ),
+        (
+            9,
+            "song=Odd+Panda%3B+Hikari+-+Idyllic+Delight",
+            "Odd Panda; Hikari - Idyllic Delight",
+        ),
+        (
+            10,
+            "song=Bustin%27%3B+Someone+-+Song",
+            "Bustin', Someone - Song",
+        ),
+        (
+            11,
+            "song=a';StreamUrl='https://x.test/",
+            "a',StreamUrl='https://x.test/",
+        ),
+    ] {
+        let response = update_title(&server, query, SECRET).await?;
+        assert!(response.starts_with(b"HTTP/1.1 200"), "{query}");
+        let metadata = read_icy_interval(&mut encoder, &mut reader, &mut plain, seed).await?;
+        let expected = format!("StreamTitle='{title}';");
+        assert_eq!(
+            metadata.split(|b| *b == 0).next(),
+            Some(expected.as_bytes())
+        );
+    }
+    let long = format!("song={}", ";".repeat(1024));
+    update_title(&server, &long, SECRET).await?;
+    let maximum = read_icy_interval(&mut encoder, &mut reader, &mut plain, 12).await?;
+    assert_eq!(maximum.len(), 1040);
+    assert_eq!(&maximum[13..1037], vec![b';'; 1024]);
+    assert!(
+        update_title(&server, &format!("song={}", ";".repeat(1025)), SECRET)
+            .await?
+            .starts_with(b"HTTP/1.1 400")
+    );
     drop(encoder);
     drop(reader);
     drop(plain);
@@ -772,7 +832,7 @@ async fn icy_titles_authentication_clearing_and_generation_reset() -> TestResult
         read_icy_interval(&mut successor, &mut next, &mut next_plain, 7).await?,
         b"StreamTitle='';\0"
     );
-    assert_eq!(metric(&server.metrics, "metadata_updates_total"), 4);
+    assert_eq!(metric(&server.metrics, "metadata_updates_total"), 9);
     drop(successor);
     drop(next);
     drop(next_plain);

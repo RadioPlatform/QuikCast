@@ -11,15 +11,32 @@ pub(crate) struct Update {
     pub block: Bytes,
 }
 
+/// Every title, from a metadata request or a relayed upstream, is framed here.
+///
+/// As in icecast-kh, the title goes out verbatim, `;` included (AzuraCast joins several
+/// artists with "; "). The one exception is `';`, which readers take as the end of
+/// the field: its `;` is served as `,`, so `Bustin'; Someone - Song` stays whole as
+/// `Bustin', Someone - Song`. Both are one byte, and UTF-8 never uses 0x3B inside a
+/// multi-byte character, so the text stays valid, its length is unchanged, and
+/// `MAX_TITLE` bounds the served title exactly. The first `';` in the block is
+/// therefore always the terminator, even when the title ends with `'`.
 pub(crate) fn block(title: &str) -> Result<Bytes, Error> {
-    if title.len() > MAX_TITLE || title.chars().any(|c| c.is_control() || c == ';') {
+    if title.len() > MAX_TITLE || title.chars().any(char::is_control) {
         return Err(Error::MalformedRequest);
     }
     let length = (title.len() + 15).div_ceil(16) * 16;
     let mut bytes = vec![0; 1 + length];
     bytes[0] = (length / 16) as u8;
     bytes[1..14].copy_from_slice(b"StreamTitle='");
-    bytes[14..14 + title.len()].copy_from_slice(title.as_bytes());
+    let mut previous = 0;
+    for (slot, byte) in bytes[14..14 + title.len()].iter_mut().zip(title.bytes()) {
+        *slot = if byte == b';' && previous == b'\'' {
+            b','
+        } else {
+            byte
+        };
+        previous = byte;
+    }
     bytes[14 + title.len()..16 + title.len()].copy_from_slice(b"';");
     Ok(Bytes::from(bytes))
 }
@@ -97,7 +114,8 @@ mod tests {
             "song=%ZZ",
             "song=%FF",
             "song=%00",
-            "song=a%3Bb",
+            "song=a%0Ab",
+            "song=a%7Fb",
             "song=first&song=second",
             "song=x&charset=no-such-charset",
             "song=x&charset=utf-16le",
@@ -129,6 +147,90 @@ mod tests {
         );
         Ok(())
     }
+    fn served(update: &Update) -> &[u8] {
+        let text = &update.block[1..];
+        &text[..text.iter().position(|b| *b == 0).unwrap_or(text.len())]
+    }
+    #[test]
+    fn semicolons_in_titles_are_served_verbatim() -> Result<(), Error> {
+        // AzuraCast joins several artists with "; ". These three titles were rejected.
+        let prefix = "mount=%2Flofi&mode=updinfo&";
+        for (raw, encoded, artist, title) in [
+            (
+                "Aso; Khadisma - Little Windy",
+                "Aso%3B+Khadisma+-+Little+Windy",
+                "Aso%3B+Khadisma",
+                "Little+Windy",
+            ),
+            (
+                "M e a d o w; Drxnk; Satyr - Leaves",
+                "M+e+a+d+o+w%3B+Drxnk%3B+Satyr+-+Leaves",
+                "M+e+a+d+o+w%3B+Drxnk%3B+Satyr",
+                "Leaves",
+            ),
+            (
+                "Odd Panda; Hikari - Idyllic Delight",
+                "Odd+Panda%3B+Hikari+-+Idyllic+Delight",
+                "Odd+Panda%3B+Hikari",
+                "Idyllic+Delight",
+            ),
+        ] {
+            let wire = format!("StreamTitle='{raw}';");
+            // A raw, unencoded ";" stays inside the value; it is not a field separator.
+            let unencoded = raw.replace(' ', "+");
+            for query in [
+                format!("{prefix}song={unencoded}"),
+                format!("{prefix}song={encoded}"),
+                format!("{prefix}artist={artist}&title={title}"),
+                format!(
+                    "{prefix}artist={}&title={title}",
+                    artist.replace("%3B", ";")
+                ),
+            ] {
+                let update = Update::parse(&query, |_| None)?;
+                assert_eq!(update.mount, "/lofi");
+                assert_eq!(served(&update), wire.as_bytes(), "{query}");
+            }
+        }
+        let update = Update::parse(&format!("{prefix}song=;a;;b;&x=1"), |_| None)?;
+        assert_eq!(served(&update), b"StreamTitle=';a;;b;';");
+        assert_eq!(block(&";".repeat(MAX_TITLE))?.len(), MAX_BLOCK);
+        assert!(block(&";".repeat(MAX_TITLE + 1)).is_err());
+        assert!(block("a;\nb").is_err());
+        Ok(())
+    }
+    #[test]
+    fn quote_semicolon_in_a_request_title_cannot_end_the_field() -> Result<(), Error> {
+        // Only the ";" of "';" changes; the update is accepted and the rest is kept.
+        let prefix = "mount=%2Flofi&mode=updinfo&";
+        for (query, wire) in [
+            (
+                "song=Bustin%27%3B+Someone+-+Song",
+                b"StreamTitle='Bustin', Someone - Song';".as_slice(),
+            ),
+            (
+                "song=Bustin';+Someone+-+Song",
+                b"StreamTitle='Bustin', Someone - Song';",
+            ),
+            (
+                "artist=Kids'&title=';StreamUrl='https://x.test/'",
+                b"StreamTitle='Kids' - ',StreamUrl='https://x.test/'';",
+            ),
+            ("song=a';;b''';c", b"StreamTitle='a',;b''',c';"),
+            ("song=a';", b"StreamTitle='a',';"),
+            ("song=Rockin'", b"StreamTitle='Rockin'';"),
+            ("song='", b"StreamTitle=''';"),
+        ] {
+            let update = Update::parse(&format!("{prefix}{query}"), |_| None)?;
+            assert_eq!(served(&update), wire, "{query}");
+        }
+        // A 1024-byte title of "';" pairs still fits: the change keeps the length.
+        let long = "';".repeat(MAX_TITLE / 2);
+        assert_eq!(block(&long)?.len(), MAX_BLOCK);
+        assert_eq!(block(&long)?, block(&"',".repeat(MAX_TITLE / 2))?);
+        assert!(block(&format!("{long}x")).is_err());
+        Ok(())
+    }
     proptest::proptest! {
         #![proptest_config(proptest::test_runner::Config::with_cases(2048))]
         #[test]
@@ -136,6 +238,11 @@ mod tests {
             if let Ok(update) = Update::parse(&query, |_| None) {
                 proptest::prop_assert!(update.block.len() <= MAX_BLOCK);
                 proptest::prop_assert_eq!(update.block.len(), 1 + usize::from(update.block[0]) * 16);
+                // The first "';" after the opening quote is the one that ends the field.
+                let text = &update.block[14..];
+                let used = text.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+                let first = text.windows(2).position(|w| w == b"';");
+                proptest::prop_assert_eq!(first, Some(used - 2));
             }
         }
     }

@@ -310,10 +310,15 @@ async fn remote_icy_is_stripped_track_normalized_and_bad_text_isolated() -> Resu
     let mut wire = vec![];
     for (i, audio) in MP3[..4096].chunks(512).enumerate() {
         wire.extend_from_slice(audio);
+        // An upstream ";" (AzuraCast joins artists with it) is served unchanged; a
+        // control character still rejects the block and keeps the last title; and,
+        // as in icecast-kh, a title ends at its first "';" instead of being rejected.
         let title = if i == 0 {
-            b"StreamTitle='A track';".as_slice()
+            b"StreamTitle='Aso; Khadisma - Little Windy';".as_slice()
         } else if i == 1 {
-            b"StreamTitle='bad;title';".as_slice()
+            b"StreamTitle='bad\ttitle';".as_slice()
+        } else if i == 2 {
+            b"StreamTitle='Odd Panda; Hikari - Idyllic Delight';Junk';".as_slice()
         } else {
             b"".as_slice()
         };
@@ -327,7 +332,10 @@ async fn remote_icy_is_stripped_track_normalized_and_bad_text_isolated() -> Resu
     timeout(Duration::from_secs(2), listener.read_exact(&mut received)).await??;
     assert_eq!(received, MP3[..4096]);
     let (_, source) = server.api("GET", "/api/sources/relay").await?;
-    assert_eq!(source["track"]["title"], "A track");
+    assert_eq!(
+        source["track"]["title"],
+        "Odd Panda; Hikari - Idyllic Delight"
+    );
     let (_, info) = server.api("GET", "/api/relays/relay").await?;
     assert_eq!(info["metadata_rejections_total"], 1);
     assert!(info["response_body_bytes_total"].as_u64().ok_or("bytes")? > 4096);
