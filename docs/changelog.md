@@ -2,6 +2,12 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.3.8 (2026-11-26)
+
+- **Titles with `;` no longer leave a stale song.** A metadata update whose title contained `;` was rejected with `400 Bad Request`, so listeners kept seeing the previous track until a title without one arrived. AzuraCast joins several artists with `; `, as in `Aso; Khadisma - Little Windy`, so this happened often. As in icecast-kh, `;` is now accepted on `/admin/metadata`, `/admin/metadata.xsl` and `/api/metadata`, written raw or as `%3B`, in `song` or in `artist` and `title`, and served unchanged. Control characters and titles over 1,024 bytes are still rejected.
+- **`';` in a title cannot cut it short.** Players read `';` as the end of `StreamTitle='...';`. When a title from a metadata update contains `';`, that `;` is served as `,`, so `Bustin'; Someone - Song` goes out as `Bustin', Someone - Song` instead of being cut or adding a false field. The update is still accepted.
+- **Relayed titles containing `';` are kept.** A relay upstream that sends an unescaped `';` inside a title, such as `StreamTitle='a';b';`, had the whole block rejected and kept the old title. As in icecast-kh, the title now ends at the first `';` and the rest is skipped.
+
 ## 0.3.7 (2026-11-26)
 
 - **Playlist links use `https://` behind an HTTPS proxy.** `.m3u`, `.pls` and `.xspf` files pointed at `http://` when a reverse proxy handled TLS. Quikcast now follows `X-Forwarded-Proto` from [`trusted_proxies`](/reference/configuration#trusted-proxies). With nginx, add `proxy_set_header X-Forwarded-Proto $scheme;`. See [Playlist links behind a proxy](/guide/https-and-proxies#playlist-links-behind-a-proxy).
