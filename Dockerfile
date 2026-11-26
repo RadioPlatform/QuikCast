@@ -9,9 +9,11 @@
 #
 # Notes:
 # - `listen` MUST be 0.0.0.0:8000 inside the container (see config/quikcast.docker.toml).
-# - `admin_listen` MUST stay loopback (127.0.0.1:9090); startup validation rejects
-#   a non-loopback admin binding. Do not publish 9090. The HEALTHCHECK below hits
-#   it from inside the container, where /health/live, /health/ready and /metrics live.
+# - `admin_listen` defaults to loopback (127.0.0.1:9090) and 9090 should not be
+#   published. A non-loopback address needs [management] allow_remote = true and a
+#   token of at least 32 bytes. The HEALTHCHECK below calls
+#   http://127.0.0.1:9090/health/live inside the container, so keep that address
+#   reachable over plain HTTP (see "Remote management" in the configuration reference).
 # - The operator UI and country database are embedded in the binary; no Node.js
 #   or extra runtime is needed (ui/style.css is checked in, see ui/build.mjs).
 # - The container runs as the non-root `quikcast` user, so mounted secret files
@@ -60,11 +62,11 @@ USER quikcast:quikcast
 ENV QUIKCAST_CONFIG=/etc/quikcast/quikcast.toml \
     RUST_LOG=quikcast=info
 
-# Public streaming listener only. admin_listen (127.0.0.1:9090) stays internal
-# by design — see config validation in src/config.rs.
+# Public streaming listener only. The admin listener (9090) is internal unless
+# [management] allow_remote = true — see config validation in src/config.rs.
 EXPOSE 8000
 
-# Admin endpoints are loopback-only, so probe from inside the container.
+# The admin listener is loopback by default, so probe from inside the container.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:9090/health/live > /dev/null || exit 1
 

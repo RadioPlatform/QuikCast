@@ -18,7 +18,7 @@ This file is the complete documentation for configuring **Quikcast**, a self-hos
 - **Secrets live in files**, referenced with `secret_file`/`token_file`/`password_file`. Secrets are 16-512 bytes; one final newline is stripped. Generate one with `openssl rand -hex 16 > secrets/radio-source`. Inline `secret = "..."` exists but prefer files. For every credential setting, set **exactly one** of the file or inline form.
 - **Use a distinct secret per scope** (each mount, the HLS ingest credential, the management token, signing keys). The HLS secret must differ from every mount secret.
 - **Usernames** are 1-64 ASCII graphic bytes, no whitespace or `:`. The default source username is `source`.
-- **Two listeners.** `listen` (default `127.0.0.1:8000`) is public: listeners, encoders, HLS. `admin_listen` (default `127.0.0.1:9090`) is private and **must be a loopback address** unless `[management] allow_remote = true` is set (which also needs a token; see Part 5): it serves `/health/live`, `/health/ready`, `/metrics`, the management API and the HLS ingest API. In Docker set `listen = "0.0.0.0:8000"` and keep `admin_listen` on loopback; never publish the admin port.
+- **Two listeners.** `listen` (default `127.0.0.1:8000`) is public: listeners, encoders, HLS. `admin_listen` (default `127.0.0.1:9090`) is private and **must be a loopback address** unless `[management] allow_remote = true` is set (which also needs a token; see Part 5): it serves `/health/live`, `/health/ready`, `/metrics`, the management API and the HLS ingest API. In Docker set `listen = "0.0.0.0:8000"` and keep `admin_listen` on loopback and the admin port unpublished unless the user needs remote management.
 - **A mount** is a stream path such as `/radio.mp3` fed by one encoder at a time. Paths start with `/`, have no trailing `/`, use only letters, digits and `/ . _ - ~`, are case-sensitive and canonical, and must not be `/` or sit under the reserved prefixes `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui`, `/console`. Nested paths such as `/stations/jazz` are fine; there is no parent/child relationship between `/stations` and `/stations/jazz`. 1 to `limits.max_mounts` static mounts (default 64, max 1024).
 - **Mounts need credentials** (`secret_file` or `secret`) unless `[sources]` supplies usable global source credentials.
 - **Playlist files.** Appending `.m3u`, `.pls` or `.xspf` to a mount path (for example `/stations/jazz.m3u`) returns a one-entry playlist pointing at the stream. See "Playlist files" in Part 2.
@@ -65,7 +65,7 @@ Each recipe is a fragment to merge into the config. Details and all options are 
 | Operator web console | `[console]` (alias `[ui]`; use one spelling per file) with `enabled = true`, `mode`, `username`, `password_file`; `secure_cookie = true` behind HTTPS | Part 4, "Operator console" |
 | Public "is the station live?" page | `[console]` with `enabled = true` and `mode = "public"` (or `"both"`). It lists every mount, including encoder-created ones, unless `public_mounts` names some (configured mounts only) or is `[]`. | Part 4, "Operator console" |
 | Handle more listeners / tune memory | `[limits]` (restart). Startup rejects combinations whose memory budgets do not fit; the message says how much. | Part 5, "Capacity and limits" |
-| Deploy in Docker/Dokploy | Start from Appendix C; `listen = "0.0.0.0:8000"`, admin stays loopback | Part 4, "Deploy on Dokploy" |
+| Deploy in Docker/Dokploy | Start from Appendix C; `listen = "0.0.0.0:8000"`, admin stays loopback unless remote management is needed | Part 4, "Deploy on Dokploy" |
 
 ## Common mistakes
 
@@ -326,7 +326,7 @@ services:
     image: ghcr.io/radioplatform/quikcast:latest
     restart: unless-stopped
     ports:
-      - "8000:8000"          # the public listener. Never publish 9090.
+      - "8000:8000"          # the public listener. Leave 9090 unpublished.
     volumes:
       - ./secrets:/etc/quikcast/secrets:ro
     ulimits:
@@ -438,10 +438,10 @@ docker run -d --name quikcast --restart unless-stopped \
 
 Every option is in the "Configuration reference", and the config generator builds a file for you.
 
-> **Warning: Two settings must stay as they are in a container**
+> **Warning: Check these two settings in a container**
 >
 > - `listen = "0.0.0.0:8000"`. With the default `127.0.0.1`, Docker has nothing to forward to and the port looks open but never answers.
-> - `admin_listen = "127.0.0.1:9090"`. Quikcast refuses to start with an admin address that is not loopback. Do not publish port 9090.
+> - `admin_listen = "127.0.0.1:9090"`. Keep it, and do not publish port 9090, unless something outside the container needs the admin address. That takes remote management (see "Configuration reference").
 
 ### Tags and updates
 
@@ -544,7 +544,7 @@ docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5
 | `Permission denied` on a secret, or the container exits straight away | The container runs as user ID 1000 and cannot read the file. Run `chmod 644` on secret files and `chmod 755` on the folder, or `chown 1000:1000` them. |
 | Port 8000 is open but nothing answers | `listen` is `127.0.0.1` inside the container. Set `listen = "0.0.0.0:8000"`. |
 | `docker ps` says `unhealthy` | Run `docker logs quikcast`. The most common cause is a config error; fix it and check it with `--check`. |
-| Startup fails with `admin_listen` not loopback | Keep `admin_listen = "127.0.0.1:9090"` and do not publish 9090. |
+| Startup fails with `admin_listen` not loopback | Use `admin_listen = "127.0.0.1:9090"`, or turn on remote management (see "Configuration reference"). |
 | The station stops accepting around 1,000 listeners | Raise the file limit: `--ulimit nofile=65536:65536`. |
 | Every listener shows the same address | Add your proxy's network to `[trusted_proxies]`. |
 | `manifest unknown` or `denied` when pulling | The tag does not exist (check spelling and the [package page](https://github.com/orgs/RadioPlatform/packages)), or the package is not public yet. |
@@ -2378,7 +2378,7 @@ A short list of things to do before you put real listeners on your station, foll
 
 - [ ] **Validate the config:** `quikcast --config quikcast.toml --check`
 - [ ] **Use HTTPS**, either built in or via a proxy (see "HTTPS and proxies").
-- [ ] **Keep the admin address private.** `admin_listen` must be loopback. Never forward `/api`, `/internal`, `/health` or `/metrics`.
+- [ ] **Keep the admin address private.** Leave `admin_listen` on loopback unless you need remote management (see "Configuration reference"). Never forward `/api`, `/internal`, `/health` or `/metrics`.
 - [ ] **Use unique, random passwords** for each mount, HLS, the management token and the console. Keep them in files readable only by the service user (`chmod 600`).
 - [ ] **Set listener limits** that match your server's bandwidth. See "Capacity and limits".
 - [ ] **Set up monitoring:** scrape `/metrics` and alert when `active_sources` is 0. See "Monitoring".
@@ -2662,7 +2662,7 @@ Find your symptom, then apply the fix.
 | `secret_file: failed to read ...` | The path is wrong or unreadable. Paths are relative to the **config file**, not your current folder. |
 | `... exactly one of secret or secret_file` | Set one, not both and not neither. |
 | `Address already in use` | Another program (maybe a second Quikcast) uses that port. Stop it or change `listen`. |
-| `admin_listen` rejected | It must be a loopback address such as `127.0.0.1:9090`. |
+| `admin_listen` rejected | Use a loopback address such as `127.0.0.1:9090`, or turn on remote management (see "Configuration reference"). |
 | `retained audio budget cannot cover admission reservations` | Your listener limits need more memory than the budget; the message says how much. Lower `max_listeners` or raise `retained_audio_budget`. See "Capacity and limits". |
 | `logging stdout must be a pipe, socket, terminal...` | You redirected output straight to a file. Use `\| tee file.log`, systemd or Docker. |
 | `relay ... requires a unique configured local mount` | A `[[relays]]` `mount` must match a `[[mounts]]` `path` exactly. |
@@ -2990,6 +2990,8 @@ What it does not do:
 - `/health/live`, `/health/ready` and `/metrics` share this listener and stay unauthenticated, so they are reachable too, and so are the HLS ingest routes (`/internal/...`, protected by the HLS producer credential). Use `allowed_ips` or a firewall to keep them private.
 - Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
+
+In a container, the Quikcast image checks its own health at `http://127.0.0.1:9090/health/live`. Keep `admin_listen` on port `9090` (`"0.0.0.0:9090"`), include `127.0.0.1` in `allowed_ips` if you set it, and leave `tls` off. Otherwise Docker reports the container as unhealthy.
 
 ### `[icecast_admin]`
 
@@ -4418,7 +4420,7 @@ The token must contain 32–512 printable ASCII bytes without spaces. Use a gene
 
 Every endpoint below requires `Authorization: Bearer <token>`; the scheme is case-insensitive. Missing, incorrect, malformed, or oversized bearer credentials receive 401 `unauthorized`, with a Bearer challenge. Comparison uses fixed-size padded arrays and constant-time length/content comparison. At most 519 authorization bytes are accepted. The request parser additionally caps all headers at 16 KiB and 64 fields; duplicate Authorization fields or invalid HTTP framing are rejected by the transport parser. Transport failures before routing remain the existing finite HTTP errors (400, 408, 417, or 431), rather than API JSON.
 
-If `[management]` is omitted, `/api` fails closed with 401 for every request. Health and metrics remain lightweight, loopback-only operational endpoints without the management token. Listener and source routes never require this token.
+If `[management]` is omitted, `/api` fails closed with 401 for every request. Health and metrics remain lightweight operational endpoints on the admin listener that need no management token. Listener and source routes never require this token.
 
 Examples assume a securely supplied environment variable:
 
@@ -5966,7 +5968,7 @@ Some limits are built in and have no setting:
 
 #### Admin address
 
-The private listener (`admin_listen`, default `127.0.0.1:9090`). It serves health checks, metrics, the management API and the HLS ingest API. It must be a loopback address.
+The private listener (`admin_listen`, default `127.0.0.1:9090`). It serves health checks, metrics, the management API and the HLS ingest API. It must be a loopback address unless remote management (see "Configuration reference") is on.
 
 #### Backup stream
 
@@ -6633,10 +6635,14 @@ secret_file = "secrets/radio-source"
 # - listen MUST be 0.0.0.0:8000 in the container, otherwise the port mapping
 #   has nothing to forward to. The repo example defaults to 127.0.0.1, which
 #   only works for bare-metal local runs.
-# - admin_listen MUST stay 127.0.0.1:9090. Startup validation in src/config.rs
-#   rejects a non-loopback admin binding, and /health/live, /health/ready and
-#   /metrics only exist on that listener. Do NOT publish 9090 in Dokploy;
-#   the Dockerfile HEALTHCHECK probes it from inside the container.
+# - Keep admin_listen on 127.0.0.1:9090 unless something outside the container
+#   needs it, and do not publish 9090 in Dokploy. /health/live, /health/ready and
+#   /metrics only exist on that listener, and the Dockerfile HEALTHCHECK probes it
+#   from inside the container.
+# - Remote management: set admin_listen = "0.0.0.0:9090" and
+#   [management] allow_remote = true with a token of at least 32 bytes. Health and
+#   metrics stay unauthenticated there. If you set allowed_ips, include 127.0.0.1,
+#   and leave management.tls off, or the HEALTHCHECK fails.
 # - Behind Dokploy/Traefik, set trusted_proxies if you need real client IPs:
 #     [trusted_proxies]
 #     ips = ["10.0.0.0/8"]   # adjust to your Dokploy network

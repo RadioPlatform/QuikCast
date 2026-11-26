@@ -6,7 +6,7 @@ A short list of things to do before you put real listeners on your station, foll
 
 - [ ] **Validate the config:** `quikcast --config quikcast.toml --check`
 - [ ] **Use HTTPS**, either [built in or via a proxy](/guide/https-and-proxies).
-- [ ] **Keep the admin address private.** `admin_listen` must be loopback. Never forward `/api`, `/internal`, `/health` or `/metrics`.
+- [ ] **Keep the admin address private.** Leave `admin_listen` on loopback unless you need [remote management](/reference/configuration#remote-management). Never forward `/api`, `/internal`, `/health` or `/metrics`.
 - [ ] **Use unique, random passwords** for each mount, HLS, the management token and the console. Keep them in files readable only by the service user (`chmod 600`).
 - [ ] **Set listener limits** that match your server's bandwidth. See [Capacity and limits](/reference/limits#choosing-a-listener-limit).
 - [ ] **Set up monitoring:** scrape `/metrics` and alert when `active_sources` is 0. See [Monitoring](/guide/monitoring).

@@ -2,7 +2,7 @@
 
 ### Admin address
 
-The private listener (`admin_listen`, default `127.0.0.1:9090`). It serves health checks, metrics, the management API and the HLS ingest API. It must be a loopback address.
+The private listener (`admin_listen`, default `127.0.0.1:9090`). It serves health checks, metrics, the management API and the HLS ingest API. It must be a loopback address unless [remote management](/reference/configuration#remote-management) is on.
 
 ### Backup stream
 

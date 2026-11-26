@@ -43,7 +43,7 @@ ENV QUIKCAST_CONFIG=/etc/quikcast/quikcast.toml \
 # Public streaming listener only. admin_listen (127.0.0.1:9090) stays internal by design.
 EXPOSE 8000
 
-# Admin endpoints are loopback-only, so probe from inside the container.
+# The admin listener is loopback by default, so probe from inside the container.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:9090/health/live > /dev/null || exit 1
 

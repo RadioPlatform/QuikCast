@@ -29,7 +29,7 @@ services:
     image: ghcr.io/radioplatform/quikcast:latest
     restart: unless-stopped
     ports:
-      - "8000:8000"          # the public listener. Never publish 9090.
+      - "8000:8000"          # the public listener. Leave 9090 unpublished.
     volumes:
       - ./secrets:/etc/quikcast/secrets:ro
     ulimits:
@@ -141,9 +141,9 @@ docker run -d --name quikcast --restart unless-stopped \
 
 Every option is in the [configuration reference](/reference/configuration), and the [config generator](/reference/config-generator) builds a file for you.
 
-::: warning Two settings must stay as they are in a container
+::: warning Check these two settings in a container
 - `listen = "0.0.0.0:8000"`. With the default `127.0.0.1`, Docker has nothing to forward to and the port looks open but never answers.
-- `admin_listen = "127.0.0.1:9090"`. Quikcast refuses to start with an admin address that is not loopback. Do not publish port 9090.
+- `admin_listen = "127.0.0.1:9090"`. Keep it, and do not publish port 9090, unless something outside the container needs the admin address. That takes [remote management](/reference/configuration#remote-management).
 :::
 
 ## Tags and updates
@@ -247,7 +247,7 @@ docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5
 | `Permission denied` on a secret, or the container exits straight away | The container runs as user ID 1000 and cannot read the file. Run `chmod 644` on secret files and `chmod 755` on the folder, or `chown 1000:1000` them. |
 | Port 8000 is open but nothing answers | `listen` is `127.0.0.1` inside the container. Set `listen = "0.0.0.0:8000"`. |
 | `docker ps` says `unhealthy` | Run `docker logs quikcast`. The most common cause is a config error; fix it and check it with `--check`. |
-| Startup fails with `admin_listen` not loopback | Keep `admin_listen = "127.0.0.1:9090"` and do not publish 9090. |
+| Startup fails with `admin_listen` not loopback | Use `admin_listen = "127.0.0.1:9090"`, or turn on [remote management](/reference/configuration#remote-management). |
 | The station stops accepting around 1,000 listeners | Raise the file limit: `--ulimit nofile=65536:65536`. |
 | Every listener shows the same address | Add your proxy's network to `[trusted_proxies]`. |
 | `manifest unknown` or `denied` when pulling | The tag does not exist (check spelling and the [package page](https://github.com/orgs/RadioPlatform/packages)), or the package is not public yet. |

@@ -249,6 +249,8 @@ What it does not do:
 - Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
 
+In a container, the Quikcast image checks its own health at `http://127.0.0.1:9090/health/live`. Keep `admin_listen` on port `9090` (`"0.0.0.0:9090"`), include `127.0.0.1` in `allowed_ips` if you set it, and leave `tls` off. Otherwise Docker reports the container as unhealthy.
+
 ## `[icecast_admin]`
 
 Serves Icecast's admin API on the public listener, so Icecast control panels and monitoring tools can use Quikcast as a remote Icecast server. It is off unless this table exists. See [Icecast-compatible admin API](/guide/icecast-api).

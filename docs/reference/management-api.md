@@ -34,7 +34,7 @@ The token must contain 32–512 printable ASCII bytes without spaces. Use a gene
 
 Every endpoint below requires `Authorization: Bearer <token>`; the scheme is case-insensitive. Missing, incorrect, malformed, or oversized bearer credentials receive 401 `unauthorized`, with a Bearer challenge. Comparison uses fixed-size padded arrays and constant-time length/content comparison. At most 519 authorization bytes are accepted. The request parser additionally caps all headers at 16 KiB and 64 fields; duplicate Authorization fields or invalid HTTP framing are rejected by the transport parser. Transport failures before routing remain the existing finite HTTP errors (400, 408, 417, or 431), rather than API JSON.
 
-If `[management]` is omitted, `/api` fails closed with 401 for every request. Health and metrics remain lightweight, loopback-only operational endpoints without the management token. Listener and source routes never require this token.
+If `[management]` is omitted, `/api` fails closed with 401 for every request. Health and metrics remain lightweight operational endpoints on the admin listener that need no management token. Listener and source routes never require this token.
 
 Examples assume a securely supplied environment variable:
 
