@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.3.9 (2026-11-27)
+
+- **Custom HTTP response headers.** A top-level `[headers]` table adds headers to every response on the public listener, and `[mounts.headers]` adds them to one mount's listeners, replacing a global value of the same name. Use them for CORS on browser players, `X-Robots-Tag` and the like. Headers Quikcast must control, such as `Content-Type`, `Content-Length` and `Connection`, are refused. Both apply on reload. See [`[headers]`](/reference/configuration#headers).
+
 ## 0.3.8 (2026-11-26)
 
 - **Titles with `;` no longer leave a stale song.** A metadata update whose title contained `;` was rejected with `400 Bad Request`, so listeners kept seeing the previous track until a title without one arrived. AzuraCast joins several artists with `; `, as in `Aso; Khadisma - Little Windy`, so this happened often. As in icecast-kh, `;` is now accepted on `/admin/metadata`, `/admin/metadata.xsl` and `/api/metadata`, written raw or as `%3B`, in `song` or in `artist` and `title`, and served unchanged. Control characters and titles over 1,024 bytes are still rejected.
