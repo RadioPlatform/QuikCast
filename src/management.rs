@@ -1355,6 +1355,7 @@ mod tests {
                 hide_listener_count: false,
                 fallback_when_full: false,
                 intro: None,
+                headers: Default::default(),
                 listener_auth: Default::default(),
             }],
             ..Config::default()

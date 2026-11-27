@@ -1,5 +1,11 @@
 use serde::Deserialize;
-use std::{collections::HashSet, fs::File, io::Read, net::SocketAddr, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::File,
+    io::Read,
+    net::SocketAddr,
+    path::Path,
+};
 
 use crate::{auth::Credential, error::Error};
 
@@ -38,6 +44,8 @@ pub struct Config {
     pub trusted_proxies: TrustedProxiesConfig,
     pub tls: Option<TlsConfig>,
     pub access: Option<AccessConfig>,
+    /// Extra HTTP response headers on every response from the public listener.
+    pub headers: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -59,6 +67,7 @@ impl Default for Config {
             trusted_proxies: TrustedProxiesConfig::default(),
             tls: None,
             access: None,
+            headers: BTreeMap::new(),
         }
     }
 }
@@ -145,6 +154,95 @@ pub struct MountConfig {
     /// Audio file played to each new listener before the live stream (MP3 or AAC).
     #[serde(default)]
     pub intro: Option<std::path::PathBuf>,
+    /// Extra HTTP response headers for listeners of this mount. They replace the
+    /// global `[headers]` and Quikcast's own value of the same name.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+}
+
+/// Most custom headers one table may set.
+pub(crate) const MAX_CUSTOM_HEADERS: usize = 32;
+/// Longest custom header value, in bytes.
+pub(crate) const MAX_CUSTOM_HEADER_VALUE: usize = 4096;
+/// Headers Quikcast must control itself: message framing, the connection, the media
+/// type and ICY interval clients decode with, redirects, authentication, sessions and
+/// the server's identity.
+const RESERVED_HEADERS: &[&str] = &[
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-range",
+    "content-type",
+    "date",
+    "icy-metaint",
+    "keep-alive",
+    "location",
+    "proxy-connection",
+    "server",
+    "set-cookie",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "www-authenticate",
+];
+
+/// Validate a `headers` table and turn it into a header map. `field` names it in errors.
+pub(crate) fn custom_headers(
+    table: &BTreeMap<String, String>,
+    field: &str,
+) -> Result<http::HeaderMap, Error> {
+    if table.len() > MAX_CUSTOM_HEADERS {
+        return Err(Error::validation(
+            field,
+            format!("at most {MAX_CUSTOM_HEADERS} headers"),
+        ));
+    }
+    let mut headers = http::HeaderMap::with_capacity(table.len());
+    for (name, value) in table {
+        let header = http::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+            Error::validation(format!("{field}.{name:?}"), "not a valid header name")
+        })?;
+        if RESERVED_HEADERS.contains(&header.as_str()) {
+            return Err(Error::validation(
+                format!("{field}.{name:?}"),
+                "Quikcast sets this header itself; it cannot be overridden",
+            ));
+        }
+        if value.len() > MAX_CUSTOM_HEADER_VALUE {
+            return Err(Error::validation(
+                format!("{field}.{name:?}"),
+                format!("value exceeds {MAX_CUSTOM_HEADER_VALUE} bytes"),
+            ));
+        }
+        // Visible ASCII, spaces and tabs only: no line breaks or other control bytes.
+        let printable = value
+            .bytes()
+            .all(|b| b == b'\t' || (b' '..=b'~').contains(&b));
+        let value = http::HeaderValue::from_str(value)
+            .ok()
+            .filter(|_| printable)
+            .ok_or_else(|| {
+                Error::validation(
+                    format!("{field}.{name:?}"),
+                    "value must be printable ASCII without line breaks",
+                )
+            })?;
+        if headers.insert(header, value).is_some() {
+            return Err(Error::validation(
+                format!("{field}.{name:?}"),
+                "duplicate header (names are case-insensitive)",
+            ));
+        }
+    }
+    Ok(headers)
+}
+
+/// Set each custom header on a response, replacing any value already there.
+pub(crate) fn apply_headers(custom: &http::HeaderMap, response: &mut http::HeaderMap) {
+    for (name, value) in custom {
+        response.insert(name.clone(), value.clone());
+    }
 }
 
 /// Global continuous-source admission; defaults contain descriptive metadata only.
@@ -362,6 +460,7 @@ impl Config {
         let l = &self.limits;
         let source_credential = self.sources.credential()?;
         self.sources.defaults.headers()?;
+        custom_headers(&self.headers, "headers")?;
         crate::relay::config::validate(self)?;
         self.trusted_proxies.prepare()?;
         if let Some(hls) = &self.hls {
@@ -540,6 +639,7 @@ impl Config {
                     "must be 0..=31536000 seconds",
                 ));
             }
+            custom_headers(&mount.headers, &format!("mounts[{index}].headers"))?;
             if let Some(path) = &mount.intro {
                 crate::intro::Intro::load(path)
                     .map_err(|e| e.context(format!("mounts[{index}].intro")))?;
@@ -615,6 +715,7 @@ mod tests {
                 hide_listener_count: false,
                 fallback_when_full: false,
                 intro: None,
+                headers: Default::default(),
                 listener_auth: Default::default(),
             }],
             ..Config::default()
@@ -637,6 +738,7 @@ mod tests {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         });
         config.validate()?;
@@ -676,6 +778,51 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn custom_headers_parse_and_refuse_unsafe_entries() -> Result<(), Error> {
+        let config: Config = toml::from_str(
+            "[headers]\n\"Access-Control-Allow-Origin\" = '*'\n[[mounts]]\npath='/a'\nsecret='0123456789abcdef'\n[mounts.headers]\nX-Robots-Tag = 'noindex'",
+        )?;
+        config.validate()?;
+        assert_eq!(config.headers["Access-Control-Allow-Origin"], "*");
+        assert_eq!(config.mounts[0].headers["X-Robots-Tag"], "noindex");
+        let check = |entries: &[(&str, &str)]| {
+            let table = entries
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            custom_headers(&table, "headers")
+        };
+        assert_eq!(check(&[("X-Empty", "")])?.len(), 1);
+        for bad in [
+            &[("Content-Type", "text/html")][..],
+            &[("transfer-encoding", "chunked")],
+            &[("Set-Cookie", "a=b")],
+            &[("Server", "Icecast 2.4.4")],
+            &[("bad name", "x")],
+            &[("X-Split", "a\r\nInjected: yes")],
+            &[("X-Unicode", "caf\u{e9}")],
+            &[("X-Dup", "1"), ("x-dup", "2")],
+        ] {
+            assert!(check(bad).is_err(), "{bad:?}");
+        }
+        let long = "v".repeat(MAX_CUSTOM_HEADER_VALUE + 1);
+        assert!(check(&[("X-Long", &long)]).is_err());
+        let many: BTreeMap<_, _> = (0..=MAX_CUSTOM_HEADERS)
+            .map(|i| (format!("X-{i}"), String::new()))
+            .collect();
+        assert!(custom_headers(&many, "headers").is_err());
+        let mut config = configured();
+        config.mounts[0]
+            .headers
+            .insert("Connection".into(), "keep-alive".into());
+        assert!(
+            config
+                .validate()
+                .is_err_and(|e| e.to_string().contains("mounts[0].headers"))
+        );
+        Ok(())
+    }
+    #[test]
     fn console_is_an_alias_of_ui() -> Result<(), Error> {
         let ui: Config = toml::from_str("[ui]\nenabled=true\nmode='public'")?;
         let console: Config = toml::from_str("[console]\nenabled=true\nmode='public'")?;
@@ -702,6 +849,7 @@ mod tests {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         };
         config.mounts = (0..65).map(template).collect();
@@ -748,6 +896,7 @@ mod tests {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         });
         assert!(config.validate().is_err());

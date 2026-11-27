@@ -98,6 +98,7 @@ fn config() -> Config {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         },
         MountConfig {
@@ -114,6 +115,7 @@ fn config() -> Config {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         },
     ];
@@ -247,6 +249,69 @@ async fn raw_mp3_fanout_disconnect_reconnect_and_private_metrics() -> TestResult
     )
     .await?;
     assert!(String::from_utf8(metrics)?.contains("source_connections_total 2\n"));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn custom_headers_apply_globally_and_per_mount() -> TestResult {
+    let mut settings = config();
+    settings.headers = [
+        ("Access-Control-Allow-Origin", "*"),
+        ("X-Station", "global"),
+        ("Cache-Control", "no-cache"),
+    ]
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .into();
+    settings.mounts[0].headers = [("X-Station", "station"), ("X-Mount-Only", "yes")]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    // The source's own response is not a listener response: global headers only.
+    let mut socket = TcpStream::connect(server.address).await?;
+    socket
+        .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let response = String::from_utf8(head(&mut socket).await?)?.to_lowercase();
+    assert!(response.starts_with("http/1.0 200 ok"), "{response}");
+    assert!(response.contains("access-control-allow-origin: *\r\n"));
+    // The mount's value replaces the global one, and a custom value replaces Quikcast's.
+    assert!(response.contains("x-station: station\r\n"));
+    assert!(!response.contains("x-station: global"));
+    assert!(response.contains("x-mount-only: yes\r\n"));
+    assert!(response.contains("cache-control: no-cache\r\n"));
+    assert!(!response.contains("no-cache, no-store"));
+    assert!(response.contains("content-type: audio/mpeg\r\n"));
+    encoder.write_all(&AUDIO[..4096]).await?;
+    let mut audio = vec![0; 4096];
+    timeout(Duration::from_secs(2), socket.read_exact(&mut audio)).await??;
+    assert_eq!(audio, &AUDIO[..4096]);
+    // Another mount and an error response get the global headers only.
+    for path in ["/other.mp3", "/missing.mp3"] {
+        let response = String::from_utf8(
+            request(
+                server.address,
+                format!("HEAD {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes(),
+            )
+            .await?,
+        )?
+        .to_lowercase();
+        assert!(response.contains("x-station: global\r\n"), "{response}");
+        assert!(!response.contains("x-mount-only"), "{response}");
+    }
+    // The administration listener never carries them.
+    let admin = String::from_utf8(
+        request(
+            server.admin,
+            b"GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await?,
+    )?
+    .to_lowercase();
+    assert!(admin.starts_with("http/1.1 200"), "{admin}");
+    assert!(!admin.contains("x-station"));
+    drop(socket);
+    drop(encoder);
     server.stop().await
 }
 

@@ -798,7 +798,22 @@ async fn handle(
             async move {
                 Ok::<_, Infallible>(match config {
                     Some(config) => {
-                        route(request, head, admin, runtime, observation, progress, config).await
+                        let custom = (!admin).then(|| config.clone());
+                        let mut response = route(
+                            request,
+                            head.clone(),
+                            admin,
+                            runtime,
+                            observation,
+                            progress,
+                            config,
+                        )
+                        .await;
+                        // Only the public listener carries operator-defined headers.
+                        if let Some(custom) = custom {
+                            custom.apply_headers(&head.method, &head.path, response.headers_mut());
+                        }
+                        response
                     }
                     None => error_response(&Error::StateUnavailable, &runtime.metrics),
                 })
@@ -1707,6 +1722,7 @@ mod tests {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         });
         let server = Server::new(config)?;

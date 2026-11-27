@@ -104,6 +104,20 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
+# Custom HTTP response headers                                 (reload)
+# ---------------------------------------------------------------------------
+# Added to every response on the public listener (never the admin listener).
+# Up to 32 per table, printable ASCII values <= 4096 bytes. A custom header
+# replaces Quikcast's own value of the same name. Refused: Connection,
+# Content-Encoding, Content-Length, Content-Range, Content-Type, Date,
+# Icy-Metaint, Keep-Alive, Location, Proxy-Connection, Server, Set-Cookie, TE,
+# Trailer, Transfer-Encoding, Upgrade, WWW-Authenticate. Must come before
+# [[mounts]].
+# [headers]
+# "Access-Control-Allow-Origin" = "*"
+# "X-Robots-Tag" = "noindex"
+
+# ---------------------------------------------------------------------------
 # Mounts (encoder-fed streams). 1 to limits.max_mounts (64).         (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
@@ -143,6 +157,11 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ip_allow_file = "lists/encoders.txt"
 # ip_deny = []
 # ip_deny_file = "lists/blocked.txt"
+
+# Extra response headers for this mount's listeners (GET/HEAD of its path).
+# Same rules as [headers]; a mount's value replaces the global one.
+# [mounts.headers]
+# "Access-Control-Allow-Origin" = "https://player.example.com"
 
 # A second mount; each [[mounts]] header starts a new one and its sub-tables follow it.
 # [[mounts]]

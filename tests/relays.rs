@@ -142,6 +142,7 @@ fn config(url: String) -> Config {
             hide_listener_count: false,
             fallback_when_full: false,
             intro: None,
+            headers: Default::default(),
             listener_auth: Default::default(),
         })
         .collect();
@@ -697,6 +698,7 @@ async fn fallback_encoder_to_relay_then_relay_to_local_backup() -> Result {
         hide_listener_count: false,
         fallback_when_full: false,
         intro: None,
+        headers: Default::default(),
         listener_auth: Default::default(),
     });
     let server = Harness::start(settings).await?;

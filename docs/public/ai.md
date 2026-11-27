@@ -3251,6 +3251,25 @@ The most data Quikcast accepts for the start of a native FLAC stream: the `fLaC`
 
 The most bytes allowed for a single unfinished native FLAC frame. This is a size limit in bytes, not a sample or block-size setting.
 
+### `[headers]`
+
+> **Type** table of `string` → `string` · **Default** `{}` · **Max** 32 headers, values up to 4,096 bytes · **Applies** reload
+
+Extra HTTP headers added to **every response from the public listener**: streams, playlists, HLS, the status page and console, and error responses. The administration listener never sends them. Use it for CORS on browser players, `X-Robots-Tag`, `Strict-Transport-Security` and similar.
+
+```toml
+[headers]
+"Access-Control-Allow-Origin" = "*"
+"X-Robots-Tag" = "noindex"
+```
+
+- Names are case-insensitive and may appear only once. Values must be printable ASCII; line breaks are refused.
+- A custom header **replaces** a header of the same name that Quikcast would send, such as `Cache-Control` or the `Access-Control-Allow-Origin` that `hls.cors_origin` sets. A header that applies to the console, such as `Content-Security-Policy`, replaces the console's own value too, so test the console after adding one.
+- Headers Quikcast must control are refused: `Connection`, `Content-Encoding`, `Content-Length`, `Content-Range`, `Content-Type`, `Date`, `Icy-Metaint`, `Keep-Alive`, `Location`, `Proxy-Connection`, `Server`, `Set-Cookie`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade` and `WWW-Authenticate`.
+- They are not sent to encoders before the HTTP exchange starts, for example on a refused `SOURCE` connection.
+
+Put `[headers]` above the first `[[mounts]]`, since every key after a `[[mounts]]` line belongs to that mount. For one mount's listeners only, use `[mounts.headers]`.
+
 ### `[[mounts]]`
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
@@ -3408,6 +3427,22 @@ ip_allow = ["203.0.113.10", "2001:db8::/48"]
 | `ip_deny_file` | path | A list file merged with `ip_deny`. An empty file is fine. |
 
 Up to 10,000 distinct rules per list, counting inline and file entries together. Changes apply on reload.
+
+#### `[mounts.headers]`
+
+> **Type** table of `string` → `string` · **Default** `{}` · **Max** 32 headers, values up to 4,096 bytes · **Applies** reload
+
+Extra HTTP headers for listeners of this mount: `GET` and `HEAD` requests to its path, including refusals such as `403` and listeners served through its `fallback`. They are added after the global `[headers]`, so a mount's value replaces a global one of the same name. Playlist files (`/radio.mp3.m3u`), HLS and dynamic mounts get the global headers only. The rules are the same as for `[headers]`.
+
+```toml
+[[mounts]]
+path = "/radio.mp3"
+secret_file = "secrets/radio-source"
+
+[mounts.headers]
+"Access-Control-Allow-Origin" = "https://player.example.com"
+"Cache-Control" = "no-cache"
+```
 
 ### `[access]`
 
@@ -3929,6 +3964,7 @@ kill -HUP "$(pidof quikcast)"
 | `[access]`, the rules file and every list file | `listener_limit` of an existing mount |
 | Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
+| `[headers]` and every mount's `headers` | |
 | `[[relays]]` (a changed relay restarts) | |
 | `[hls]` credentials, `cors_origin`, `listener_auth` | |
 | Adding or removing the `[hls]` table (removing it drops ingested HLS streams from memory) | |
@@ -6479,6 +6515,20 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # shutdown_timeout_ms = 10000
 
 # ---------------------------------------------------------------------------
+# Custom HTTP response headers                                 (reload)
+# ---------------------------------------------------------------------------
+# Added to every response on the public listener (never the admin listener).
+# Up to 32 per table, printable ASCII values <= 4096 bytes. A custom header
+# replaces Quikcast's own value of the same name. Refused: Connection,
+# Content-Encoding, Content-Length, Content-Range, Content-Type, Date,
+# Icy-Metaint, Keep-Alive, Location, Proxy-Connection, Server, Set-Cookie, TE,
+# Trailer, Transfer-Encoding, Upgrade, WWW-Authenticate. Must come before
+# [[mounts]].
+# [headers]
+# "Access-Control-Allow-Origin" = "*"
+# "X-Robots-Tag" = "noindex"
+
+# ---------------------------------------------------------------------------
 # Mounts (encoder-fed streams). 1 to limits.max_mounts (64).         (add/remove and credentials reload)
 # ---------------------------------------------------------------------------
 [[mounts]]
@@ -6518,6 +6568,11 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ip_allow_file = "lists/encoders.txt"
 # ip_deny = []
 # ip_deny_file = "lists/blocked.txt"
+
+# Extra response headers for this mount's listeners (GET/HEAD of its path).
+# Same rules as [headers]; a mount's value replaces the global one.
+# [mounts.headers]
+# "Access-Control-Allow-Origin" = "https://player.example.com"
 
 # A second mount; each [[mounts]] header starts a new one and its sub-tables follow it.
 # [[mounts]]

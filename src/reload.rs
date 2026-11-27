@@ -31,6 +31,8 @@ pub(crate) struct MountSettings {
     pub listener_limit: Option<usize>,
     /// Keep the listener count off the public status page.
     pub hide_listener_count: bool,
+    /// Custom response headers for this mount's listeners, over the global ones.
+    pub headers: http::HeaderMap,
 }
 pub(crate) struct Snapshot {
     pub generation: u64,
@@ -41,6 +43,8 @@ pub(crate) struct Snapshot {
     pub source_credential: Option<Arc<Credential>>,
     pub allow_dynamic_mounts: bool,
     pub source_defaults: http::HeaderMap,
+    /// Custom headers for every response on the public listener.
+    pub headers: http::HeaderMap,
     pub routes: Routes,
     pub access: Access,
     /// The compiled rules file, when `[access] rules_file` is set.
@@ -116,6 +120,7 @@ impl StaticConfig {
             trusted_proxies: _,
             tls,
             access: _,
+            headers: _,
         } = config;
         Self {
             listen: *listen,
@@ -155,6 +160,21 @@ impl StaticConfig {
     }
 }
 impl Snapshot {
+    /// Add the configured custom headers to a public-listener response: the global ones,
+    /// then, for a listener request to a configured mount, that mount's own.
+    pub(crate) fn apply_headers(
+        &self,
+        method: &http::Method,
+        path: &str,
+        response: &mut http::HeaderMap,
+    ) {
+        crate::config::apply_headers(&self.headers, response);
+        if matches!(*method, http::Method::GET | http::Method::HEAD)
+            && let Some(mount) = self.mounts.get(path)
+        {
+            crate::config::apply_headers(&mount.headers, response);
+        }
+    }
     pub(crate) fn prepare(
         config: &Config,
         mounts: &HashMap<String, Arc<Mount>>,
@@ -241,11 +261,16 @@ impl Snapshot {
                             .map_err(|e| e.context(format!("mounts[{index}].intro")))?,
                         listener_limit: m.listener_limit,
                         hide_listener_count: m.hide_listener_count,
+                        headers: crate::config::custom_headers(
+                            &m.headers,
+                            &format!("mounts[{index}].headers"),
+                        )?,
                     },
                 ))
             })
             .collect::<Result<HashMap<_, _>, Error>>()?;
         let source_defaults = config.sources.defaults.headers()?;
+        let headers = crate::config::custom_headers(&config.headers, "headers")?;
         let hls_listener_auth = crate::listener_auth::hls_policies(config.hls.as_ref())?;
         let hls_credential = config
             .hls
@@ -326,6 +351,7 @@ impl Snapshot {
             static_mounts: Arc::new(mounts.clone()),
             source_credential,
             source_defaults,
+            headers,
             allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
             routes: Routes::new(&config.mounts, mounts)?,
             access,
@@ -419,6 +445,7 @@ pub(crate) fn mount_set(
                 max_listener_duration: _,
                 hide_listener_count: _,
                 intro: _,
+                headers: _,
             } = mount;
             let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
                 let mut limits = config.limits.clone();
