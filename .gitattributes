@@ -4,7 +4,3 @@
 # Keep Python tooling versioned without counting it in GitHub language statistics.
 *.py linguist-vendored
 *.liq linguist-vendored
-*.html linguist-vendored
-*.css linguist-vendored
-*.js linguist-vendored
-*.mjs linguist-vendored
