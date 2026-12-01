@@ -26,7 +26,7 @@
 #   so keep quikcast.toml and its secrets/ directory siblings.
 
 # ---- build ----
-FROM rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc29205385f4e71d23e53e4e383065db5e9f822cd AS build
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS build
 WORKDIR /build
 
 # Cache dependency compilation: build against stub sources first so this layer
