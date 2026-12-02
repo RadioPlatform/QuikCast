@@ -224,6 +224,10 @@ impl Seam {
     pub(crate) fn boundary(&self) -> bool {
         self.valid && self.filled == 0 && self.remaining == 0
     }
+    /// How many bytes the frame in progress still lacks, once its header is known.
+    pub(crate) fn torn(&self) -> Option<usize> {
+        (self.valid && self.filled == 0 && self.remaining > 0).then_some(self.remaining)
+    }
     /// Stop each body frame at an audio boundary when possible, giving failback
     /// a chance even when the source publishes chunks spanning many frames.
     pub(crate) fn consume(&mut self, bytes: &[u8]) -> usize {

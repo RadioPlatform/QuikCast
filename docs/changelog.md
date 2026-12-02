@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **Keep listeners connected while a mount has no source.** With `[silence] enabled = true`, or `silence = true` on one mount, a mount without an encoder plays silence instead of dropping its listeners. They stay on the same connection and move to the live stream when an encoder returns, with no `409 Conflict` because silence is not a source. It copies the format of the last stream heard, so players hear no change, and a source that dies mid-frame has its last frame finished with zeros. Works for MP3 and AAC mounts, and after a backup stream's `fallback` chain is exhausted. Instead of silence a mount can loop an audio file of your own (`silence_file`, or `[silence] file` for every mount), such as a "be right back" message. Applies on reload. See [Keep listeners connected](/guide/silence).
+
 ## 0.4.0 (2026-12-02)
 
 - **Listener events stream.** `GET /api/events` on the admin address is a Server-Sent Events feed of `listener.connected`, `listener.disconnected`, `listener.moved`, `source.connected` and `source.disconnected`, with the same listener `id` as `/api/listeners`. A control panel can react to changes instead of polling every few seconds. Reconnect with `?after=N` or `Last-Event-ID` to replay what you missed from a ring of the last 4,096 events; when that is not possible, such as after a restart or a slow reader, Quikcast sends `reset` and you list `/api/listeners` again. Events cost nothing until the first subscriber connects, and nothing is added to the audio path. `/api/server` advertises the `listener-events` capability. See [Listener events](/reference/management-api#listener-events).

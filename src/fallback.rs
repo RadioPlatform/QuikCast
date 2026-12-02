@@ -111,17 +111,25 @@ impl Routes {
         icy: bool,
     ) -> Result<ListenerLease, Error> {
         let mut full = false;
-        for (mount, spill) in self.chains.get(requested).ok_or(Error::NotFound)? {
-            match mount.listener_with_context(
-                global,
-                connection.clone(),
-                bytes.clone(),
-                icy,
-                requested,
-            ) {
-                Err(Error::NotFound) => continue,
-                Err(Error::ListenerLimitReached) if *spill => full = true,
-                result => return result,
+        let chain = self.chains.get(requested).ok_or(Error::NotFound)?;
+        // Silence is the last resort: only once no mount in the chain has a streaming source.
+        for silence in [false, true] {
+            for (mount, spill) in chain {
+                if silence && !mount.silence_enabled() {
+                    continue;
+                }
+                match mount.admit_listener(
+                    global,
+                    connection.clone(),
+                    bytes.clone(),
+                    icy,
+                    requested,
+                    silence,
+                ) {
+                    Err(Error::NotFound) => continue,
+                    Err(Error::ListenerLimitReached) if *spill => full = true,
+                    result => return result,
+                }
             }
         }
         // Every mount that could serve was full: say so, rather than "not found".
@@ -131,10 +139,17 @@ impl Routes {
             Error::NotFound
         })
     }
+    /// Whether listeners of `requested` may move between sources or onto silence.
     pub(crate) fn live_enabled(&self, requested: &str) -> bool {
         self.chains
             .get(requested)
-            .is_some_and(|chain| chain.len() > 1)
+            .is_some_and(|chain| chain.len() > 1 || chain.iter().any(|(m, _)| m.silence_enabled()))
+    }
+    /// Whether a listener of `requested` whose source is lost can be moved onto silence.
+    pub(crate) fn keeps_alive(&self, requested: &str) -> bool {
+        self.chains
+            .get(requested)
+            .is_some_and(|chain| chain.iter().any(|(m, _)| m.silence_enabled()))
     }
     pub(crate) fn migrate(
         &self,
@@ -144,31 +159,52 @@ impl Routes {
         let Some(chain) = self.chains.get(lease.requested_mount()) else {
             return Ok(false);
         };
-        if chain.len() < 2 {
+        let keeps_alive = chain.iter().any(|(m, _)| m.silence_enabled());
+        if chain.len() < 2 && !keeps_alive {
             return Ok(false);
         }
+        let lost = lease.generation.cancelled.is_cancelled();
+        // A listener hearing silence is waiting for any live source, whatever its format.
+        let waiting = lease.generation.silent;
+        let key = if waiting { None } else { key };
         // A live fallback may return only to the originally requested mount.
         // On loss resolve the complete original chain, including rapid recovery.
-        let count = if lease.generation.cancelled.is_cancelled() {
-            chain.len()
-        } else {
-            1
-        };
+        let count = if lost || waiting { chain.len() } else { 1 };
         for (mount, _) in chain.iter().take(count) {
-            if lease.serves(mount) && !lease.generation.cancelled.is_cancelled() {
+            if lease.serves(mount) && !lost && !waiting {
                 return Ok(false);
             }
-            match lease.migrate(mount, key) {
+            match lease.migrate(mount, key, false) {
                 Ok(true) => return Ok(true),
                 Ok(false) | Err(Error::NotFound) => continue,
                 Err(error) => return Err(error),
             }
         }
+        if lost && !waiting {
+            // Nothing is streaming anywhere in the chain: keep the listener on silence.
+            for (mount, _) in chain {
+                if !mount.silence_enabled() {
+                    continue;
+                }
+                match lease.migrate(mount, None, true) {
+                    Ok(true) => return Ok(true),
+                    Ok(false) | Err(Error::NotFound) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
         Ok(false)
     }
     pub(crate) fn metadata(&self, requested: &str) -> Result<http::HeaderMap, Error> {
-        for (mount, _) in self.chains.get(requested).ok_or(Error::NotFound)? {
+        let chain = self.chains.get(requested).ok_or(Error::NotFound)?;
+        for (mount, _) in chain {
             match mount.metadata() {
+                Err(Error::NotFound) => continue,
+                result => return result,
+            }
+        }
+        for (mount, _) in chain {
+            match mount.silence_metadata() {
                 Err(Error::NotFound) => continue,
                 result => return result,
             }
@@ -195,6 +231,9 @@ mod tests {
             max_listener_duration: 0,
             hide_listener_count: false,
             fallback_when_full: false,
+            silence: None,
+            silence_format: None,
+            silence_file: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -858,6 +897,211 @@ secret = "0123456789abcdef"
                 .load(std::sync::atomic::Ordering::Relaxed),
             0
         );
+        Ok(())
+    }
+
+    fn mp3_silence() -> crate::silence::Format {
+        crate::silence::Format {
+            media: crate::media::Media::Mp3,
+            rate: 44100,
+            channels: 2,
+        }
+    }
+    async fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+        for _ in 0..100 {
+            if condition() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        condition()
+    }
+    #[tokio::test]
+    async fn silence_holds_listeners_through_source_loss_and_hands_them_back() -> Result<(), Error>
+    {
+        let s = setup(4, 4)?;
+        s.mounts[0].set_silence(Some(mp3_silence().into()));
+        let primary = ready(&s, 0, crate::media::Media::Mp3)?;
+        let mut listener = listen(&s)?;
+        assert!(!listener.generation.silent);
+        let key = Some(12);
+        drop(primary);
+        // The source is gone; the listener keeps its connection and moves onto silence.
+        assert!(s.routes.migrate(&mut listener, key)?);
+        assert!(listener.generation.silent && listener.serves(&s.mounts[0]));
+        assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+        assert!(s.mounts[0].snapshot()?.source.is_none());
+        // The silence keeps flowing in real time, as whole frames.
+        let mut cursor = listener.cursor;
+        let silence = listener.generation.clone();
+        let mut received = 0;
+        assert!(
+            wait_until(|| {
+                while let Ok(crate::ring::Read::Data(bytes)) = silence.read(&mut cursor) {
+                    received += bytes.len();
+                }
+                received > 4000
+            })
+            .await
+        );
+        // It is not a source: a real one connects without a conflict and takes over.
+        let live = ready(&s, 0, crate::media::Media::Mp3)?;
+        assert!(s.routes.migrate(&mut listener, key)?);
+        assert!(!listener.generation.silent);
+        assert!(Arc::ptr_eq(&listener.generation, &live.generation));
+        assert_eq!(s.mounts[0].snapshot()?.active_listeners, 1);
+        // With nobody left on it, the silence stops.
+        assert!(wait_until(|| silence.cancelled.is_cancelled()).await);
+        // A source loss with no listeners does not start silence at all.
+        drop(listener);
+        drop(live);
+        assert!(matches!(
+            s.mounts[0].admit_listener(
+                &s.global,
+                ConnectionInfo::default(),
+                Arc::new(AtomicU64::new(0)),
+                false,
+                "/main",
+                false,
+            ),
+            Err(Error::NotFound)
+        ));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn silence_is_the_last_resort_and_yields_to_any_live_mount_in_the_chain()
+    -> Result<(), Error> {
+        let s = setup(4, 8)?;
+        // Without silence an empty chain is still a 404.
+        assert!(matches!(listen(&s), Err(Error::NotFound)));
+        s.mounts[0].set_silence(Some(mp3_silence().into()));
+        let mut quiet = listen(&s)?;
+        assert!(quiet.generation.silent && quiet.serves(&s.mounts[0]));
+        assert_eq!(quiet.requested_mount(), "/main");
+        // A source anywhere in the chain is preferred over silence, for new and waiting listeners.
+        let backup = ready(&s, 1, crate::media::Media::Mp3)?;
+        let fresh = listen(&s)?;
+        assert!(fresh.serves(&s.mounts[1]) && !fresh.generation.silent);
+        assert!(s.routes.migrate(&mut quiet, None)?);
+        assert!(quiet.serves(&s.mounts[1]) && !quiet.generation.silent);
+        // Losing it sends the listener back to silence rather than away.
+        drop(backup);
+        assert!(s.routes.migrate(&mut quiet, Some(12))?);
+        assert!(quiet.generation.silent && quiet.serves(&s.mounts[0]));
+        // Turning silence off by reload releases the listeners it held.
+        let held = quiet.generation.clone();
+        s.mounts[0].set_silence(None);
+        assert!(held.cancelled.is_cancelled());
+        assert!(!s.routes.migrate(&mut quiet, None)?);
+        drop(fresh);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn silence_matches_the_format_of_the_last_source_heard() -> Result<(), Error> {
+        let s = setup(4, 4)?;
+        s.mounts[0].set_silence(Some(mp3_silence().into()));
+        // AAC, 48 kHz stereo: the first frame header of `audio` is 0xff 0xf1 0x4c 0x80 ...
+        let primary = ready(&s, 0, crate::media::Media::Aac)?;
+        let mut listener = listen(&s)?;
+        drop(primary);
+        assert!(s.routes.migrate(&mut listener, Some(0))?);
+        assert_eq!(
+            listener.generation.metadata.media,
+            crate::media::Media::Aac,
+            "silence follows the stream, not the configured default"
+        );
+        let mut cursor = listener.cursor;
+        let silence = listener.generation.clone();
+        let mut first = Vec::new();
+        assert!(
+            wait_until(|| {
+                if let Ok(crate::ring::Read::Data(bytes)) = silence.read(&mut cursor) {
+                    first.extend_from_slice(&bytes);
+                }
+                first.len() >= 7
+            })
+            .await
+        );
+        let header: [u8; 7] = first[..7].try_into().map_err(|_| Error::StateUnavailable)?;
+        assert_eq!(
+            crate::silence::Format::of_stream(crate::media::Media::Aac, &header),
+            Some(crate::silence::Format {
+                media: crate::media::Media::Aac,
+                rate: 48000,
+                channels: 2,
+            })
+        );
+        Ok(())
+    }
+
+    /// A fallback "file": one second and a bit of 48 kHz mono MP3 whose frames carry a marker,
+    /// so a listener can tell it from generated silence.
+    fn marked_file() -> Result<Arc<crate::silence::Track>, Error> {
+        let mut generator = crate::silence::Generator::new(crate::silence::Format {
+            media: crate::media::Media::Mp3,
+            rate: 48000,
+            channels: 1,
+        })?;
+        let mut data = Vec::new();
+        for _ in 0..60 {
+            generator.frame(&mut data);
+        }
+        // Frame 0 is at offset 0; stamp a marker into every frame's payload tail.
+        let mut at = 0;
+        while at + 7 <= data.len() {
+            let header: [u8; 7] = data[at..at + 7]
+                .try_into()
+                .map_err(|_| Error::StateUnavailable)?;
+            let Some((length, _)) =
+                crate::media::transition_header(crate::media::Media::Mp3, &header)
+            else {
+                break;
+            };
+            data[at + length - 1] = 0x5a;
+            at += length;
+        }
+        Ok(Arc::new(crate::silence::Track::parse(data)?))
+    }
+    #[tokio::test]
+    async fn a_fallback_file_plays_in_a_loop_until_a_stream_of_another_kind_was_heard()
+    -> Result<(), Error> {
+        let s = setup(4, 4)?;
+        let track = marked_file()?;
+        s.mounts[0].set_silence(Some(crate::silence::Setting {
+            format: mp3_silence(),
+            track: Some(track.clone()),
+        }));
+        // Nothing heard yet: the file plays.
+        let quiet = listen(&s)?;
+        assert!(quiet.generation.silent);
+        let mut cursor = quiet.cursor;
+        let silence = quiet.generation.clone();
+        let mut played = Vec::new();
+        assert!(
+            wait_until(|| {
+                while let Ok(crate::ring::Read::Data(bytes)) = silence.read(&mut cursor) {
+                    played.extend_from_slice(&bytes);
+                }
+                played.len() > 3000
+            })
+            .await
+        );
+        let header: [u8; 7] = played[..7]
+            .try_into()
+            .map_err(|_| Error::StateUnavailable)?;
+        assert_eq!(
+            crate::silence::Format::of_stream(crate::media::Media::Mp3, &header),
+            Some(track.format),
+            "48 kHz mono: the file's own format, not the configured silence"
+        );
+        assert!(played.contains(&0x5a), "the file's own bytes are played");
+        drop(quiet);
+        // An AAC stream was heard: the MP3 file cannot stand in for it, so silence is generated.
+        let primary = ready(&s, 0, crate::media::Media::Aac)?;
+        let mut listener = listen(&s)?;
+        drop(primary);
+        assert!(s.routes.migrate(&mut listener, Some(0))?);
+        assert_eq!(listener.generation.metadata.media, crate::media::Media::Aac);
         Ok(())
     }
 }

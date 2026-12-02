@@ -182,12 +182,19 @@ impl AudioBody {
             return false;
         }
         let snapshot = self.runtime.config.load();
+        let was_silent = self.lease.generation.silent;
         if !snapshot
             .routes
             .migrate(&mut self.lease, self.seam.key)
             .unwrap_or(false)
         {
             return false;
+        }
+        if was_silent || self.lease.generation.silent {
+            // Silence is made to sound like the stream, but it need not use the same channel
+            // mode (joint or plain stereo), which the seam would take for a broken stream.
+            // Starting afresh is safe: this is a frame boundary on both sides.
+            self.seam = crate::media::Seam::new(self.lease.generation.metadata.media);
         }
         // The previous frame has flushed before ownership/counters change.
         self.pending_audio = Bytes::new();
@@ -202,6 +209,31 @@ impl AudioBody {
         {
             monitor.generation = self.lease.generation.clone();
         }
+        true
+    }
+    /// A source that ends mid-frame leaves this listener holding half a frame. When the mount
+    /// can move the listener onto silence, finish that frame with zeros (one damaged frame, which
+    /// players conceal) instead of disconnecting.
+    fn finish_torn_frame(&mut self) -> bool {
+        if !self.migratable
+            || !self.lease.generation.cancelled.is_cancelled()
+            || !self.pending_audio.is_empty()
+        {
+            return false;
+        }
+        let Some(missing) = self.seam.torn() else {
+            return false;
+        };
+        if !self
+            .runtime
+            .config
+            .load()
+            .routes
+            .keeps_alive(self.lease.requested_mount())
+        {
+            return false;
+        }
+        self.pending_audio = Bytes::from(vec![0u8; missing]);
         true
     }
     fn audio_frame(&mut self) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
@@ -254,6 +286,9 @@ impl Body for AudioBody {
             *wake = Some(cx.waker().clone());
         }
         self.migrate();
+        if self.finish_torn_frame() {
+            return self.audio_frame();
+        }
         if self.lease.generation.cancelled.is_cancelled()
             && !(self.migratable && !self.seam.boundary() && !self.pending_audio.is_empty())
         {
@@ -551,6 +586,114 @@ secret = "0123456789abcdef"
             assert!(matches!(poll(&mut body), Poll::Ready(None)));
             assert!(body.lease.serves(&runtime.mounts()["/main"]));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn silence_completes_a_torn_frame_keeps_the_stream_going_and_rejoins_the_source()
+    -> Result<(), Error> {
+        let mut config: crate::config::Config = toml::from_str(
+            r#"
+[[mounts]]
+path = "/live"
+silence = true
+secret = "0123456789abcdef"
+"#,
+        )
+        .map_err(|_| Error::StateUnavailable)?;
+        config.limits.max_listeners = 2;
+        config.limits.listeners_per_mount = 2;
+        config.limits.join_bytes = 0;
+        let runtime = crate::server::Server::new(config)?.runtime;
+        let mount = &runtime.mounts()["/live"];
+        let mut source = mount.claim(SourceMetadata::default())?;
+        source.start()?;
+        let progress = Arc::new(crate::transport::WriteProgress::new(
+            runtime.metrics.clone(),
+        ));
+        let lease = runtime.config.load().routes.listener(
+            "/live",
+            &Arc::new(tokio::sync::Semaphore::new(2)),
+            Default::default(),
+            progress.bytes.clone(),
+            false,
+        )?;
+        let mut body = AudioBody::new(
+            lease,
+            progress.gate.clone(),
+            &Arc::new(Mutex::new(None)),
+            false,
+            runtime.clone(),
+            progress,
+            None,
+        );
+        // One whole frame and the first hundred bytes of the next. Joint stereo, as most
+        // encoders send, which silence (plain stereo) does not match.
+        let joint = |mut data: Vec<u8>| {
+            for offset in [0, 417, 834] {
+                data[offset + 3] = 0x40;
+            }
+            data
+        };
+        let data = joint(frames(0x11));
+        source.publish(&data[..517], &runtime.metrics, 16384)?;
+        expect_audio(&mut body, &data[..417]);
+        body.gate.flush_for_test();
+        expect_audio(&mut body, &data[417..517]);
+        body.gate.flush_for_test();
+        drop(source);
+        // The encoder died mid-frame. The frame is finished so the stream stays valid...
+        expect_audio(&mut body, &[0u8; 317]);
+        body.gate.flush_for_test();
+        // ...and the listener, still connected, hears silence frame by frame.
+        let mut silence: Vec<Bytes> = Vec::new();
+        for _ in 0..200 {
+            if silence.len() == 5 {
+                break;
+            }
+            if let Poll::Ready(Some(Ok(frame))) = poll(&mut body) {
+                silence.push(frame.into_data().unwrap_or_default());
+                body.gate.flush_for_test();
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        assert_eq!(silence.len(), 5, "silence should keep flowing in real time");
+        assert!(body.lease.generation.silent);
+        for frame in &silence {
+            // 64 kbit/s, 44.1 kHz, stereo; the padding bit alternates.
+            assert!(
+                matches!(&frame[..4], [0xff, 0xfb, 0x50 | 0x52, 0x00]),
+                "{:02x?}",
+                &frame[..4]
+            );
+            assert!(frame[4..].iter().all(|byte| *byte == 0));
+        }
+        assert_eq!(runtime.metrics.active_listeners.load(Ordering::Relaxed), 1);
+        // The encoder reconnects; there is no conflict, and the listener moves to it.
+        let mut again = mount.claim(SourceMetadata::default())?;
+        again.start()?;
+        again.publish(&joint(frames(0x33)), &runtime.metrics, 16384)?;
+        let Poll::Ready(Some(Ok(_))) = poll(&mut body) else {
+            panic!("expected audio");
+        };
+        assert!(!body.lease.generation.silent);
+        assert!(Arc::ptr_eq(&body.lease.generation, &again.generation));
+        // And back: the source's own key was adopted afresh, so it can be lost again.
+        body.gate.flush_for_test();
+        drop(again);
+        let mut back = false;
+        for _ in 0..200 {
+            if let Poll::Ready(Some(Ok(_))) = poll(&mut body) {
+                body.gate.flush_for_test();
+            }
+            if body.lease.generation.silent {
+                back = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(back, "the listener should be on silence again");
         Ok(())
     }
 }

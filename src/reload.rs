@@ -27,12 +27,26 @@ pub(crate) struct MountSettings {
     pub charset: Option<&'static encoding_rs::Encoding>,
     pub max_listener_duration: Option<std::time::Duration>,
     pub intro: Option<Arc<crate::intro::Intro>>,
+    /// The silence that keeps listeners connected while the mount has no source; `None` is off.
+    pub silence: Option<crate::silence::Setting>,
     /// Fixed for the life of a mount: changing it needs a restart.
     pub listener_limit: Option<usize>,
     /// Keep the listener count off the public status page.
     pub hide_listener_count: bool,
     /// Custom response headers for this mount's listeners, over the global ones.
     pub headers: http::HeaderMap,
+}
+impl Snapshot {
+    /// Hand each configured mount the silence setting it was published with.
+    pub(crate) fn apply_silence(&self) {
+        for (path, mount) in self.static_mounts.iter() {
+            mount.set_silence(
+                self.mounts
+                    .get(path)
+                    .and_then(|settings| settings.silence.clone()),
+            );
+        }
+    }
 }
 pub(crate) struct Snapshot {
     pub generation: u64,
@@ -121,6 +135,7 @@ impl StaticConfig {
             tls,
             access: _,
             headers: _,
+            silence: _,
         } = config;
         Self {
             listen: *listen,
@@ -259,6 +274,10 @@ impl Snapshot {
                             .map(|path| crate::intro::Intro::load(path).map(Arc::new))
                             .transpose()
                             .map_err(|e| e.context(format!("mounts[{index}].intro")))?,
+                        silence: config
+                            .silence
+                            .for_mount(m)
+                            .map_err(|e| e.context(format!("mounts[{index}].silence")))?,
                         listener_limit: m.listener_limit,
                         hide_listener_count: m.hide_listener_count,
                         headers: crate::config::custom_headers(
@@ -445,6 +464,9 @@ pub(crate) fn mount_set(
                 max_listener_duration: _,
                 hide_listener_count: _,
                 intro: _,
+                silence: _,
+                silence_format: _,
+                silence_file: _,
                 headers: _,
             } = mount;
             let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
@@ -588,6 +610,7 @@ impl ReloadHandle {
         let snapshot = Arc::new(snapshot);
         let mut disabled = None;
         runtime.dynamic_mounts.commit(&added, capacity, || {
+            snapshot.apply_silence();
             match hls {
                 HlsChange::Keep => {}
                 HlsChange::Enable(new) => {

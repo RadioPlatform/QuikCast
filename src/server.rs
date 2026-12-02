@@ -161,6 +161,7 @@ impl Server {
         let mounts = crate::reload::mount_set(&config, None, &metrics, &lifecycle);
         let dynamic_capacity = config.limits.dynamic_capacity(config.mounts.len())?;
         let snapshot = crate::reload::Snapshot::prepare(&config, &mounts, None, &static_config)?;
+        snapshot.apply_silence();
         let hls = config
             .hls
             .map(|config| crate::hls::Hls::new(config, metrics.clone(), lifecycle.clone()))
@@ -1721,6 +1722,9 @@ mod tests {
             max_listener_duration: 0,
             hide_listener_count: false,
             fallback_when_full: false,
+            silence: None,
+            silence_format: None,
+            silence_file: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),

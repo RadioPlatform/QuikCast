@@ -21,9 +21,23 @@ enum Phase {
     Connecting,
     Streaming,
 }
+impl Admission {
+    /// Whether `generation` is still what listeners of this mount are served from.
+    fn serves(&self, generation: &Arc<Generation>) -> bool {
+        !generation.cancelled.is_cancelled()
+            && (self.active.as_ref().is_some_and(|(phase, active)| {
+                *phase == Phase::Streaming && Arc::ptr_eq(active, generation)
+            }) || self
+                .silence
+                .as_ref()
+                .is_some_and(|silence| Arc::ptr_eq(silence, generation)))
+    }
+}
 struct Admission {
     next: u64,
     active: Option<(Phase, Arc<Generation>)>,
+    /// Generated silence that listeners hear while no source is streaming.
+    silence: Option<Arc<Generation>>,
     closed: bool,
     last_disconnect_reason: Option<DisconnectReason>,
 }
@@ -48,6 +62,10 @@ pub(crate) struct Mount {
     listener_disconnects: crate::observability::Disconnects,
     pub(crate) bytes_served: Arc<AtomicU64>,
     pub(crate) history: crate::history::History,
+    /// The silence this mount plays while it has no source; `None` when it plays none.
+    silence_format: Mutex<Option<crate::silence::Setting>>,
+    /// The format of the last source heard here, which silence copies so players hear no change.
+    heard_format: Mutex<Option<crate::silence::Format>>,
 }
 
 /// Short registry operations serialize identity creation/cleanup. Streaming never holds it.
@@ -167,7 +185,9 @@ pub(crate) struct Generation {
     listeners_accepted: AtomicU64,
     codec: AtomicU8,
     audio_properties: Mutex<Option<crate::media::flac::StreamInfo>>,
-    _reservation: OwnedSemaphorePermit,
+    /// Generated silence, not a source. It takes no generation slot, so it never delays a real one.
+    pub(crate) silent: bool,
+    _reservation: Option<OwnedSemaphorePermit>,
     _dynamic_budget: Option<Arc<OwnedSemaphorePermit>>,
 }
 
@@ -188,6 +208,7 @@ impl Mount {
             admission: Mutex::new(Admission {
                 next: 0,
                 active: None,
+                silence: None,
                 closed: false,
                 last_disconnect_reason: None,
             }),
@@ -207,6 +228,8 @@ impl Mount {
             listener_disconnects: Default::default(),
             bytes_served: Arc::new(AtomicU64::new(0)),
             history: Default::default(),
+            silence_format: Mutex::new(None),
+            heard_format: Mutex::new(None),
         }
     }
     fn cleanup_dynamic(&self) {
@@ -285,7 +308,8 @@ impl Mount {
             listeners_accepted: AtomicU64::new(0),
             codec: AtomicU8::new(0),
             audio_properties: Mutex::new(None),
-            _reservation: reservation,
+            silent: false,
+            _reservation: Some(reservation),
             _dynamic_budget: self.dynamic_budget.clone(),
         });
         #[cfg(test)]
@@ -324,9 +348,21 @@ impl Mount {
         icy: bool,
         requested_mount: &str,
     ) -> Result<ListenerLease, Error> {
+        self.admit_listener(global, connection, bytes, icy, requested_mount, false)
+    }
+    /// With `silence`, a mount that has no streaming source admits the listener to its silence.
+    pub(crate) fn admit_listener(
+        self: &Arc<Self>,
+        global: &Arc<Semaphore>,
+        connection: crate::client::ConnectionInfo,
+        bytes: Arc<AtomicU64>,
+        icy: bool,
+        requested_mount: &str,
+        silence: bool,
+    ) -> Result<ListenerLease, Error> {
         self.lifecycle.admit()?;
         let generation = {
-            let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
+            let mut state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
             if state.closed {
                 return Err(Error::ShuttingDown);
             }
@@ -334,6 +370,7 @@ impl Mount {
                 Some((Phase::Streaming, generation)) if !generation.cancelled.is_cancelled() => {
                     generation.clone()
                 }
+                _ if silence => self.silence_locked(&mut state).ok_or(Error::NotFound)?,
                 _ => return Err(Error::NotFound),
             }
         };
@@ -371,11 +408,7 @@ impl Mount {
             if state.closed {
                 return Err(Error::ShuttingDown);
             }
-            if !state.active.as_ref().is_some_and(|(phase, active)| {
-                *phase == Phase::Streaming
-                    && Arc::ptr_eq(active, &generation)
-                    && !generation.cancelled.is_cancelled()
-            }) {
+            if !state.serves(&generation) {
                 return Err(Error::NotFound);
             }
             let mut records = self.records.lock().map_err(|_| Error::StateUnavailable)?;
@@ -642,6 +675,20 @@ impl Mount {
             _ => Err(Error::NotFound),
         }
     }
+    /// Response headers for a listener that would hear silence.
+    pub(crate) fn silence_metadata(&self) -> Result<http::HeaderMap, Error> {
+        let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
+        if state.closed {
+            return Err(Error::ShuttingDown);
+        }
+        let (format, _) = self.silence_plan().ok_or(Error::NotFound)?;
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "content-type",
+            http::HeaderValue::from_static(format.media.content_type()),
+        );
+        Ok(headers)
+    }
     pub(crate) fn update_title(&self, block: bytes::Bytes) -> Result<(), Error> {
         // Admission and title commit are synchronous: reconnect cannot redirect this update.
         let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
@@ -663,15 +710,26 @@ impl Mount {
         Ok(())
     }
     pub(crate) fn shutdown(&self) {
-        let generation = self.admission.lock().ok().and_then(|mut state| {
-            state.closed = true;
-            state
-                .active
-                .as_ref()
-                .map(|(_, generation)| generation.clone())
-        });
+        let (generation, silence) = self
+            .admission
+            .lock()
+            .ok()
+            .map(|mut state| {
+                state.closed = true;
+                (
+                    state
+                        .active
+                        .as_ref()
+                        .map(|(_, generation)| generation.clone()),
+                    state.silence.take(),
+                )
+            })
+            .unwrap_or_default();
         if let Some(generation) = generation {
             generation.close();
+        }
+        if let Some(silence) = silence {
+            silence.close();
         }
     }
 }
@@ -849,6 +907,249 @@ impl Generation {
     }
 }
 
+/// How often the silence is topped up.
+const SILENCE_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+/// How far ahead of real time the silence is kept.
+const SILENCE_LEAD: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long silence plays on with nobody listening before it stops.
+const SILENCE_IDLE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(5)
+};
+/// How long silence plays on once a source is streaming, so listeners can move across.
+/// Whoever cannot move by then (a different format, say) is disconnected.
+const SILENCE_HANDOVER: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(600)
+} else {
+    std::time::Duration::from_secs(10)
+};
+/// Room for several seconds of even a high-bitrate file, so a listener can find a frame to join at.
+const SILENCE_RING_BYTES: usize = 256 * 1024;
+const SILENCE_RING_ENTRIES: usize = 64;
+
+impl Mount {
+    /// Set the silence this mount plays while it has no source; `None` turns it off.
+    pub(crate) fn set_silence(&self, setting: Option<crate::silence::Setting>) {
+        let Ok(mut current) = self.silence_format.lock() else {
+            return;
+        };
+        let off = setting.is_none();
+        *current = setting;
+        drop(current);
+        if off
+            && let Some(silence) = self
+                .admission
+                .lock()
+                .ok()
+                .and_then(|mut state| state.silence.take())
+        {
+            silence.close();
+        }
+    }
+    pub(crate) fn silence_enabled(&self) -> bool {
+        self.silence_format
+            .lock()
+            .is_ok_and(|format| format.is_some())
+    }
+    /// What this mount would play right now. A configured file is used only while its format
+    /// can stand in for the stream (the same kind of audio as the last source heard here); else
+    /// silence in the format of that source, or in the configured one until one has been heard.
+    fn silence_plan(&self) -> Option<(crate::silence::Format, Option<Arc<crate::silence::Track>>)> {
+        let setting = self.silence_format.lock().ok()?.clone()?;
+        let heard = self.heard_format.lock().ok().and_then(|format| *format);
+        if let Some(track) = &setting.track
+            && heard.is_none_or(|heard| heard.media == track.format.media)
+        {
+            return Some((track.format, Some(track.clone())));
+        }
+        Some((heard.unwrap_or(setting.format), None))
+    }
+    /// This mount's silence, started if it is enabled and nothing is streaming. Needs a running
+    /// Tokio runtime, since silence is made as time passes.
+    fn silence_locked(self: &Arc<Self>, state: &mut Admission) -> Option<Arc<Generation>> {
+        if state.closed || self.lifecycle.is_draining() {
+            return None;
+        }
+        if let Some(silence) = &state.silence
+            && !silence.cancelled.is_cancelled()
+        {
+            // Silence made for an earlier stream is no use once another kind has been heard.
+            if self
+                .silence_plan()
+                .is_none_or(|(format, _)| format.media == silence.metadata.media)
+            {
+                return Some(silence.clone());
+            }
+            if let Some(stale) = state.silence.take() {
+                stale.close();
+            }
+        }
+        if state
+            .active
+            .as_ref()
+            .is_some_and(|(phase, g)| *phase == Phase::Streaming && !g.cancelled.is_cancelled())
+        {
+            return None;
+        }
+        let (format, track) = self.silence_plan()?;
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        let mut generator = match track {
+            Some(track) => crate::silence::Generator::looping(track),
+            None => crate::silence::Generator::new(format).ok()?,
+        };
+        let mut clock = crate::silence::Clock::new(format);
+        let ring = Ring::new(SILENCE_RING_BYTES, SILENCE_RING_ENTRIES)
+            .ok()?
+            .format(format.media)
+            .generated();
+        state.next = state.next.checked_add(1)?;
+        let generation = Arc::new(Generation {
+            id: state.next,
+            metadata: SourceMetadata {
+                media: format.media,
+                ..SourceMetadata::default()
+            },
+            title: Mutex::new((0, crate::icy::empty_block())),
+            ring: Mutex::new(ring),
+            changed: watch::channel(()).0,
+            cancelled: CancellationToken::new(),
+            administrative: AtomicBool::new(false),
+            connected_at: crate::management::unix_ms(),
+            start: Instant::now(),
+            bytes_received: AtomicU64::new(0),
+            mount_received: Arc::new(AtomicU64::new(0)),
+            active_since: Mutex::new(None),
+            listeners_accepted: AtomicU64::new(0),
+            codec: AtomicU8::new(0),
+            audio_properties: Mutex::new(None),
+            silent: true,
+            _reservation: None,
+            _dynamic_budget: None,
+        });
+        // Listeners may join at once, so the ring already holds audio.
+        let mut buffer = Vec::new();
+        top_up(&mut generator, &mut clock, &mut buffer);
+        generation.append_generated(&buffer, &self.metrics).ok()?;
+        state.silence = Some(generation.clone());
+        tracing::info!(mount=%self.path, generation=generation.id, codec=format.media.codec(),
+            sample_rate=format.rate, channels=format.channels, "silence started");
+        handle.spawn(
+            self.clone()
+                .run_silence(generation.clone(), generator, clock),
+        );
+        Some(generation)
+    }
+    fn silence_listeners(&self, generation: u64) -> usize {
+        self.records.lock().map_or(0, |records| {
+            records
+                .values()
+                .filter(|record| record.generation.load(Ordering::Relaxed) == generation)
+                .count()
+        })
+    }
+    /// Makes the silence in real time until it is no longer needed.
+    async fn run_silence(
+        self: Arc<Self>,
+        generation: Arc<Generation>,
+        mut generator: crate::silence::Generator,
+        mut clock: crate::silence::Clock,
+    ) {
+        let mut ticker = tokio::time::interval(SILENCE_TICK);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut handover: Option<Instant> = None;
+        let mut idle: Option<Instant> = None;
+        let mut buffer = Vec::new();
+        let stranded = loop {
+            ticker.tick().await;
+            {
+                // The decision to stop and the removal happen under one lock, so a listener
+                // cannot be admitted to silence that is about to go.
+                let Ok(mut state) = self.admission.lock() else {
+                    break 0;
+                };
+                let ours = state
+                    .silence
+                    .as_ref()
+                    .is_some_and(|silence| Arc::ptr_eq(silence, &generation));
+                if state.closed || !ours || generation.cancelled.is_cancelled() {
+                    break self.silence_listeners(generation.id);
+                }
+                let listeners = self.silence_listeners(generation.id);
+                let streaming = state.active.as_ref().is_some_and(|(phase, g)| {
+                    *phase == Phase::Streaming && !g.cancelled.is_cancelled()
+                });
+                let stop = if streaming {
+                    idle = None;
+                    listeners == 0
+                        || handover.get_or_insert_with(Instant::now).elapsed() > SILENCE_HANDOVER
+                } else {
+                    handover = None;
+                    if listeners == 0 {
+                        idle.get_or_insert_with(Instant::now).elapsed() > SILENCE_IDLE
+                    } else {
+                        idle = None;
+                        false
+                    }
+                };
+                if stop {
+                    state.silence = None;
+                    break listeners;
+                }
+            }
+            buffer.clear();
+            top_up(&mut generator, &mut clock, &mut buffer);
+            if generation.append_generated(&buffer, &self.metrics).is_err() {
+                break self.silence_listeners(generation.id);
+            }
+        };
+        if let Ok(mut state) = self.admission.lock()
+            && state
+                .silence
+                .as_ref()
+                .is_some_and(|silence| Arc::ptr_eq(silence, &generation))
+        {
+            state.silence = None;
+        }
+        generation.close();
+        tracing::info!(mount=%self.path, generation=generation.id, listeners_left=stranded, "silence stopped");
+    }
+}
+
+/// Make the silence due since last time, and keep a little ahead.
+fn top_up(
+    generator: &mut crate::silence::Generator,
+    clock: &mut crate::silence::Clock,
+    out: &mut Vec<u8>,
+) {
+    let per_frame = u64::from(generator.frame_samples());
+    let mut due = clock.due(SILENCE_LEAD);
+    while due >= per_frame {
+        generator.frame(out);
+        clock.made(per_frame);
+        due -= per_frame;
+    }
+}
+
+impl Generation {
+    /// Add generated audio. It is not counted as received from a source.
+    fn append_generated(&self, data: &[u8], metrics: &Arc<Metrics>) -> Result<(), Error> {
+        {
+            let mut ring = self.ring.lock().map_err(|_| Error::StateUnavailable)?;
+            for chunk in data.chunks(crate::config::CHUNK_BYTES) {
+                ring.append(chunk, metrics)?;
+            }
+        }
+        self.changed.send_replace(());
+        Ok(())
+    }
+    /// The audio format of what this generation carries, read from its newest frame.
+    fn latest_format(&self) -> Option<crate::silence::Format> {
+        let header = self.ring.lock().ok()?.latest_header()?;
+        crate::silence::Format::of_stream(self.metadata.media, &header)
+    }
+}
+
 pub(crate) struct SourceLease {
     mount: Arc<Mount>,
     pub generation: Arc<Generation>,
@@ -961,6 +1262,12 @@ impl SourceLease {
 }
 impl Drop for SourceLease {
     fn drop(&mut self) {
+        // Read the stream's format while the ring still holds it: silence must match it.
+        let heard = if self.started {
+            self.generation.latest_format()
+        } else {
+            None
+        };
         // Close this generation only. The conditional release cannot clear a successor.
         if let Ok(mut state) = self.mount.admission.lock() {
             if self.generation.administrative.load(Ordering::Acquire) {
@@ -975,6 +1282,15 @@ impl Drop for SourceLease {
                 state.active = None;
                 if self.started {
                     state.last_disconnect_reason = Some(self.reason);
+                    if let Some(format) = heard
+                        && let Ok(mut heard_format) = self.mount.heard_format.lock()
+                    {
+                        *heard_format = Some(format);
+                    }
+                    // Listeners of the lost source need somewhere to go before they next poll.
+                    if self.mount.listener_count() > 0 {
+                        self.mount.silence_locked(&mut state);
+                    }
                 }
             }
         } else {
@@ -1072,22 +1388,36 @@ impl ListenerLease {
     pub(crate) fn serves(&self, mount: &Arc<Mount>) -> bool {
         Arc::ptr_eq(&self.owner, mount)
     }
-    pub(crate) fn migrate(&mut self, target: &Arc<Mount>, key: Option<u16>) -> Result<bool, Error> {
+    /// Move to the streaming source of `target`, or with `silence` to its generated silence.
+    pub(crate) fn migrate(
+        &mut self,
+        target: &Arc<Mount>,
+        key: Option<u16>,
+        silence: bool,
+    ) -> Result<bool, Error> {
         target.lifecycle.admit()?;
         // Destination admission stays locked through commit, so source removal,
         // shutdown, or replacement cannot invalidate the selected generation.
-        let state = target
+        let mut state = target
             .admission
             .lock()
             .map_err(|_| Error::StateUnavailable)?;
         if state.closed {
             return Err(Error::ShuttingDown);
         }
-        let Some((Phase::Streaming, generation)) = &state.active else {
-            return Ok(false);
+        let generation = if silence {
+            let Some(generation) = target.silence_locked(&mut state) else {
+                return Ok(false);
+            };
+            generation
+        } else {
+            let Some((Phase::Streaming, generation)) = &state.active else {
+                return Ok(false);
+            };
+            generation.clone()
         };
         if generation.cancelled.is_cancelled()
-            || Arc::ptr_eq(generation, &self.generation)
+            || Arc::ptr_eq(&generation, &self.generation)
             || generation.metadata.media != self.generation.metadata.media
         {
             return Ok(false);
@@ -1809,6 +2139,9 @@ mod fallback_race_tests {
                 max_listener_duration: 0,
                 hide_listener_count: false,
                 fallback_when_full: false,
+                silence: None,
+                silence_format: None,
+                silence_file: None,
                 intro: None,
                 headers: Default::default(),
                 listener_auth: Default::default(),

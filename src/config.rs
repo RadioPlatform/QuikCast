@@ -46,6 +46,58 @@ pub struct Config {
     pub access: Option<AccessConfig>,
     /// Extra HTTP response headers on every response from the public listener.
     pub headers: BTreeMap<String, String>,
+    /// Keep listeners connected, hearing silence, while a mount has no source.
+    pub silence: SilenceConfig,
+}
+
+/// Defaults for the silence that keeps listeners connected while a mount has no source.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SilenceConfig {
+    /// Turn silence on for every mount. A mount's own `silence` setting overrides this.
+    pub enabled: bool,
+    /// `"mp3"` or `"aac"`, used until a mount's source has been heard once.
+    pub format: String,
+    /// Sample rate in Hz of that silence.
+    pub sample_rate: u32,
+    /// 1 or 2.
+    pub channels: u8,
+    /// An MP3 or AAC (ADTS) file to play in a loop instead of silence, for every mount that has
+    /// silence turned on.
+    pub file: Option<std::path::PathBuf>,
+}
+impl Default for SilenceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            format: "mp3".into(),
+            sample_rate: 44100,
+            channels: 2,
+            file: None,
+        }
+    }
+}
+impl SilenceConfig {
+    /// What a mount plays while it has no source, or `None` when it plays nothing.
+    pub(crate) fn for_mount(
+        &self,
+        mount: &MountConfig,
+    ) -> Result<Option<crate::silence::Setting>, Error> {
+        let file = mount.silence_file.as_ref().or(self.file.as_ref());
+        let wanted = mount
+            .silence
+            .unwrap_or(self.enabled || mount.silence_file.is_some());
+        if !wanted {
+            return Ok(None);
+        }
+        let format = mount.silence_format.as_deref().unwrap_or(&self.format);
+        Ok(Some(crate::silence::Setting {
+            format: crate::silence::Format::parse(format, self.sample_rate, self.channels)?,
+            track: file
+                .map(|path| crate::silence::Track::load(path).map(std::sync::Arc::new))
+                .transpose()?,
+        }))
+    }
 }
 
 impl Default for Config {
@@ -68,6 +120,7 @@ impl Default for Config {
             tls: None,
             access: None,
             headers: BTreeMap::new(),
+            silence: SilenceConfig::default(),
         }
     }
 }
@@ -154,6 +207,18 @@ pub struct MountConfig {
     /// Audio file played to each new listener before the live stream (MP3 or AAC).
     #[serde(default)]
     pub intro: Option<std::path::PathBuf>,
+    /// Play silence to listeners while this mount has no source, so their connections stay open.
+    /// Unset follows `[silence] enabled`.
+    #[serde(default)]
+    pub silence: Option<bool>,
+    /// `"mp3"` or `"aac"`: the silence to play until a source has been heard. Unset follows
+    /// `[silence] format`. Once a source has played, its own format is used.
+    #[serde(default)]
+    pub silence_format: Option<String>,
+    /// An MP3 or AAC (ADTS) file to play in a loop instead of generated silence. Setting it
+    /// turns silence on for this mount unless `silence = false`.
+    #[serde(default)]
+    pub silence_file: Option<std::path::PathBuf>,
     /// Extra HTTP response headers for listeners of this mount. They replace the
     /// global `[headers]` and Quikcast's own value of the same name.
     #[serde(default)]
@@ -360,12 +425,18 @@ impl Config {
             if let Some(file) = &mut config.sources.secret_file {
                 *file = parent.join(&*file);
             }
+            if let Some(file) = &mut config.silence.file {
+                *file = parent.join(&*file);
+            }
             for mount in &mut config.mounts {
                 mount.listener_auth.resolve(parent);
                 if let Some(file) = &mut mount.secret_file {
                     *file = parent.join(&*file);
                 }
                 if let Some(file) = &mut mount.intro {
+                    *file = parent.join(&*file);
+                }
+                if let Some(file) = &mut mount.silence_file {
                     *file = parent.join(&*file);
                 }
                 if let Some(access) = &mut mount.access {
@@ -640,6 +711,9 @@ impl Config {
                 ));
             }
             custom_headers(&mount.headers, &format!("mounts[{index}].headers"))?;
+            self.silence
+                .for_mount(mount)
+                .map_err(|e| e.context(format!("mounts[{index}].silence")))?;
             if let Some(path) = &mount.intro {
                 crate::intro::Intro::load(path)
                     .map_err(|e| e.context(format!("mounts[{index}].intro")))?;
@@ -714,12 +788,145 @@ mod tests {
                 max_listener_duration: 0,
                 hide_listener_count: false,
                 fallback_when_full: false,
+                silence: None,
+                silence_format: None,
+                silence_file: None,
                 intro: None,
                 headers: Default::default(),
                 listener_auth: Default::default(),
             }],
             ..Config::default()
         }
+    }
+    #[test]
+    fn silence_follows_the_global_switch_and_each_mount_may_override_it() -> Result<(), Error> {
+        fn parse(text: &str) -> Result<Config, Error> {
+            toml::from_str(text).map_err(|_| Error::Configuration("test config does not parse"))
+        }
+        const MOUNTS: &str = r#"
+[[mounts]]
+path = "/a"
+secret = "0123456789abcdef"
+[[mounts]]
+path = "/b"
+silence = false
+secret = "0123456789abcdef"
+[[mounts]]
+path = "/c"
+silence_format = "mp3"
+secret = "0123456789abcdef"
+"#;
+        let off = parse(MOUNTS)?;
+        off.validate()?;
+        assert!(
+            off.mounts
+                .iter()
+                .all(|m| matches!(off.silence.for_mount(m), Ok(None)))
+        );
+        let on = parse(&format!(
+            "[silence]\nenabled = true\nformat = \"aac\"\nsample_rate = 48000\nchannels = 1\n{MOUNTS}"
+        ))?;
+        on.validate()?;
+        let formats: Vec<_> = on
+            .mounts
+            .iter()
+            .map(|m| {
+                on.silence
+                    .for_mount(m)
+                    .map(|f| f.map(|f| (f.format.media, f.format.rate, f.format.channels)))
+            })
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            formats,
+            [
+                Some((crate::media::Media::Aac, 48000, 1)),
+                None,
+                Some((crate::media::Media::Mp3, 48000, 1)),
+            ]
+        );
+        // A mount can turn silence on by itself.
+        let single =
+            parse("[[mounts]]\npath = \"/a\"\nsilence = true\nsecret = \"0123456789abcdef\"\n")?;
+        single.validate()?;
+        assert!(single.silence.for_mount(&single.mounts[0])?.is_some());
+        for bad in [
+            "[silence]\nenabled = true\nformat = \"ogg\"\n",
+            "[silence]\nenabled = true\nsample_rate = 12345\n",
+            "[silence]\nenabled = true\nchannels = 6\n",
+            "[silence]\nenabled = true\nformat = \"mp3\"\nsample_rate = 96000\n",
+        ] {
+            assert!(
+                parse(&format!("{bad}{MOUNTS}"))?.validate().is_err(),
+                "{bad}"
+            );
+        }
+        // Settings that are off are not checked.
+        parse(&format!("[silence]\nformat = \"ogg\"\n{MOUNTS}"))?.validate()?;
+        Ok(())
+    }
+    #[test]
+    fn a_silence_file_turns_silence_on_and_must_be_valid_audio() -> Result<(), Error> {
+        let dir = std::env::temp_dir().join(format!("quikcast-silence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut generator = crate::silence::Generator::new(crate::silence::Format {
+            media: crate::media::Media::Mp3,
+            rate: 44100,
+            channels: 2,
+        })?;
+        let mut audio = Vec::new();
+        for _ in 0..60 {
+            generator.frame(&mut audio);
+        }
+        let good = dir.join("brb.mp3");
+        std::fs::write(&good, audio)?;
+        let bad = dir.join("notes.txt");
+        std::fs::write(&bad, b"not audio at all")?;
+        let parse = |text: String| -> Result<Config, Error> {
+            toml::from_str(&text).map_err(|_| Error::Configuration("test config does not parse"))
+        };
+        let mount = |extra: &str| {
+            format!("[[mounts]]\npath = \"/a\"\nsecret = \"0123456789abcdef\"\n{extra}\n")
+        };
+        // The file alone turns silence on for that mount.
+        let config = parse(mount(&format!(
+            "silence_file = {:?}",
+            good.display().to_string()
+        )))?;
+        config.validate()?;
+        assert!(
+            config
+                .silence
+                .for_mount(&config.mounts[0])?
+                .is_some_and(|setting| setting.track.is_some())
+        );
+        // Unless the mount says no.
+        let config = parse(mount(&format!(
+            "silence = false\nsilence_file = {:?}",
+            good.display().to_string()
+        )))?;
+        assert!(config.silence.for_mount(&config.mounts[0])?.is_none());
+        // A global file reaches every mount that has silence on.
+        let config = parse(format!(
+            "[silence]\nenabled = true\nfile = {:?}\n{}",
+            good.display().to_string(),
+            mount("")
+        ))?;
+        config.validate()?;
+        assert!(
+            config
+                .silence
+                .for_mount(&config.mounts[0])?
+                .is_some_and(|setting| setting.track.is_some())
+        );
+        for broken in [
+            bad.display().to_string(),
+            dir.join("missing.mp3").display().to_string(),
+        ] {
+            let config = parse(mount(&format!("silence_file = {broken:?}")))?;
+            assert!(config.validate().is_err(), "{broken}");
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
     #[test]
     fn flac_limits_reject_zero_oversize_and_budget_shortfalls() -> Result<(), Error> {
@@ -737,6 +944,9 @@ mod tests {
             max_listener_duration: 0,
             hide_listener_count: false,
             fallback_when_full: false,
+            silence: None,
+            silence_format: None,
+            silence_file: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -848,6 +1058,9 @@ mod tests {
             max_listener_duration: 0,
             hide_listener_count: false,
             fallback_when_full: false,
+            silence: None,
+            silence_format: None,
+            silence_file: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -895,6 +1108,9 @@ mod tests {
             max_listener_duration: 0,
             hide_listener_count: false,
             fallback_when_full: false,
+            silence: None,
+            silence_format: None,
+            silence_file: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),

@@ -18,6 +18,7 @@ mod protocol;
 mod proxy_protocol;
 mod ring;
 mod secrets;
+mod silence;
 mod transport;
 
 mod client;

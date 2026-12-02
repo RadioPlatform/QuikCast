@@ -48,6 +48,8 @@ pub(crate) struct Ring {
     detector: Option<crate::media::Boundaries>,
     initialization: Option<Bytes>,
     chain: u64,
+    /// Whether appended bytes count as ingested audio. Generated silence does not.
+    counted: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,7 +107,13 @@ impl Ring {
             detector: None,
             initialization: Some(Bytes::new()),
             chain: 0,
+            counted: true,
         })
+    }
+    /// Audio made by this server rather than received from a source.
+    pub(crate) fn generated(mut self) -> Self {
+        self.counted = false;
+        self
     }
     pub(crate) fn format(mut self, media: crate::media::Media) -> Self {
         self.framed = true;
@@ -236,8 +244,40 @@ impl Ring {
                 self.mark(second);
             }
         }
-        crate::observability::add(&metrics.bytes_ingested, data.len() as u64);
+        if self.counted {
+            crate::observability::add(&metrics.bytes_ingested, data.len() as u64);
+        }
         Ok(())
+    }
+    /// The header of the newest complete frame boundary still in the ring.
+    pub(crate) fn latest_header(&self) -> Option<[u8; 7]> {
+        for entry in self.entries.iter().rev() {
+            for offset in [entry.last_boundary, entry.first_boundary]
+                .into_iter()
+                .flatten()
+            {
+                let mut cursor = Cursor {
+                    sequence: entry.sequence,
+                    offset,
+                    waiting_boundary: false,
+                    chain: self.chain,
+                };
+                let mut header = [0u8; 7];
+                let mut copied = 0;
+                while copied < 7 {
+                    let Read::Data(bytes) = self.read(&mut cursor) else {
+                        break;
+                    };
+                    let take = (7 - copied).min(bytes.len());
+                    header[copied..copied + take].copy_from_slice(&bytes[..take]);
+                    copied += take;
+                }
+                if copied == 7 {
+                    return Some(header);
+                }
+            }
+        }
+        None
     }
     pub(crate) fn join(&self, window: usize) -> Cursor {
         let mut remaining = window.min(self.retained);

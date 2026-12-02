@@ -516,6 +516,30 @@ Extra HTTP headers added to **every response from the public listener**: streams
 
 Put `[headers]` above the first `[[mounts]]`, since every key after a `[[mounts]]` line belongs to that mount. For one mount's listeners only, use [`[mounts.headers]`](#mounts-headers).
 
+## `[silence]` {#silence}
+
+> **Type** table · **Applies** reload
+
+Keeps listeners connected, playing silence, while a mount has no source. See [Keep listeners connected](/guide/silence). Put it above the first `[[mounts]]`, since every key after a `[[mounts]]` line belongs to that mount.
+
+```toml
+[silence]
+enabled = true
+format = "mp3"
+sample_rate = 44100
+channels = 2
+```
+
+| Key | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | `false` | | Turn silence on for every mount. A mount's own [`silence`](#silence-mount) overrides it. |
+| `format` | `"mp3"` | `"mp3"`, `"aac"` | The silence to play until a mount's encoder has been heard. After that Quikcast copies that stream's own format. |
+| `sample_rate` | `44100` | MP3: 16000, 22050, 24000, 32000, 44100, 48000. AAC: 7350 to 96000 | Sample rate of that silence, in Hz. |
+| `channels` | `2` | 1 or 2 | Channels of that silence. |
+| `file` | none | | An MP3 or AAC (ADTS) file to loop instead of silence, on every mount that has silence on. A mount's own [`silence_file`](#silence-file) overrides it. Relative to the config file. |
+
+These are only checked on mounts that have silence turned on.
+
 ## `[[mounts]]`
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
@@ -622,6 +646,24 @@ intro = "audio/station-id.mp3"
 max_listener_duration = 14400   # 4 hours
 charset = "ISO-8859-1"
 ```
+
+### `silence` {#silence-mount}
+
+> **Type** `boolean` · **Default** inherit `[silence] enabled` · **Applies** reload
+
+Play silence to this mount's listeners while it has no source, instead of disconnecting them (or refusing them with `404`). `true` or `false` here overrides [`[silence] enabled`](#silence). MP3 and AAC (ADTS) mounts only. See [Keep listeners connected](/guide/silence).
+
+### `silence_file` {#silence-file}
+
+> **Type** `string` (file path) · **Default** inherit `[silence] file` · **Applies** reload
+
+An MP3 or AAC (ADTS) file to play in a loop to this mount's listeners while it has no source, instead of generated silence. Setting it turns silence on for this mount unless `silence = false`. The file must hold at least one second of audio, be at most 8 MiB and keep one sample rate and channel mode. A file of a different kind from the last stream heard on the mount is not used. See [Play a file instead](/guide/silence#play-a-file-instead).
+
+### `silence_format`
+
+> **Type** `string` · **Default** inherit `[silence] format` · **Values** `"mp3"`, `"aac"` · **Applies** reload
+
+The kind of silence to play on this mount until its encoder has been heard. It uses `[silence] sample_rate` and `channels`.
 
 ### `[mounts.listener_auth]` {#mounts-listener-auth}
 

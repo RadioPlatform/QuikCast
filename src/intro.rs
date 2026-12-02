@@ -10,6 +10,20 @@ use std::{
 pub(crate) const MAX_LISTENER_DURATION: u64 = 31_536_000;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Remove ID3v2 and ID3v1 tags from the ends of an audio file.
+pub(crate) fn strip_tags(data: &mut Vec<u8>) {
+    if data.len() >= 10 && &data[..3] == b"ID3" {
+        let size = data[6..10]
+            .iter()
+            .fold(0usize, |size, b| (size << 7) | usize::from(b & 0x7f));
+        let end = 10 + size + if data[5] & 0x10 != 0 { 10 } else { 0 };
+        data.drain(..end.min(data.len()));
+    }
+    if data.len() >= 128 && &data[data.len() - 128..data.len() - 125] == b"TAG" {
+        data.truncate(data.len() - 128);
+    }
+}
+
 pub(crate) struct Intro {
     pub bytes: Bytes,
     media: Media,
@@ -32,16 +46,10 @@ impl Intro {
     }
     /// Tags are metadata, not audio: strip them so players never see them mid-stream.
     pub(crate) fn parse(mut data: Vec<u8>) -> Result<Self, Error> {
-        if data.len() >= 10 && &data[..3] == b"ID3" {
-            let size = data[6..10]
-                .iter()
-                .fold(0usize, |size, b| (size << 7) | usize::from(b & 0x7f));
-            let end = 10 + size + if data[5] & 0x10 != 0 { 10 } else { 0 };
-            data.drain(..end.min(data.len()));
-        }
-        if data.len() >= 128 && &data[data.len() - 128..data.len() - 125] == b"TAG" {
-            data.truncate(data.len() - 128);
-        }
+        strip_tags(&mut data);
+        Self::parse_clean(data)
+    }
+    fn parse_clean(data: Vec<u8>) -> Result<Self, Error> {
         let media = match data.get(..2) {
             Some([0xff, second]) if second & 0xe0 == 0xe0 => {
                 if (second >> 1) & 3 == 0 {
