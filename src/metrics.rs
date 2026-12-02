@@ -11,6 +11,7 @@ use std::{
 pub struct Metrics {
     clock: ProcessClock,
     pub(crate) history: crate::history::History,
+    pub(crate) events: std::sync::Arc<crate::events::Events>,
     pub(crate) config_reload_attempts: AtomicU64,
     pub(crate) config_reload_successes: AtomicU64,
     pub(crate) config_reload_failures: AtomicU64,

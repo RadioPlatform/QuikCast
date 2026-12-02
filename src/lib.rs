@@ -32,6 +32,7 @@ mod access;
 mod bans;
 mod rules;
 
+mod events;
 mod history;
 
 mod charset;

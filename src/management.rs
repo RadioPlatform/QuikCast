@@ -480,6 +480,7 @@ pub(crate) fn dispatch(
         }
         "/api/listeners" => return listener_listing(head, runtime, &params),
         "/api/history" => return history_endpoint(head, runtime, &params),
+        "/api/events" => return events_endpoint(head, runtime, &params),
         _ => {}
     }
     if let Some(path) = head.path.strip_prefix("/api/mounts")
@@ -535,6 +536,7 @@ fn server_endpoint(
         "atomic-config-reload",
         "listener-signed-url-auth",
         "listener-history",
+        "listener-events",
         "listener-bans",
         "listener-link-revocation",
         "listener-asn-access-control",
@@ -715,6 +717,68 @@ struct HistoryResponse {
     hours: Vec<HistoryHour>,
 }
 /// Volatile listener history: server-wide, or for one mount with `mount=`.
+/// `GET /api/events`: Server-Sent Events for listener and source changes. The cursor is
+/// `?after=N` or `Last-Event-ID` (`EPOCH:N`); `?epoch=` pairs with a bare `after`.
+fn events_endpoint(
+    head: &Head,
+    runtime: &Runtime,
+    params: &[(String, String)],
+) -> Result<Response<HttpBody>, Error> {
+    use crate::events::Start;
+    if head.method != Method::GET {
+        return Ok(method("GET"));
+    }
+    if params
+        .iter()
+        .any(|(k, _)| !matches!(k.as_str(), "after" | "epoch"))
+    {
+        return Ok(bad());
+    }
+    let value = |key| {
+        params
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let mut after = None;
+    let mut epoch = value("epoch");
+    if let Some(v) = value("after") {
+        match v.parse::<u64>() {
+            Ok(n) => after = Some(n),
+            Err(_) => return Ok(bad()),
+        }
+    } else if let Some(raw) = head.headers.get("last-event-id") {
+        // A malformed id is not an error: browsers resend whatever the server last sent.
+        if let Some((e, n)) = raw.to_str().ok().and_then(|v| v.split_once(':'))
+            && let Ok(n) = n.parse::<u64>()
+        {
+            after = Some(n);
+            epoch = Some(e);
+        }
+    }
+    let events = &runtime.metrics.events;
+    let start = match after {
+        None => Start::Reset("no_cursor"),
+        Some(_) if epoch.is_some_and(|e| e != events.epoch()) => Start::Reset("epoch_changed"),
+        Some(n) => Start::After(n),
+    };
+    let body = crate::events::stream(
+        runtime.metrics.events.clone(),
+        runtime.shutdown.clone(),
+        start,
+        crate::events::KEEPALIVE,
+    );
+    let mut response = Response::new(body);
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-type",
+        http::HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    headers.insert("cache-control", http::HeaderValue::from_static("no-store"));
+    headers.insert("x-accel-buffering", http::HeaderValue::from_static("no"));
+    headers.insert("server", http::HeaderValue::from_static("Quikcast"));
+    Ok(response)
+}
 fn history_endpoint(
     head: &Head,
     runtime: &Runtime,

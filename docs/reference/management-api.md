@@ -1104,6 +1104,58 @@ Configured continuous mount snapshots include `fallback` (canonical target or nu
 
 `peak_listeners` is the highest concurrent listener count seen in that minute; quiet minutes carry the current audience forward. `listener_starts` counts admissions. Unique counts are HyperLogLog estimates (about 3% error) per hour and merged over 24 hours; client addresses are hashed into the sketch with a per-process random key and are never stored. The `listener-history` capability appears in `/api/server`. Invalid parameters return `400 invalid_request`; an unknown mount returns `404 mount_not_found`.
 
+## Listener events
+
+`GET /api/events` is a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream of listener and source changes, so a control panel can react to a join or leave instead of polling `/api/listeners`. It uses the same management token and error responses as the rest of `/api`, and `/api/server` advertises the `listener-events` capability.
+
+```sh
+curl -N -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9090/api/events?after=120"
+```
+
+```text
+retry: 3000
+
+id: 9f2c04b17a6d3e58:121
+event: listener.connected
+data: {"at":1790000000123,"id":"c0ffee00112233445566778899aabbcc","mount":"/radio.mp3","requested_mount":"/radio.mp3","ip":"203.0.113.9","user_agent":"VLC/3.0","connected_at":1790000000120}
+
+id: 9f2c04b17a6d3e58:122
+event: listener.disconnected
+data: {"at":1790000090456,"id":"c0ffee00112233445566778899aabbcc","mount":"/radio.mp3","duration_ms":90336,"bytes_sent":1441792,"reason":"client_disconnected"}
+
+: keepalive
+```
+
+Every event has `at` (Unix milliseconds) and uses the same `id` as `/api/listeners`.
+
+| Event | Fields besides `at` |
+| --- | --- |
+| `listener.connected` | `id`, `mount` (serving mount), `requested_mount`, `ip`, `user_agent`, `connected_at` |
+| `listener.disconnected` | `id`, `mount`, `duration_ms`, `bytes_sent`, `reason` (a [disconnect reason](/reference/metrics#disconnect-reasons) such as `client_disconnected`, `slow_consumer`, `administrative_disconnect` or `shutdown`) |
+| `listener.moved` | `id`, `from`, `mount`, `requested_mount`: the listener moved to another mount, for example when a source returned and it left a fallback |
+| `source.connected` | `mount`, `source_id` |
+| `source.disconnected` | `mount`, `source_id`, `reason` |
+| `reset` | `reason`, `epoch`, `seq` |
+
+**Cursors.** Each event's SSE `id` is `EPOCH:SEQ`. `SEQ` rises by one for every event. `EPOCH` is random per process, so it changes on restart. To resume, send `?after=SEQ` (add `&epoch=EPOCH` to have a restart detected) or the standard `Last-Event-ID` header, which browsers' `EventSource` sends by itself. Quikcast replays what follows the cursor from a ring of the last 4,096 events, then continues live.
+
+**`reset` means re-list.** Quikcast sends `reset` instead of replaying when it cannot honour the cursor, and then carries on from the current `seq`. List `/api/listeners` for every mount, replace what you hold, and apply later events by listener `id`. The `reason` is one of:
+
+- `no_cursor`: the request had no `after` or `Last-Event-ID`. Every first connection starts with a reset.
+- `cursor_too_old`: the ring has dropped events after your cursor.
+- `lagged`: your connection read too slowly and the ring passed it while connected. Quikcast never queues events per subscriber; it resets the slow one.
+- `epoch_changed`: the cursor is from before a restart.
+- `cursor_unknown`: the cursor is beyond anything this process has recorded.
+
+**Limits and behaviour.**
+
+- Events are in memory and lost on restart. Quikcast starts recording when the first subscriber connects, and costs nothing per listener before that; events from before the first subscription are not replayed, which is why the first stream always starts with a reset.
+- A comment line `: keepalive` is sent after 15 seconds without events, so proxies and half-open connections are noticed. A client that stops reading is closed by the normal write timeout.
+- The stream holds one of the admin listener's 32 connections for as long as it is open. One subscriber per control panel is enough. Disable proxy buffering if you put a proxy in front (`X-Accel-Buffering: no` is sent).
+- Streams end when the server shuts down. Reconnect with your last cursor.
+- Keep polling `/api/listeners` as a slow safety net: the feed tells you what changed, and the listing remains the source of truth.
+- Only `GET` is accepted. Unknown parameters or a non-numeric `after` return `400 invalid_request`.
+
 ## Listener access inspection
 
 `/api/server` advertises `listener-access-control` and includes sanitized global `access` rule counts/country lists, `geoip_loaded`, and `mount_access_enabled`. Continuous mount inspection includes the same sanitized `access` model for that mount's own restrictions. IP and UA rule contents and MMDB paths are omitted. Global policy remains a prerequisite for every mount and public HLS playback. See [Listener access control](/guide/access-control) for configuration, limits, deny counters and fallback behavior. These are read-only inspection fields; management authentication is unchanged.

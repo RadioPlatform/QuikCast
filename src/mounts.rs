@@ -408,6 +408,19 @@ impl Mount {
             .active_listeners
             .fetch_add(1, Ordering::Relaxed);
         tracing::debug!(listener_id=%record.id, requested_mount, serving_mount=%self.path, generation=generation.id, "listener admitted");
+        self.metrics
+            .events
+            .emit("listener.connected", || ListenerConnected {
+                id: &record.id,
+                mount: &self.path,
+                requested_mount,
+                ip: record
+                    .connection
+                    .client_ip
+                    .or(record.connection.remote_address.map(|a| a.ip())),
+                user_agent: record.connection.user_agent.as_deref(),
+                connected_at: record.connected_at,
+            });
         Ok(ListenerLease {
             generation,
             cursor,
@@ -935,6 +948,14 @@ impl SourceLease {
             .fetch_add(1, Ordering::Relaxed);
         crate::observability::add(&self.mount.metrics.source_connections, 1);
         tracing::info!(mount=%self.mount.path,source_id=self.generation.id,content_type=self.generation.metadata.media.content_type(),codec=self.generation.metadata.media.codec(),"source admitted");
+        self.mount
+            .metrics
+            .events
+            .emit("source.connected", || SourceEvent {
+                mount: &self.mount.path,
+                source_id: self.generation.id,
+                reason: None,
+            });
         Ok(())
     }
 }
@@ -965,12 +986,52 @@ impl Drop for SourceLease {
         if self.started {
             self.mount.metrics.source_closed(self.reason);
             self.mount.source_disconnects.record(self.reason);
+            self.mount
+                .metrics
+                .events
+                .emit("source.disconnected", || SourceEvent {
+                    mount: &self.mount.path,
+                    source_id: self.generation.id,
+                    reason: Some(self.reason.label()),
+                });
         }
         self.mount.cleanup_dynamic();
         tracing::info!(mount=%self.mount.path,source_id=self.generation.id,
             bytes_received=self.generation.bytes_received.load(Ordering::Relaxed),
             disconnect_reason=self.reason.label(),connection_duration_ms=self.start.elapsed().as_millis(),"source closed");
     }
+}
+
+#[derive(serde::Serialize)]
+struct ListenerConnected<'a> {
+    id: &'a str,
+    mount: &'a str,
+    requested_mount: &'a str,
+    ip: Option<std::net::IpAddr>,
+    user_agent: Option<&'a str>,
+    connected_at: u64,
+}
+#[derive(serde::Serialize)]
+struct ListenerMoved<'a> {
+    id: &'a str,
+    from: &'a str,
+    mount: &'a str,
+    requested_mount: &'a str,
+}
+#[derive(serde::Serialize)]
+struct ListenerDisconnected<'a> {
+    id: &'a str,
+    mount: &'a str,
+    duration_ms: u64,
+    bytes_sent: u64,
+    reason: &'static str,
+}
+#[derive(serde::Serialize)]
+struct SourceEvent<'a> {
+    mount: &'a str,
+    source_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
 }
 
 pub(crate) struct ListenerLease {
@@ -1094,8 +1155,16 @@ impl ListenerLease {
         if let Some(local) = local {
             self._local = local;
         }
+        let from = std::mem::replace(&mut self.mount, target.path.clone());
         self.owner = target.clone();
-        self.mount = target.path.clone();
+        self.metrics
+            .events
+            .emit("listener.moved", || ListenerMoved {
+                id: &self.record.id,
+                from: &from,
+                mount: &self.mount,
+                requested_mount: &self.record.requested_mount,
+            });
         tracing::info!(listener_id=%self.record.id, requested_mount=%self.record.requested_mount, serving_mount=%self.mount, generation=self.generation.id, "listener migrated");
         Ok(true)
     }
@@ -1140,6 +1209,15 @@ impl Drop for ListenerLease {
         self.owner.cleanup_dynamic();
         self.metrics.listener_closed(reason);
         self.owner.listener_disconnects.record(reason);
+        self.metrics
+            .events
+            .emit("listener.disconnected", || ListenerDisconnected {
+                id: &self.record.id,
+                mount: &self.mount,
+                duration_ms: self.record.start.elapsed().as_millis() as u64,
+                bytes_sent: self.record.bytes.load(Ordering::Relaxed),
+                reason: reason.label(),
+            });
         tracing::debug!(mount=%self.mount,requested_mount=%self.record.requested_mount,
             serving_mount=%self.mount,listener_id=%self.record.id,source_id=self.generation.id,
             bytes_sent=self.record.bytes.load(Ordering::Relaxed),
@@ -1150,6 +1228,59 @@ impl Drop for ListenerLease {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Join and drop a few thousand listeners with the event feed idle, then armed.
+    /// Run `cargo test --release join_cost -- --nocapture` to see the two timings; the
+    /// assertions here are about events, not wall-clock time, so the test is not flaky.
+    #[test]
+    fn join_cost_with_and_without_a_subscriber() -> Result<(), Error> {
+        const JOINS: u64 = 3000;
+        fn run(
+            metrics: &Arc<Metrics>,
+        ) -> Result<(std::time::Duration, std::time::Duration), Error> {
+            let mount = Arc::new(Mount::new(
+                "/bench".into(),
+                Limits::default(),
+                metrics.clone(),
+                Arc::new(crate::lifecycle::Lifecycle::default()),
+            ));
+            let mut source = mount.claim(SourceMetadata::default())?;
+            source.start()?;
+            let global = Arc::new(Semaphore::new(JOINS as usize));
+            let (mut join, mut leave) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+            for _ in 0..JOINS {
+                let begun = Instant::now();
+                let lease = mount.listener(&global)?;
+                join += begun.elapsed();
+                let begun = Instant::now();
+                drop(lease);
+                leave += begun.elapsed();
+            }
+            drop(source);
+            Ok((join, leave))
+        }
+        let idle = Arc::new(Metrics::default());
+        let (idle_join, idle_leave) = run(&idle)?;
+        assert_eq!(
+            idle.events.last(),
+            0,
+            "nothing is recorded without a subscriber"
+        );
+        let watched = Arc::new(Metrics::default());
+        watched.events.arm();
+        let (watched_join, watched_leave) = run(&watched)?;
+        // Two source events plus a connect and a disconnect per listener.
+        assert_eq!(watched.events.last(), JOINS * 2 + 2);
+        println!(
+            "join x{JOINS}: idle {:?} ({:?}/join), subscribed {:?} ({:?}/join); leave: idle {:?}, subscribed {:?}",
+            idle_join,
+            idle_join / JOINS as u32,
+            watched_join,
+            watched_join / JOINS as u32,
+            idle_leave,
+            watched_leave
+        );
+        Ok(())
+    }
     #[test]
     fn old_cleanup_cannot_release_successor_and_reservations_survive_references()
     -> Result<(), Error> {

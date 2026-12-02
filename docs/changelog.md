@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## 0.4.0 (2026-12-02)
+
+- **Listener events stream.** `GET /api/events` on the admin address is a Server-Sent Events feed of `listener.connected`, `listener.disconnected`, `listener.moved`, `source.connected` and `source.disconnected`, with the same listener `id` as `/api/listeners`. A control panel can react to changes instead of polling every few seconds. Reconnect with `?after=N` or `Last-Event-ID` to replay what you missed from a ring of the last 4,096 events; when that is not possible, such as after a restart or a slow reader, Quikcast sends `reset` and you list `/api/listeners` again. Events cost nothing until the first subscriber connects, and nothing is added to the audio path. `/api/server` advertises the `listener-events` capability. See [Listener events](/reference/management-api#listener-events).
+
 ## 0.3.9 (2026-11-27)
 
 - **Custom HTTP response headers.** A top-level `[headers]` table adds headers to every response on the public listener, and `[mounts.headers]` adds them to one mount's listeners, replacing a global value of the same name. Use them for CORS on browser players, `X-Robots-Tag` and the like. Headers Quikcast must control, such as `Content-Type`, `Content-Length` and `Connection`, are refused. Both apply on reload. See [`[headers]`](/reference/configuration#headers).
