@@ -18,7 +18,7 @@ const OUT = join(docs, "public", "ai.md");
 // Keep in step with the sidebar in .vitepress/config.mts. A page that is on disk but not
 // listed here makes the build fail, so a new page cannot be forgotten.
 const PARTS = [
-  ["Part 1: Getting started", ["guide/introduction", "guide/installation", "guide/docker", "guide/quickstart", "guide/connect-encoder"]],
+  ["Part 1: Getting started", ["guide/introduction", "guide/installation", "guide/quickstart", "guide/connect-encoder"]],
   ["Part 2: Streaming", ["guide/mounts", "guide/fallback", "guide/silence", "guide/relays", "guide/replicas", "guide/hls", "guide/icecast-api"]],
   ["Part 3: Security", ["guide/access-control", "guide/rules", "guide/signed-urls", "guide/https-and-proxies"]],
   ["Part 4: Running it", ["guide/operator-console", "guide/monitoring", "guide/production", "guide/dokploy", "guide/troubleshooting"]],

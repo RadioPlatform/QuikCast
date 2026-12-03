@@ -115,7 +115,7 @@ With `--service` the configuration is `/etc/quikcast/quikcast.toml` and secrets 
 
 ## Table of contents
 
-- Part 1: Getting started: What is Quikcast?, Install, Run with Docker, Quickstart, Connect an encoder
+- Part 1: Getting started: What is Quikcast?, Install, Quickstart, Connect an encoder
 - Part 2: Streaming: Streams and mounts, Backup streams (fallback), Keep listeners connected (silence), Relay another station, Primary and replica servers, HLS for browsers and apps, Icecast-compatible admin API
 - Part 3: Security: Limit who can listen, Write security rules, Signed, expiring links, HTTPS and proxies
 - Part 4: Running it: Operator console, Monitoring, Production checklist, Deploy on Dokploy, Troubleshooting
@@ -133,7 +133,7 @@ Internal cross-references in the pages below read `(see "Page title")` and point
 
 ## What is Quikcast?
 
-Quikcast is a server that sends live audio from an **encoder** (the software that captures your show) to many **listeners** (people with a player). If you have used Icecast or SHOUTcast, you know the idea. Quikcast does the same job with one small program and one configuration file.
+Quikcast is a live audio streaming server. Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP or HLS. It ships as one binary, takes one TOML file, and passes audio through without re-encoding.
 
 ```mermaid
 flowchart LR
@@ -144,9 +144,9 @@ flowchart LR
   Q -->|audio| P3["VLC"]
 ```
 
-### The four words you need
+### Terms
 
-| Word | What it means |
+| Term | Meaning |
 |---|---|
 | **Source** or **encoder** | The program that sends audio *to* Quikcast, such as BUTT or Liquidsoap. |
 | **Mount** | One stream, identified by a URL path like `/radio.mp3`. An encoder feeds a mount; listeners play it. |
@@ -175,7 +175,9 @@ The full list is in the "Glossary".
 
 ### How it fits with Icecast and Liquidsoap
 
-If you are coming from Icecast, encoders connect the same way, so BUTT, Liquidsoap and FFmpeg settings carry over. Configuration is different: Quikcast uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored.
+If you are coming from Icecast, encoders connect the same way, so BUTT, Liquidsoap and FFmpeg settings carry over. Title updates use the same `/admin/metadata` request, and control panels that read listener counts and IPs from Icecast's admin API (see "Icecast-compatible admin API") can read them from Quikcast.
+
+Quikcast is not a full drop-in for Icecast. Configuration is different: it uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored. Access control uses Quikcast's own rules (see "Write security rules") and signed links rather than Icecast's authentication hooks. Some Icecast admin endpoints and web pages are not implemented; see "Icecast-compatible admin API".
 
 If you use Liquidsoap, keep it. Liquidsoap decides what plays (playlists, a live DJ taking over, jingles) and Quikcast delivers the result to your audience.
 
@@ -187,13 +189,18 @@ If you use Liquidsoap, keep it. Liquidsoap decides what plays (playlists, a live
 
 ## Install
 
-The install script sets up the single program, `quikcast`. The console and the country database are built in, so there is nothing else to install.
+Quikcast is one program with nothing else to install: the console and the country database are built in. Pick one way to run it:
+
+- **Linux install script** installs `quikcast` and the `qc` helper, and can set it up as a service that starts on boot.
+- **Docker** runs the published image on any machine with Docker.
+
+Either way you end up with a running server. Then "Connect an encoder" to send it audio, or follow the "Quickstart" to try a station by hand first.
 
 ### Requirements
 
 Quikcast is one program with no database and no other runtime.
 
-**Supported systems.** Linux on x86_64 or arm64 with glibc 2.35 or newer.
+**Supported systems for the install script.** Linux on x86_64 or arm64 with glibc 2.35 or newer. Docker has no such limit.
 
 <div class="distros">
   <span><img src="/images/distros/ubuntu.svg" alt="" /> Ubuntu <small>22.04 or later</small></span>
@@ -281,27 +288,15 @@ Updating and running:
 
 An update replaces the program file but does not restart a running server, because a restart disconnects listeners. Apply it with `qc restart` when you are ready, or drain first (see "Production checklist").
 
-### Check your install
-
-Write a small config and let Quikcast validate it without starting:
-
-```sh
-quikcast --config quikcast.toml --check
-```
-
-It prints `configuration ok` when all is well. The "Quickstart" walks through the file.
+> **Tip: Already running?**
+>
+> If you installed with `--service`, a station is already running with a starter mount. Run `qc password` to see the encoder password, then "Connect an encoder". To check any configuration without starting it, run `quikcast --config quikcast.toml --check`.
 
 ### Docker
 
-Prefer containers? Run `docker run -p 8000:8000 ghcr.io/radioplatform/quikcast:latest` with a secret mounted. The Docker guide (see "Run with Docker") has the full steps, Compose, updates and troubleshooting.
+Quikcast is published as a ready-made image for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`. It is the same program as the script installs, running as a non-root user, with nothing else to install. You need Docker (or Docker Desktop). To deploy on Dokploy instead, see "Deploy on Dokploy".
 
-## Run with Docker
-
-Quikcast is published as a ready-made image for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`. It is the same program as the release download, running as a non-root user, with nothing else to install. This page takes you from nothing to a running station, then covers updates, your own config, proxies and problems.
-
-You need Docker (or Docker Desktop). To deploy on Dokploy instead, see "Deploy on Dokploy".
-
-### Quick start
+#### Docker quick start
 
 Docker Compose is the easiest way to run Quikcast: the settings live in a file you can keep, and updating is one command. Everything below shows Compose first and plain `docker run` beside it.
 
@@ -354,7 +349,7 @@ docker compose up -d
 
 **3. Connect your encoder.** Quikcast is now listening on port 8000. The username is `source` and the password is the contents of `secrets/radio-source`. The encoder guide (see "Connect an encoder") has the settings for BUTT and other encoders. Listeners play your stream at `http://your-server:8000/radio.mp3`.
 
-#### Check that it is healthy
+##### Check that it is healthy
 
 **Compose**
 
@@ -372,7 +367,7 @@ docker logs quikcast              # look for "quikcast accepting connections"
 docker exec quikcast curl -fsS http://127.0.0.1:9090/health/ready
 ```
 
-### Use your own config
+#### Use your own config
 
 The image starts with a small example config that has one mount at `/radio.mp3`. To change anything, put your own `quikcast.toml` and its `secrets/` folder in one directory and mount the **whole directory** over `/etc/quikcast`. Secret paths resolve relative to the config file, so the two must stay side by side.
 
@@ -443,7 +438,7 @@ Every option is in the "Configuration reference", and the config generator build
 > - `listen = "0.0.0.0:8000"`. With the default `127.0.0.1`, Docker has nothing to forward to and the port looks open but never answers.
 > - `admin_listen = "127.0.0.1:9090"`. Keep it, and do not publish port 9090, unless something outside the container needs the admin address. That takes remote management (see "Configuration reference").
 
-### Tags and updates
+#### Tags and updates
 
 | Tag | What it is | Use it for |
 | --- | --- | --- |
@@ -472,7 +467,7 @@ docker rm -f quikcast
 
 Your config and secrets live outside the container, so nothing is lost. The container keeps no other state to back up. The one optional exception is `rules_cache_dir` (see "Configuration reference"): if you use lists loaded from a URL, mount a writable folder for it, for example `-v quikcast-lists:/var/lib/quikcast/lists`.
 
-### Day to day
+#### Day to day
 
 | Task | Compose | docker run |
 | --- | --- | --- |
@@ -499,7 +494,7 @@ Logs go to Docker's log driver. If they grow without bound, set a limit. In Comp
 
 With `docker run`, add `--log-opt max-size=20m --log-opt max-file=5`.
 
-### Behind a proxy, Traefik or Cloudflare
+#### Behind a proxy, Traefik or Cloudflare
 
 A proxy is the easiest way to get HTTPS. Point it at port 8000 and tell Quikcast which proxy addresses to trust, or every listener will appear to come from the proxy:
 
@@ -510,7 +505,7 @@ ips = ["172.16.0.0/12"]    # your Docker network
 
 The right range depends on your setup; check it with `docker network inspect`. "HTTPS and proxies" has examples for nginx, Caddy, Cloudflare and Traefik. To terminate TLS inside Quikcast instead, add a `[tls]` table with certificate files under your mounted directory.
 
-### Operator console and metrics
+#### Operator console and metrics
 
 Turn the "Operator console" on in your config and open `/console` on the public address, for example `https://radio.example.com/console`. Use HTTPS if it is reachable from the internet. The admin address (`127.0.0.1:9090`) is inside the container and not reachable from the host, which is deliberate.
 
@@ -524,11 +519,11 @@ To scrape Prometheus metrics (see "Monitoring"), run Prometheus in the container
 
 Then the scrape target is `127.0.0.1:9090`, exactly as in the monitoring guide.
 
-### Many listeners
+#### Many listeners
 
 Every connected listener uses one file descriptor, and Docker's default limit is often 1,024, which caps a station at about 1,000 listeners. That is why the examples above set `--ulimit nofile=65536:65536`. Keep it above `limits.max_connections` (see "Capacity and limits") (12,000 by default, which needs about 12,200). At startup Quikcast logs `open-file limit` with the result. If the limit is too low it reduces how many listeners it admits rather than failing mid-stream.
 
-### Verify
+#### Verify
 
 Each image includes BuildKit provenance and an SBOM, and is scanned for fixable vulnerabilities before it is published. See them with:
 
@@ -536,7 +531,7 @@ Each image includes BuildKit provenance and an SBOM, and is scanned for fixable 
 docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5
 ```
 
-### Troubleshooting
+#### Docker troubleshooting
 
 | What you see | Cause and fix |
 | --- | --- |
@@ -554,7 +549,11 @@ For problems that are not about Docker, see "Troubleshooting".
 
 ## Quickstart
 
-A working radio station on your own machine in about five minutes. You need Quikcast installed (see "Install"). The test tone uses [FFmpeg](https://ffmpeg.org/); to use BUTT instead, skip to "Connect an encoder".
+Try Quikcast by hand in about five minutes: one config file, one test tone, nothing installed as a service. It is a good way to learn how the configuration works.
+
+You need the `quikcast` program from "Install", which this page runs from a folder you create. It is separate from the service and Docker setups there and does not change them. If you already installed with `--service` or Docker, a station is running: go straight to "Connect an encoder".
+
+The test tone uses [FFmpeg](https://ffmpeg.org/). To use BUTT or another encoder instead, skip to "Connect an encoder".
 
 ### 1. Make a folder and a password
 
@@ -673,6 +672,24 @@ An **encoder** captures your microphone, mixer or playlist, compresses it and se
 >
 > The file extension in the mount name does not choose the format. What your encoder sends decides it. See the supported formats (see "Streams and mounts"). MP3 and AAC work almost everywhere.
 
+### Pick your software
+
+Every tool below connects the same way. Choose its **Icecast** (or **Icecast 2**) server type and enter the values above.
+
+| Software | Platform | Where the setting lives |
+|---|---|---|
+| BUTT | Windows, macOS, Linux | Settings → Main → Server |
+| Mixxx | Windows, macOS, Linux | Preferences → Live Broadcasting |
+| Liquidsoap | Linux, macOS, Windows | `output.icecast` in your script |
+| FFmpeg | All | An `icecast://` output URL |
+| DarkIce | Linux | `[icecast2-0]` in `darkice.cfg` |
+| GStreamer | All | The `shout2send` element |
+| VirtualDJ | Windows, macOS | Broadcast settings, server type Icecast |
+| Traktor | Windows, macOS | Preferences → Broadcasting, server type Icecast |
+| Audio Hijack | macOS | The Broadcast block, server type Icecast |
+| SAM Broadcaster | Windows | Encoder settings, server type Icecast |
+| Winamp with the Edcast DSP | Windows | Encoder type Icecast 2 |
+
 ### BUTT
 
 [BUTT](https://danielnoethen.de/butt/) (broadcast using this tool) is a popular free encoder.
@@ -719,6 +736,57 @@ ffmpeg -re -stream_loop -1 -i music.mp3 -c:a copy \
 
 For other formats change the content type to the one in the supported formats (see "Streams and mounts") table.
 
+### Mixxx
+
+[Mixxx](https://mixxx.org/) is free DJ software that can broadcast live.
+
+1. Open **Preferences → Live Broadcasting** and create a new connection.
+2. Fill in:
+   - **Type:** `Icecast 2`
+   - **Host:** your server address
+   - **Port:** `8000`
+   - **Mount:** `/radio.mp3`
+   - **Login:** `source`
+   - **Password:** your source password
+3. Pick the encoding (MP3 or Ogg Vorbis) and enable **Live Broadcasting**.
+
+Mixxx sends the track title for you.
+
+### DarkIce
+
+[DarkIce](http://www.darkice.org/) is a command-line encoder for Linux that streams from a sound card. Add a section to `darkice.cfg`:
+
+```ini
+[icecast2-0]
+bitrateMode = cbr
+format      = mp3
+bitrate     = 128
+server      = 127.0.0.1
+port        = 8000
+password    = REPLACE_WITH_YOUR_PASSWORD
+mountPoint  = radio.mp3
+name        = My station
+```
+
+DarkIce always connects as the user `source`, so keep the mount's default `username`.
+
+### GStreamer
+
+For scripts and embedded devices, GStreamer's `shout2send` element speaks the same protocol:
+
+```sh
+gst-launch-1.0 -e autoaudiosrc ! audioconvert ! lamemp3enc bitrate=128 ! \
+  shout2send ip=127.0.0.1 port=8000 username=source \
+  password=YOUR_PASSWORD mount=/radio.mp3
+```
+
+### AzuraCast and other control panels
+
+Panels built on Icecast can take Quikcast in as a **remote relay** and show its listener count and listener list. For AzuraCast, add the remote relay on the station, choose the Icecast type, and give it Quikcast's address, the mount and the admin password. Quikcast answers with Icecast's admin API, so the panel needs no changes. Enable `[icecast_admin]` first and follow "Icecast-compatible admin API". Field names vary a little between panel versions.
+
+### Other encoders
+
+Any software with an **Icecast** or **Icecast 2** server type works. Choose it, then enter the host, port, mount, username and password from the values above. Playout and automation tools, DJ software and hardware streaming boxes all follow this pattern.
 ### Updating the song title
 
 MP3 and AAC listeners can see "now playing" text. Most encoders send it for you. You can also send it yourself with the source password:
@@ -2522,7 +2590,7 @@ Logs go to the journal automatically: `journalctl -u quikcast -f`.
 
 #### Docker
 
-See "Run with Docker" for the full steps. The published image and the repository's `docker-compose.yml` are the best starting points. In your own setup remember:
+See "Install" for the full steps. The published image and the repository's `docker-compose.yml` are the best starting points. In your own setup remember:
 
 - `listen = "0.0.0.0:8000"` inside the container, and publish only port `8000`.
 - Mount your config at `/etc/quikcast/quikcast.toml` and secrets at `/etc/quikcast/secrets/`, read-only.
@@ -2594,7 +2662,7 @@ Traefik terminates HTTPS and forwards plain HTTP to port `8000`. The private adm
 ### 1. Create the application
 
 1. In Dokploy, open a **Project** and choose **Create Service → Application**.
-2. Under **Provider** choose **Docker** and enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. Nothing is compiled on the server. The Docker guide (see "Run with Docker") explains tags and updates.
+2. Under **Provider** choose **Docker** and enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. Nothing is compiled on the server. The Docker section of Install (see "Install") explains tags and updates.
 
 Do **not** deploy yet. It needs a config first.
 
@@ -2738,7 +2806,7 @@ All runtime state is in memory. Keep a copy of your config and secrets, which li
 
 ### Compose instead of an application
 
-Prefer **Compose**? Create a Compose service, paste the Compose file from the Docker guide (see "Run with Docker"), add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.
+Prefer **Compose**? Create a Compose service, paste the Compose file from the Docker section of Install (see "Install"), add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.
 
 ## Troubleshooting
 

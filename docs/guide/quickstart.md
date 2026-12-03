@@ -1,6 +1,10 @@
 # Quickstart
 
-A working radio station on your own machine in about five minutes. You need Quikcast [installed](/guide/installation). The test tone uses [FFmpeg](https://ffmpeg.org/); to use BUTT instead, skip to [Connect an encoder](/guide/connect-encoder).
+Try Quikcast by hand in about five minutes: one config file, one test tone, nothing installed as a service. It is a good way to learn how the configuration works.
+
+You need the `quikcast` program from [Install](/guide/installation), which this page runs from a folder you create. It is separate from the service and Docker setups there and does not change them. If you already installed with `--service` or Docker, a station is running: go straight to [Connect an encoder](/guide/connect-encoder).
+
+The test tone uses [FFmpeg](https://ffmpeg.org/). To use BUTT or another encoder instead, skip to [Connect an encoder](/guide/connect-encoder).
 
 ## 1. Make a folder and a password
 

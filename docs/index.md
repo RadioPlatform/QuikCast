@@ -2,8 +2,6 @@
 layout: home
 
 hero:
-  text: A high-performance audio streaming server.
-  tagline: For internet radio and live broadcasts. One binary, one config file, every major audio format.
   actions:
     - theme: brand
       text: Get started
@@ -14,7 +12,7 @@ hero:
 
 features:
   - title: Works with your encoder
-    details: BUTT, Liquidsoap, FFmpeg and anything that speaks Icecast.
+    details: BUTT, Liquidsoap, FFmpeg and other Icecast-style encoders, plus Icecast's admin stats API.
     link: /guide/connect-encoder
   - title: Many streams, one server
     details: Backups that take over when a source drops, and relays of other stations.

@@ -17,7 +17,7 @@ Traefik terminates HTTPS and forwards plain HTTP to port `8000`. The private adm
 ## 1. Create the application
 
 1. In Dokploy, open a **Project** and choose **Create Service → Application**.
-2. Under **Provider** choose **Docker** and enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. Nothing is compiled on the server. The [Docker guide](/guide/docker) explains tags and updates.
+2. Under **Provider** choose **Docker** and enter the published image, `ghcr.io/radioplatform/quikcast:latest`, or an exact version such as `ghcr.io/radioplatform/quikcast:0.3.5`. Nothing is compiled on the server. The [Docker section of Install](/guide/installation#tags-and-updates) explains tags and updates.
 
 Do **not** deploy yet. It needs a config first.
 
@@ -161,4 +161,4 @@ All runtime state is in memory. Keep a copy of your config and secrets, which li
 
 ## Compose instead of an application
 
-Prefer **Compose**? Create a Compose service, paste the Compose file from the [Docker guide](/guide/docker#quick-start), add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.
+Prefer **Compose**? Create a Compose service, paste the Compose file from the [Docker section of Install](/guide/installation#docker-quick-start), add the same config and secrets as bind mounts or files, and attach the domain with container port `8000`. The application route above is simpler.
