@@ -79,7 +79,8 @@ const rows = [
       </div>
       </div>
       <figure class="hero-shot">
-        <img :src="withBase('/images/console-overview.png')" alt="The Quikcast console overview: live sources, listeners, relays and a listener chart." width="2880" height="1620" fetchpriority="high" />
+        <img class="lt" :src="withBase('/images/console-overview.png')" alt="The Quikcast console overview: live sources, listeners, relays and a listener chart." width="2880" height="1620" fetchpriority="high" />
+        <img class="dk" :src="withBase('/images/console-overview-dark.png')" alt="" width="2880" height="1620" loading="lazy" decoding="async" />
       </figure>
     </section>
 
@@ -94,7 +95,8 @@ const rows = [
           </a>
         </div>
         <figure class="shot">
-          <img :src="withBase(`/images/${r.image}`)" :alt="r.alt" :width="r.w" :height="r.h" loading="lazy" decoding="async" />
+          <img class="lt" :src="withBase(`/images/${r.image}`)" :alt="r.alt" :width="r.w" :height="r.h" loading="lazy" decoding="async" />
+          <img class="dk" :src="withBase(`/images/${r.image.replace('.png', '-dark.png')}`)" alt="" :width="r.w" :height="r.h" loading="lazy" decoding="async" />
         </figure>
       </article>
     </section>
@@ -277,4 +279,11 @@ h2 { margin: 0; font-size: clamp(1.625rem, 1.2rem + 1.2vw, 2.125rem); line-heigh
 @media (prefers-reduced-motion: reduce) {
   .more svg, .go svg { transition: none; }
 }
+</style>
+
+<style>
+/* Screenshots follow the site theme: the dark capture replaces the light one. */
+.home img.dk { display: none; }
+html.dark .home img.dk { display: block; }
+html.dark .home img.lt { display: none; }
 </style>
