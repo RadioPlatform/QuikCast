@@ -1089,7 +1089,12 @@ function onAirPanel(mounts) {
   const heading = element("div", undefined, "panel-heading");
   heading.append(element("h2", "On air"));
   panel.append(heading);
-  const live = mounts.filter((m) => m.source);
+  const live = mounts
+    .filter((m) => m.source)
+    .sort(
+      (a, b) =>
+        b.active_listeners - a.active_listeners || a.path.localeCompare(b.path),
+    );
   if (!live.length) {
     panel.append(element("p", "No live sources right now.", "muted"));
     return panel;
@@ -1104,14 +1109,8 @@ function onAirPanel(mounts) {
     const title = nowPlaying(m);
     const name = element("div", undefined, "on-air-name");
     name.append(link);
-    text.append(
-      name,
-      element(
-        "div",
-        title || "No track title",
-        "on-air-title" + (title ? "" : " muted"),
-      ),
-    );
+    text.append(name);
+    if (title) text.append(element("div", title, "on-air-title"));
     item.append(
       text,
       element(
@@ -1253,8 +1252,12 @@ async function render() {
     }
     const metrics = element("div", undefined, "metric-strip");
     for (const [label, count, context] of [
-      ["Live sources", s.active_sources, s.configured_mounts + " mounts"],
-      ["Listeners", s.active_listeners, "Connected"],
+      [
+        "Live sources",
+        s.active_sources,
+        "of " + s.configured_mounts + " mounts",
+      ],
+      ["Listeners", s.active_listeners, "Right now"],
       [
         "Connected relays",
         s.relays.connected,
@@ -1448,7 +1451,9 @@ async function render() {
               (m) => {
                 const link = button(m.path, () => navigate("Mounts", m.path));
                 link.className = "text-button";
-                return stack(link, listenControls(m));
+                const cell = element("div", undefined, "mount-cell");
+                cell.append(link, listenControls(m));
+                return cell;
               },
             ],
             // "Accepting" is the normal state of every mount; only show a
@@ -1877,16 +1882,74 @@ async function render() {
       control(STOP_ACCEPTING, "/console/api/server/drain", "POST"),
     );
     view.append(
-      danger,
-      section("Server", s),
+      systemSummary(s),
+      systemGroups(s),
+      diagnostics("system-capabilities", "Capabilities", {
+        capabilities: s.capabilities,
+      }),
       diagnostics(
         "system-counters",
         "Aggregate counters",
         await api("/console/api/stats"),
       ),
+      danger,
     );
   }
   return view;
+}
+// System page: the four facts an operator checks first, then grouped details.
+function systemSummary(s) {
+  const strip = element("div", undefined, "metric-strip");
+  const draining = s.state !== "accepting";
+  for (const [label, text, context] of [
+    [
+      "State",
+      humanLabel(s.state),
+      draining && s.drain_age_ms != null
+        ? "Draining for " + age(s.drain_age_ms)
+        : "Taking listeners and sources",
+    ],
+    ["Version", s.version, s.name],
+    [
+      "Uptime",
+      age(s.uptime_ms),
+      "Since " + new Date(Number(s.started_at)).toLocaleString(),
+    ],
+    [
+      "Configuration",
+      "#" + s.config_generation,
+      "Committed " + new Date(Number(s.config_committed_at)).toLocaleString(),
+    ],
+  ]) {
+    const metric = element("div", undefined, "metric");
+    metric.append(
+      element("p", label, "metric-label"),
+      element("strong", value(text), "metric-value"),
+      element("p", context, "muted"),
+    );
+    strip.append(metric);
+  }
+  return strip;
+}
+function systemGroups(s) {
+  const yesNo = (v) => (v ? "Yes" : "No");
+  const wrap = element("div", undefined, "detail-groups");
+  const rules = Object.entries(s.access ?? {}).filter(([, v]) =>
+    Array.isArray(v) ? v.length : v,
+  );
+  wrap.append(
+    section("Features", {
+      geoip_loaded: yesNo(s.geoip_loaded),
+      mount_access_enabled: yesNo(s.mount_access_enabled),
+      hls_listener_auth: s.hls_listener_auth,
+    }),
+    section("Limits", s.limits),
+    section(
+      "Access rules",
+      rules.length ? Object.fromEntries(rules) : { rules: "None configured" },
+    ),
+  );
+  return wrap;
 }
 function schedule(delay = 3000) {
   clearTimeout(timer);

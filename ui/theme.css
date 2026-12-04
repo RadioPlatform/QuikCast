@@ -652,6 +652,9 @@ html[data-theme="dark"] {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+  .detail-groups > .detail-group:nth-child(odd):last-child {
+    grid-column: 1 / -1;
+  }
   .overview-group h2,
   .detail-group h2 {
     margin-bottom: 2px;
@@ -895,7 +898,7 @@ html[data-theme="dark"] {
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 28px;
+    margin-top: 28px;
     padding: 18px 22px;
     border-radius: 14px;
     background: var(--danger-bg);
@@ -1333,7 +1336,6 @@ html[data-theme="dark"] {
   }
   .on-air-title {
     margin-top: 1px;
-    padding-left: 19px;
     color: var(--muted);
     font-size: 13px;
     overflow-wrap: anywhere;
@@ -1390,6 +1392,18 @@ html[data-theme="dark"] {
     width: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px;
+  }
+  .mount-cell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .mount-cell .text-button {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .row-actions {
     display: flex;
