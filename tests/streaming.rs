@@ -96,6 +96,7 @@ fn config() -> Config {
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,
@@ -116,6 +117,7 @@ fn config() -> Config {
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,
@@ -5116,4 +5118,53 @@ async fn rules_file_sends_rates_counts_and_limits() -> TestResult {
     server.stop().await?;
     std::fs::remove_file(rules)?;
     Ok(())
+}
+
+#[tokio::test]
+async fn declared_bitrate_over_the_limit_is_refused_with_403() -> TestResult {
+    let mut options = config();
+    options.sources.max_bitrate_kbps = 64;
+    // /station.mp3 declares 128 kbit/s: the global 64 refuses it, while /other.mp3 lifts its own.
+    options.mounts[1].max_bitrate_kbps = Some(0);
+    let server = TestServer::start(options).await?;
+    let response = request(
+        server.address,
+        source_head("SOURCE", "HTTP/1.0", "").as_bytes(),
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&response).contains(" 403 "));
+    assert_eq!(metric(&server.metrics, "active_sources"), 0);
+    let mut other = TcpStream::connect(server.address).await?;
+    let text = source_head("SOURCE", "HTTP/1.0", "")
+        .replace("/station.mp3", "/other.mp3")
+        .replace(&auth(SECRET), &auth(&format!("{SECRET}-other")));
+    other.write_all(text.as_bytes()).await?;
+    assert!(head(&mut other).await?.starts_with(b"HTTP/1.0 200 OK"));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn measured_bitrate_over_the_limit_disconnects_the_source() -> TestResult {
+    let mut options = config();
+    // The header says 128, which is within the limit; the bytes sent are not.
+    options.mounts[0].max_bitrate_kbps = Some(128);
+    let server = TestServer::start(options).await?;
+    let mut socket = source(&server, "SOURCE", "HTTP/1.0").await?;
+    // 128 kbit/s allows about 184 KB per 10 s window with headroom; 400 KB at once is far over.
+    let flood: Vec<u8> = AUDIO.iter().copied().cycle().take(400_000).collect();
+    let _ = socket.write_all(&flood).await;
+    until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    assert_eq!(
+        metric(
+            &server.metrics,
+            "source_disconnects_total{reason=\"bitrate_limit\"}"
+        ),
+        1
+    );
+    // A source within the limit is unaffected.
+    let mut ok = source(&server, "SOURCE", "HTTP/1.0").await?;
+    ok.write_all(AUDIO).await?;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(metric(&server.metrics, "active_sources"), 1);
+    server.stop().await
 }

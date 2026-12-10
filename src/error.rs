@@ -34,6 +34,8 @@ pub enum Error {
     Unauthorized,
     #[error("source access forbidden")]
     SourceAccessDenied,
+    #[error("source bitrate exceeds the limit for this mount")]
+    BitrateLimit,
     #[error("not found")]
     NotFound,
     #[error("a source already owns this mount")]
@@ -152,7 +154,7 @@ impl Error {
             }
             Self::HeadersTooLarge => StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
             Self::HeaderTimeout | Self::SourceTimeout => StatusCode::REQUEST_TIMEOUT,
-            Self::SourceAccessDenied => StatusCode::FORBIDDEN,
+            Self::SourceAccessDenied | Self::BitrateLimit => StatusCode::FORBIDDEN,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::DuplicateSource | Self::HlsConflict | Self::RelayConflict => StatusCode::CONFLICT,
@@ -204,10 +206,11 @@ pub(crate) enum DisconnectReason {
     InternalFault,
     AdministrativeDisconnect,
     DurationLimit,
+    BitrateLimit,
 }
 
 impl DisconnectReason {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::ClientDisconnected,
         Self::SourceDisconnected,
         Self::SlowConsumer,
@@ -218,6 +221,7 @@ impl DisconnectReason {
         Self::InternalFault,
         Self::AdministrativeDisconnect,
         Self::DurationLimit,
+        Self::BitrateLimit,
     ];
 
     pub(crate) fn from_code(value: u8) -> Self {
@@ -239,6 +243,7 @@ impl DisconnectReason {
             Self::InternalFault => "internal_fault",
             Self::AdministrativeDisconnect => "administrative_disconnect",
             Self::DurationLimit => "duration_limit",
+            Self::BitrateLimit => "bitrate_limit",
         }
     }
 }

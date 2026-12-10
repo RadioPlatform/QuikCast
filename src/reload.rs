@@ -33,6 +33,9 @@ pub(crate) struct MountSettings {
     pub listener_limit: Option<usize>,
     /// Keep the listener count off the public status page.
     pub hide_listener_count: bool,
+    /// Highest source bitrate in kbit/s, already resolved against the global default; `None`
+    /// is unlimited.
+    pub max_bitrate_kbps: Option<u32>,
     /// Custom response headers for this mount's listeners, over the global ones.
     pub headers: http::HeaderMap,
 }
@@ -56,6 +59,8 @@ pub(crate) struct Snapshot {
     pub static_mounts: Arc<HashMap<String, Arc<Mount>>>,
     pub source_credential: Option<Arc<Credential>>,
     pub allow_dynamic_mounts: bool,
+    /// Bitrate limit for dynamic mounts; `None` is unlimited.
+    pub default_max_bitrate_kbps: Option<u32>,
     pub source_defaults: http::HeaderMap,
     /// Custom headers for every response on the public listener.
     pub headers: http::HeaderMap,
@@ -280,6 +285,10 @@ impl Snapshot {
                             .map_err(|e| e.context(format!("mounts[{index}].silence")))?,
                         listener_limit: m.listener_limit,
                         hide_listener_count: m.hide_listener_count,
+                        max_bitrate_kbps: crate::config::effective_bitrate_limit(
+                            m.max_bitrate_kbps,
+                            config.sources.max_bitrate_kbps,
+                        ),
                         headers: crate::config::custom_headers(
                             &m.headers,
                             &format!("mounts[{index}].headers"),
@@ -372,6 +381,10 @@ impl Snapshot {
             source_defaults,
             headers,
             allow_dynamic_mounts: config.sources.allow_dynamic_mounts,
+            default_max_bitrate_kbps: crate::config::effective_bitrate_limit(
+                None,
+                config.sources.max_bitrate_kbps,
+            ),
             routes: Routes::new(&config.mounts, mounts)?,
             access,
             rules,
@@ -463,6 +476,7 @@ pub(crate) fn mount_set(
                 charset: _,
                 max_listener_duration: _,
                 hide_listener_count: _,
+                max_bitrate_kbps: _,
                 intro: _,
                 silence: _,
                 silence_format: _,

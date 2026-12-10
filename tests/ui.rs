@@ -43,6 +43,7 @@ fn config(ui: UiConfig) -> Config {
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,

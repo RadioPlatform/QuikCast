@@ -131,6 +131,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
 # hide_listener_count = true         # keep this mount's listener count off the public status page
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
+# max_bitrate_kbps = 128             # highest source bitrate in kbit/s; omit: inherit [sources] max_bitrate_kbps; 0: unlimited
 # intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
 # Listener authentication for this mount: signed, expiring URLs.
@@ -189,6 +190,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ---------------------------------------------------------------------------
 # [sources]
 # allow_dynamic_mounts = false       # true requires the credentials below
+# max_bitrate_kbps = 0               # highest source bitrate in kbit/s for every mount; 0: unlimited (reload)
 # username = "source"
 # secret_file = "secrets/dynamic-source" # or secret = "..."
 # [sources.defaults]                 # station metadata for sources that send none

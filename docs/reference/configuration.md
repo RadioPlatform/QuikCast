@@ -632,6 +632,12 @@ The character set of title text sent to the [metadata endpoint](/guide/connect-e
 
 The longest a single listener may stay connected to this mount. When the time is up, Quikcast closes that connection and most players reconnect on their own. It is counted from when the listener connected, and applies to listeners who asked for this mount, including those served through its `fallback`. Disconnects are counted under the `duration_limit` [reason](/reference/metrics#disconnect-reasons). Use it to stop forgotten browser tabs and idle players holding connections open for days.
 
+### `max_bitrate_kbps` {#max-bitrate-kbps-1}
+
+> **Type** `integer` · **Default** inherits `[sources] max_bitrate_kbps` · **Range** 0–1,000,000 kbit/s · **Applies** reload
+
+The highest audio bitrate an encoder may send to this mount. `0` removes the limit for this mount, even when `[sources]` sets one, and a higher value than the global default raises it. A reload applies to encoders that connect afterwards; one already connected keeps the limit it started with until it reconnects. See [limiting source bitrate](#limiting-source-bitrate).
+
 ### `intro`
 
 > **Type** `string` (file path) · **Default** none · **Applies** reload
@@ -882,6 +888,12 @@ Even with `allow_dynamic_mounts = false`, setting credentials here makes every `
 
 When `true`, a correctly authenticated encoder may create a new mount just by connecting to a free path. It requires the credentials below, and the retained-audio budget must have room for at least one more stream.
 
+### `max_bitrate_kbps`
+
+> **Type** `integer` · **Default** `0` (unlimited) · **Range** 0–1,000,000 kbit/s · **Applies** reload
+
+The highest audio bitrate an encoder may send to any mount, including mounts created by [dynamic sources](#allow-dynamic-mounts). A mount's own [`max_bitrate_kbps`](#max-bitrate-kbps-1) replaces this value. See [limiting source bitrate](#limiting-source-bitrate).
+
 ### `username` and `secret_file` / `secret`
 
 > **Type** `string` · **Default** username `"source"` · **Applies** reload
@@ -899,6 +911,15 @@ Descriptive station metadata used when an encoder sends none. An encoder's own `
 | `genre` | string | The genre. |
 | `url` | string | The station's website. |
 | `public` | boolean | Whether the stream may be listed publicly. |
+
+### Limiting source bitrate
+
+`max_bitrate_kbps` protects the outbound bandwidth you sized with `listeners × bitrate`. It is checked twice:
+
+1. **When the encoder connects.** If it declares a bitrate (`Ice-Audio-Info: bitrate=…` or `icy-br`) above the limit, it is refused with `403 Forbidden` and never claims the mount.
+2. **While it streams.** Quikcast measures the bytes the encoder actually sends, so the limit holds even when the encoder declares nothing or understates it. The average over each 10 seconds may exceed the limit by up to 15%, and a short burst up to twice that window's allowance (an encoder flushing its buffer on connect) is tolerated. An encoder beyond that is disconnected and counted under the `bitrate_limit` [reason](/reference/metrics#disconnect-reasons). The mount's fallback or silence then takes over as for any lost source.
+
+The limit applies to encoder connections (`PUT` and `SOURCE`). It does not apply to relays or HLS ingest. The measured rate is the raw audio stream rate, so set the limit at the bitrate you intend (for example `128`) and let the headroom absorb variation.
 
 ## `[[relays]]`
 

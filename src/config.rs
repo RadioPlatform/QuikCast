@@ -125,6 +125,9 @@ impl Default for Config {
     }
 }
 
+/// Upper bound accepted for a source bitrate limit, in kbit/s.
+pub(crate) const MAX_BITRATE_KBPS_CEILING: u32 = 1_000_000;
+
 /// Hard ceiling for `limits.max_mounts`.
 pub(crate) const MAX_MOUNTS_CEILING: usize = 1024;
 
@@ -204,6 +207,10 @@ pub struct MountConfig {
     /// Leave this mount's listener count off the public status page.
     #[serde(default)]
     pub hide_listener_count: bool,
+    /// Highest source bitrate in kbit/s this mount accepts. Unset inherits
+    /// `[sources] max_bitrate_kbps`; zero means unlimited.
+    #[serde(default)]
+    pub max_bitrate_kbps: Option<u32>,
     /// Audio file played to each new listener before the live stream (MP3 or AAC).
     #[serde(default)]
     pub intro: Option<std::path::PathBuf>,
@@ -315,6 +322,8 @@ pub(crate) fn apply_headers(custom: &http::HeaderMap, response: &mut http::Heade
 #[serde(default, deny_unknown_fields)]
 pub struct SourcesConfig {
     pub allow_dynamic_mounts: bool,
+    /// Default highest source bitrate in kbit/s for every mount. Zero means unlimited.
+    pub max_bitrate_kbps: u32,
     pub username: Option<String>,
     pub secret: Option<String>,
     pub secret_file: Option<std::path::PathBuf>,
@@ -329,6 +338,12 @@ pub struct SourceDefaults {
     pub url: Option<String>,
     pub public: Option<bool>,
 }
+/// The bitrate limit a mount enforces: its own setting, else the global default. Zero is
+/// unlimited and becomes `None`.
+pub(crate) fn effective_bitrate_limit(mount: Option<u32>, global: u32) -> Option<u32> {
+    Some(mount.unwrap_or(global)).filter(|kbps| *kbps > 0)
+}
+
 impl SourcesConfig {
     pub(crate) fn credential(&self) -> Result<Option<Credential>, Error> {
         if self.username.is_none() && self.secret.is_none() && self.secret_file.is_none() {
@@ -659,7 +674,22 @@ impl Config {
             ));
         }
         let mut seen = HashSet::new();
+        if self.sources.max_bitrate_kbps > MAX_BITRATE_KBPS_CEILING {
+            return Err(Error::validation(
+                "sources.max_bitrate_kbps",
+                "must be at most 1000000 (zero is unlimited)",
+            ));
+        }
         for (index, mount) in self.mounts.iter().enumerate() {
+            if mount
+                .max_bitrate_kbps
+                .is_some_and(|limit| limit > MAX_BITRATE_KBPS_CEILING)
+            {
+                return Err(Error::validation(
+                    format!("mounts[{index}].max_bitrate_kbps"),
+                    "must be at most 1000000 (zero is unlimited)",
+                ));
+            }
             if mount
                 .listener_limit
                 .is_some_and(|limit| limit > l.max_listeners)
@@ -787,6 +817,7 @@ mod tests {
                 charset: None,
                 max_listener_duration: 0,
                 hide_listener_count: false,
+                max_bitrate_kbps: None,
                 fallback_when_full: false,
                 silence: None,
                 silence_format: None,
@@ -797,6 +828,26 @@ mod tests {
             }],
             ..Config::default()
         }
+    }
+    #[test]
+    fn bitrate_limit_resolves_mount_over_global_and_zero_is_unlimited() {
+        assert_eq!(effective_bitrate_limit(None, 0), None);
+        assert_eq!(effective_bitrate_limit(None, 128), Some(128));
+        assert_eq!(effective_bitrate_limit(Some(64), 128), Some(64));
+        assert_eq!(effective_bitrate_limit(Some(256), 128), Some(256));
+        assert_eq!(effective_bitrate_limit(Some(0), 128), None);
+    }
+    #[test]
+    fn bitrate_limit_above_the_ceiling_is_rejected() {
+        let mut config = configured();
+        config.mounts[0].max_bitrate_kbps = Some(MAX_BITRATE_KBPS_CEILING);
+        config.sources.max_bitrate_kbps = MAX_BITRATE_KBPS_CEILING;
+        assert!(config.validate().is_ok());
+        config.mounts[0].max_bitrate_kbps = Some(MAX_BITRATE_KBPS_CEILING + 1);
+        assert!(config.validate().is_err());
+        config.mounts[0].max_bitrate_kbps = None;
+        config.sources.max_bitrate_kbps = MAX_BITRATE_KBPS_CEILING + 1;
+        assert!(config.validate().is_err());
     }
     #[test]
     fn silence_follows_the_global_switch_and_each_mount_may_override_it() -> Result<(), Error> {
@@ -943,6 +994,7 @@ secret = "0123456789abcdef"
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,
@@ -1057,6 +1109,7 @@ secret = "0123456789abcdef"
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,
@@ -1107,6 +1160,7 @@ secret = "0123456789abcdef"
             charset: None,
             max_listener_duration: 0,
             hide_listener_count: false,
+            max_bitrate_kbps: None,
             fallback_when_full: false,
             silence: None,
             silence_format: None,

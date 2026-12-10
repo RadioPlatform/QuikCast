@@ -110,6 +110,15 @@ pub(crate) fn admit(
             return Err(Error::HeadersTooLarge);
         }
     }
+    if let Some(cap) = bitrate_cap(config, &head.path)
+        && metadata
+            .station()
+            .declared_bitrate_kbps
+            .is_some_and(|declared| declared > cap)
+    {
+        tracing::debug!(mount = %head.path, cap_kbps = cap, "source declares a bitrate over the limit");
+        return Err(Error::BitrateLimit);
+    }
     metadata.media = media;
     metadata.connection = head.connection.clone();
     let admission = if settings.is_some() {
@@ -126,6 +135,61 @@ pub(crate) fn admit(
             crate::observability::add(&runtime.metrics.source_conflicts, 1);
         }
     })
+}
+
+/// The bitrate limit in kbit/s that applies to a mount, if any.
+pub(crate) fn bitrate_cap(config: &crate::reload::Snapshot, path: &str) -> Option<u32> {
+    match config.mounts.get(path) {
+        Some(settings) => settings.max_bitrate_kbps,
+        None => config.default_max_bitrate_kbps,
+    }
+}
+
+/// Measures what a source actually sends, so a limit holds even when the encoder omits or
+/// misstates its bitrate. Bytes are counted in tumbling windows; a window may use up to
+/// `HEADROOM_PERCENT` over the limit, and a burst of two windows' allowance inside one window
+/// (an encoder flushing its buffer on connect) is tolerated before the source is cut.
+pub(crate) struct RateGuard {
+    allowed_per_window: u64,
+    window: Duration,
+    window_start: Instant,
+    window_bytes: u64,
+}
+
+impl RateGuard {
+    const WINDOW: Duration = Duration::from_secs(10);
+    const HEADROOM_PERCENT: u64 = 115;
+
+    pub(crate) fn new(cap_kbps: u32, now: Instant) -> Self {
+        Self::with_window(cap_kbps, Self::WINDOW, now)
+    }
+
+    fn with_window(cap_kbps: u32, window: Duration, now: Instant) -> Self {
+        // kbit/s to bytes/s is 125.
+        let per_second = u64::from(cap_kbps) * 125;
+        let allowed = per_second.saturating_mul(window.as_millis() as u64) / 1000;
+        Self {
+            allowed_per_window: allowed.saturating_mul(Self::HEADROOM_PERCENT) / 100,
+            window,
+            window_start: now,
+            window_bytes: 0,
+        }
+    }
+
+    /// Record bytes just read; true when the source is over its limit.
+    pub(crate) fn exceeded(&mut self, now: Instant, bytes: usize) -> bool {
+        self.window_bytes = self.window_bytes.saturating_add(bytes as u64);
+        if self.window_bytes > self.allowed_per_window.saturating_mul(2) {
+            return true;
+        }
+        if now.duration_since(self.window_start) >= self.window {
+            let over = self.window_bytes > self.allowed_per_window;
+            self.window_start = now;
+            self.window_bytes = 0;
+            return over;
+        }
+        false
+    }
 }
 
 fn publish(lease: &mut SourceLease, data: &[u8], runtime: &Runtime) -> Result<(), Error> {
@@ -162,6 +226,7 @@ pub(crate) async fn raw(
             return Ok(());
         }
     };
+    let mut guard = bitrate_cap(&config, &head.path).map(|cap| RateGuard::new(cap, Instant::now()));
     drop(config);
     let reply = if head.expect {
         b"HTTP/1.1 100 Continue\r\nContent-Length: 0\r\n\r\nHTTP/1.0 200 OK\r\n\r\n".as_slice()
@@ -198,6 +263,12 @@ pub(crate) async fn raw(
         if read == 0 {
             return lease.finish();
         }
+        if let Some(guard) = &mut guard
+            && guard.exceeded(Instant::now(), read)
+        {
+            lease.reason = DisconnectReason::BitrateLimit;
+            return Err(Error::BitrateLimit);
+        }
         if let Err(error) = publish(&mut lease, &buffer[..read], &runtime) {
             lease.reason = failure_reason(&error);
             return Err(error);
@@ -212,6 +283,7 @@ pub(crate) async fn framed(
     config: Arc<crate::reload::Snapshot>,
 ) -> Result<(), Error> {
     let mut lease = admit(head, runtime, &config)?;
+    let mut guard = bitrate_cap(&config, &head.path).map(|cap| RateGuard::new(cap, Instant::now()));
     drop(config);
     lease.start()?;
     loop {
@@ -233,9 +305,16 @@ pub(crate) async fn framed(
                 return Err(error.into());
             }
         };
-        if let Ok(data) = frame.into_data()
-            && let Err(error) = publish(&mut lease, &data, runtime)
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        if let Some(guard) = &mut guard
+            && guard.exceeded(Instant::now(), data.len())
         {
+            lease.reason = DisconnectReason::BitrateLimit;
+            return Err(Error::BitrateLimit);
+        }
+        if let Err(error) = publish(&mut lease, &data, runtime) {
             lease.reason = failure_reason(&error);
             return Err(error);
         }
@@ -559,5 +638,42 @@ mod dynamic_tests {
         drop(source);
         assert!(r.dynamic_mounts.all()?.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rate_guard_tests {
+    use super::*;
+
+    #[test]
+    fn steady_rate_at_the_limit_is_allowed_and_a_sustained_excess_is_not() {
+        let start = Instant::now();
+        // 8 kbit/s is 1,000 B/s: 10,000 B per 10 s window, 11,500 with headroom.
+        let mut guard = RateGuard::new(8, start);
+        for second in 1..=30 {
+            let now = start + Duration::from_secs(second);
+            assert!(!guard.exceeded(now, 1000), "second {second}");
+        }
+        let mut guard = RateGuard::new(8, start);
+        let mut tripped = false;
+        for second in 1..=30 {
+            // 1,300 B/s is 30% over the limit.
+            tripped |= guard.exceeded(start + Duration::from_secs(second), 1300);
+        }
+        assert!(tripped);
+    }
+
+    #[test]
+    fn a_connect_burst_inside_two_windows_of_allowance_is_tolerated() {
+        let start = Instant::now();
+        let mut guard = RateGuard::new(8, start);
+        // 20 KB at once is under 2 x 11,500; the rest of the window is quiet.
+        assert!(!guard.exceeded(start, 20_000));
+        assert!(!guard.exceeded(start + Duration::from_secs(9), 0));
+        // It averages above the allowance, so the window closes as a violation.
+        assert!(guard.exceeded(start + Duration::from_secs(10), 0));
+        // A flood far past the burst allowance trips at once.
+        let mut guard = RateGuard::new(8, start);
+        assert!(guard.exceeded(start, 24_000));
     }
 }

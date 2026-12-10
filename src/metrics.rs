@@ -89,8 +89,8 @@ pub struct Metrics {
     pub(crate) hls_partial_responses: AtomicU64,
     pub(crate) hls_not_modified_responses: AtomicU64,
     pub(crate) hls_range_rejections: AtomicU64,
-    listener_reasons: [AtomicU64; 10],
-    source_reasons: [AtomicU64; 10],
+    listener_reasons: [AtomicU64; 11],
+    source_reasons: [AtomicU64; 11],
     auth_buckets: [AtomicU64; 7],
     auth_count: AtomicU64,
     auth_sum_us: AtomicU64,
@@ -126,6 +126,7 @@ impl Metrics {
                 | Error::ListenerLimitReached
                 | Error::DuplicateSource
                 | Error::Unauthorized
+                | Error::BitrateLimit
         ) {
             crate::observability::add(&self.admission_rejections, 1);
         }

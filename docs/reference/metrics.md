@@ -131,6 +131,7 @@ Hits for each rule and the state of each list are at [`GET /api/rules`](/referen
 | `internal_fault` | An internal error. Please report it. |
 | `administrative_disconnect` | An operator disconnected it through the API or console. |
 | `duration_limit` | The listener reached the mount's `max_listener_duration`. |
+| `bitrate_limit` | The encoder sent audio faster than the mount's `max_bitrate_kbps`. |
 
 ## What is not measured
 
