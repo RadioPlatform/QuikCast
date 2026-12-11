@@ -19,6 +19,7 @@ ARG REVISION=unknown
 LABEL org.opencontainers.image.title="Quikcast" \
       org.opencontainers.image.description="Streaming server for internet radio: one binary, no database." \
       org.opencontainers.image.source="https://github.com/RadioPlatform/QuikCast" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 

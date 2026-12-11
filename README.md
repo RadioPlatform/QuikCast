@@ -45,3 +45,7 @@ The documentation is published at <https://quikcastdocs.streamafrica.net/>. The 
 - **Security:** [Access control](docs/guide/access-control.md), [Signed links](docs/guide/signed-urls.md), [HTTPS and proxies](docs/guide/https-and-proxies.md)
 - **Running it:** [Operator console](docs/guide/operator-console.md), [Monitoring](docs/guide/monitoring.md), [Production checklist](docs/guide/production.md), [Troubleshooting](docs/guide/troubleshooting.md)
 - **Reference:** [Configuration](docs/reference/configuration.md), [Management API](docs/reference/management-api.md), [Metrics](docs/reference/metrics.md)
+
+## License
+
+Quikcast is released under the [MIT License](LICENSE). The bundled country and ASN databases in [`assets/geoip/`](assets/geoip/) are third-party data under their own terms, described in that folder's README.
