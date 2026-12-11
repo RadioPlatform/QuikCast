@@ -217,7 +217,14 @@ test("embedded pages have no external assets, inline scripts or unsafe HTML sink
   );
   for (const file of ["login.html", "public.html", "operator.html"]) {
     const html = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(html, /https?:\/\/|onclick=|<script>(?!<\/script>)/);
+    // The one allowed external address is the project link in the status page header.
+    const repository =
+      /<a\s+class="public-github"\s+href="https:\/\/github\.com\/RadioPlatform\/QuikCast"\s+target="_blank"\s+rel="noopener noreferrer"\s+aria-label="Quikcast on GitHub"\s+title="Quikcast on GitHub"\s*>/;
+    if (file === "public.html") assert.match(html, repository);
+    assert.doesNotMatch(
+      html.replace(repository, ""),
+      /https?:\/\/|onclick=|<script>(?!<\/script>)/,
+    );
     assert.match(html, /lang="en"/);
     assert.match(html, /role="alert"/);
     assert.match(html, /href="\/console\/style.css"/);

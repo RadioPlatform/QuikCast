@@ -943,6 +943,22 @@ html[data-theme="dark"] {
     margin: auto;
     padding: 24px 24px 64px;
   }
+  .public-github {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+  .public-github:hover {
+    color: var(--ink);
+  }
+  .public-github svg {
+    width: 20px;
+    height: 20px;
+  }
   .public-service {
     display: flex;
     align-items: center;
