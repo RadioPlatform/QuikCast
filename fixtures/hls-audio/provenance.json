@@ -29,8 +29,8 @@
       "-hls_fmp4_init_filename",
       "aac-init.mp4",
       "-hls_segment_filename",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/aac-%d.m4s",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/aac.m3u8"
+      "fixtures/hls-audio/aac-%d.m4s",
+      "fixtures/hls-audio/aac.m3u8"
     ],
     [
       "ffmpeg",
@@ -59,8 +59,8 @@
       "-hls_fmp4_init_filename",
       "flac-init.mp4",
       "-hls_segment_filename",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/flac-%d.m4s",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/flac.m3u8"
+      "fixtures/hls-audio/flac-%d.m4s",
+      "fixtures/hls-audio/flac.m3u8"
     ],
     [
       "ffmpeg",
@@ -84,7 +84,7 @@
       "2",
       "-segment_format",
       "adts",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/packed-aac-%d.aac"
+      "fixtures/hls-audio/packed-aac-%d.aac"
     ],
     [
       "ffmpeg",
@@ -108,7 +108,7 @@
       "2",
       "-segment_format",
       "mp3",
-      "/Users/joey/Herd/quikcast/fixtures/hls-audio/packed-mp3-%d.mp3"
+      "fixtures/hls-audio/packed-mp3-%d.mp3"
     ]
   ],
   "sha256": {

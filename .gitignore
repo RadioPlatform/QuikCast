@@ -9,8 +9,9 @@
 /fuzz/artifacts/
 /fuzz/coverage/
 
-# Intellij files
+# Editor and design-tool state
 *.idea
+.impeccable/
 
 # Python caches and macOS metadata.
 __pycache__/

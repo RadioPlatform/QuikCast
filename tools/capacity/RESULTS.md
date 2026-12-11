@@ -3,6 +3,9 @@
 Measured 9–10 October 2026. This is the first capacity pass on the available
 development host. Quikcast runtime code and performance settings were not tuned.
 
+The raw run data under `evidence/` is generated output and is not stored in the
+repository, so paths into it below are for reference only.
+
 ## Decision
 
 The largest completed continuous-delivery observation was **8,000 MP3 listeners
@@ -49,11 +52,11 @@ limit, or portable production capacity was established.
   namespace and VM loopback. The private control port alone is published to a
   random localhost port. There is no physical NIC throughput result.
 
-The [lab README](/Users/joey/Herd/quikcast/tools/capacity/README.md) gives commands,
+The [lab README](README.md) gives commands,
 thresholds and limitations. Every run freezes its inputs, fixtures, command,
 binary/image identity, control timestamps and raw telemetry. Uncommitted harness
 changes are identified by content hashes. The aggregate
-[results JSON](/Users/joey/Herd/quikcast/evidence/capacity/report/capacity-results.json)
+results JSON (`evidence/capacity/report/capacity-results.json`)
 contains all **50 captures**, including failed/interrupted smoke cases; every raw
 manifest verified successfully. `summary.json` and figures are derived artifacts.
 Suite indexes can contain older derived interpretations; use the final per-run
@@ -62,7 +65,7 @@ summaries and aggregate JSON.
 ## Continuous baseline and variance
 
 The corrected upper ramp in
-[matrix/baseline-upper](/Users/joey/Herd/quikcast/evidence/capacity/matrix/baseline-upper/summary.json)
+matrix/baseline-upper (`evidence/capacity/matrix/baseline-upper/summary.json`)
 observed:
 
 - 4,000: 90 s; Quikcast 1.368 CPU cores; VM 58.2%; peak RSS 152.5 MiB;
@@ -87,10 +90,10 @@ maximum. Desktop/host interference changes the shared ceiling.
 Two final comparable repeats used a 270 s source/light-reader warmup followed by
 4,000 listeners for 180 s:
 
-- [Repeat 01](/Users/joey/Herd/quikcast/evidence/capacity/matrix-completion/baseline-stable-01/summary.json):
+- Repeat 01 (`evidence/capacity/matrix-completion/baseline-stable-01/summary.json`):
   1.355 server cores; VM 56.7%; peak steady RSS 155.6 MiB; 512.006 Mbps;
   1,804.6 MiB native swap-outs over the capture, including the hold.
-- [Repeat 02](/Users/joey/Herd/quikcast/evidence/capacity/matrix-completion/baseline-stable-02/summary.json):
+- Repeat 02 (`evidence/capacity/matrix-completion/baseline-stable-02/summary.json`):
   1.209 server cores; VM 51.1%; peak steady RSS 155.1 MiB; approximately 512 Mbps;
   no recorded native swap-outs.
 
@@ -100,9 +103,9 @@ differed by 5.6 percentage points. Earlier 180 s repeats used about 1.51–1.53
 cores and 63.5–65.0% VM CPU, with host swap and one late RSS jump. This variance
 prevents treating a single clean repeat as a safe operating recommendation.
 
-![Upper ramp CPU and memory](/Users/joey/Herd/quikcast/evidence/capacity/report/baseline-upper.png)
+!Upper ramp CPU and memory (`evidence/capacity/report/baseline-upper.png`)
 
-![Final clean hold and recovery](/Users/joey/Herd/quikcast/evidence/capacity/report/baseline-repeat-clean.png)
+!Final clean hold and recovery (`evidence/capacity/report/baseline-repeat-clean.png`)
 
 ## Mount density, source density and codecs
 
@@ -157,12 +160,12 @@ These are live storage/HTTP lifecycle measurements. Object identities and
 publication revisions advance, but media payloads repeat fixtures. They do not
 establish long-playback decoder timestamp continuity or a full-player QoE result.
 
-The [batched 250-client case](/Users/joey/Herd/quikcast/evidence/capacity/matrix-awake/hls-ramp-250/summary.json)
+The batched 250-client case (`evidence/capacity/matrix-awake/hls-ramp-250/summary.json`)
 had **122 admission rejections**, leaving 128 active clients. Requests from
 one-second polling cohorts reached the pending-header gate. VM CPU was about 5%
 and generator CPU/lag had spare capacity. This is not a 128-HLS-client maximum.
 
-The separate [phased 250-client case](/Users/joey/Herd/quikcast/evidence/capacity/matrix-final/hls-ramp-250-phased/summary.json)
+The separate phased 250-client case (`evidence/capacity/matrix-final/hls-ramp-250-phased/summary.json`)
 used recorded deterministic poll offsets, no retries, and unchanged server
 configuration. It sustained all 250 for 300 s with zero errors, 9.7% VM CPU,
 0.117 server cores and peak RSS 70.9 MiB. It was host-swap-confounded. Both workload
@@ -220,7 +223,7 @@ Diagnostic phase summaries include server states and reader counters; see
 
 ## Mixed workload and recovery
 
-The [mixed case](/Users/joey/Herd/quikcast/evidence/capacity/matrix-completion/mixed/summary.json)
+The mixed case (`evidence/capacity/matrix-completion/mixed/summary.json`)
 used ten continuous mounts (eight direct sources and two relay sources), 1,000
 total continuous listeners, four fMP4 AAC HLS streams with 100 clients, continuous
 URL signing, signing on the first HLS stream, UI enabled, and operational polling.
@@ -232,7 +235,7 @@ below 2 ms. Peak RSS reached **298.4 MiB** after substantial growth, then its fi
 two-minute envelope stopped rising. The observation is finite; it is not a
 long-term memory guarantee. Native swap-outs of 596.5 MiB confounded the capture.
 
-![Mixed workload CPU and memory](/Users/joey/Herd/quikcast/evidence/capacity/report/mixed.png)
+!Mixed workload CPU and memory (`evidence/capacity/report/mixed.png`)
 
 Completed full cases reconciled active listener/source counts after stopping
 generators. Sampled FDs returned to the 12-FD baseline and threads to five;

@@ -30,5 +30,5 @@ def main():
             duration=sum(float(p.get('duration_time', (1024 if codec=='aac' else 1152)/48000)) for p in packets)
             file.write_bytes(timestamp(round(clock*90000))+data);clock+=duration
     files={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in OUT.iterdir() if p.suffix in ('.mp4','.m4s','.aac','.mp3','.m3u8')}
-    (OUT/'provenance.json').write_text(json.dumps({'purpose':'FFmpeg-generated external producer fixtures; packed segments are prefixed with a producer-generated RFC 8216 ID3 PRIV timestamp, without rewriting the encoded frames.','ffmpeg':subprocess.check_output(['ffmpeg','-version'],text=True).splitlines()[0],'commands':commands,'sha256':files},indent=2)+'\n')
+    (OUT/'provenance.json').write_text(json.dumps({'purpose':'FFmpeg-generated external producer fixtures; packed segments are prefixed with a producer-generated RFC 8216 ID3 PRIV timestamp, without rewriting the encoded frames.','ffmpeg':subprocess.check_output(['ffmpeg','-version'],text=True).splitlines()[0],'commands':[[arg.replace(str(ROOT)+'/','') for arg in cmd] for cmd in commands],'sha256':files},indent=2)+'\n')
 if __name__=='__main__':main()
