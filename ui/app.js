@@ -869,6 +869,37 @@ function syncMuteButton() {
   mute.setAttribute("aria-label", audio.muted ? "Unmute" : "Mute");
   paintVolume();
 }
+// The stream address and its playlist files, for players that take a URL or a file.
+const PLAYLISTS = [
+  ["M3U", ".m3u"],
+  ["PLS", ".pls"],
+  ["XSPF", ".xspf"],
+];
+function streamLinks(path) {
+  const details = element("details", undefined, "stream-links");
+  details.dataset.persist = "links:" + path;
+  const summary = element("summary", "Links");
+  summary.dataset.focus = "links:" + path;
+  const list = element("div", undefined, "link-list");
+  const base = listenUrl(path);
+  for (const [label, suffix] of [["Stream", ""], ...PLAYLISTS]) {
+    const row = element("div", undefined, "link-row");
+    const url = element("input", undefined, "input");
+    url.readOnly = true;
+    url.value = base + suffix;
+    url.dataset.focus = "url:" + label + path;
+    url.setAttribute("aria-label", label + " URL for " + path);
+    url.addEventListener("focus", () => url.select());
+    const copy = iconButton("copy", "Copy " + label + " URL", () =>
+      copyText(url.value, copy, url),
+    );
+    copy.dataset.focus = "copy:" + label + path;
+    row.append(element("span", label, "link-label"), url, copy);
+    list.append(row);
+  }
+  details.append(summary, list);
+  return details;
+}
 // The public status page streams with one shared audio element and no player bar.
 let publicAudio = null;
 function stopPublic() {
@@ -1208,7 +1239,7 @@ async function render() {
         toggle.dataset.focus = "play:" + m.mount;
         side.append(toggle);
       }
-      row.append(name, side);
+      row.append(name, side, streamLinks(m.mount));
       list.append(row);
     }
     view.append(list);
