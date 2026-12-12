@@ -33,6 +33,8 @@ pub(super) struct Initialization {
 pub(super) struct MediaContext {
     pub initialization: Option<Arc<Initialization>>,
     pub properties: Option<mp4::Properties>,
+    /// Base media decode time of an fMP4 fragment, in its track timescale.
+    pub start: Option<u64>,
 }
 struct MediaBacking {
     bytes: Bytes,
@@ -49,6 +51,7 @@ pub(super) struct Segment {
     pub kind: Kind,
     pub initialization: Option<Arc<Initialization>>,
     pub duration_ms: u32,
+    pub start: Option<u64>,
     discontinuity: bool,
     pub(super) advertised: bool,
     longest_ms: u64,
@@ -426,6 +429,7 @@ impl Hls {
         let MediaContext {
             initialization,
             properties,
+            start,
         } = context;
         if state
             .packed_properties
@@ -466,6 +470,7 @@ impl Hls {
                 kind: Kind::MediaSegment,
                 initialization,
                 duration_ms,
+                start,
                 discontinuity,
                 advertised: false,
                 longest_ms: 0,
@@ -1689,9 +1694,80 @@ mod object_tests {
             MediaContext {
                 initialization: Some(init),
                 properties: None,
+                start: Some(sequence * 88200),
             },
             charge.freeze(bytes),
         )
+    }
+    #[test]
+    fn dash_manifest_follows_the_published_window() -> Result<(), Error> {
+        let config = HlsConfig {
+            secret: Some("hls-dash-manifest-secret-0123456789".into()),
+            max_segment_bytes: 65536,
+            max_segments: 32,
+            rendition_budget: 8 * 1024 * 1024,
+            allocation_budget: 32 * 1024 * 1024,
+            ..HlsConfig::default()
+        };
+        let hls = Hls::new(
+            config,
+            Arc::new(Metrics::default()),
+            Arc::new(crate::lifecycle::Lifecycle::default()),
+        )?;
+        let g = hls.register("station")?;
+        let stream = hls.stream("station", Some(g))?;
+        let g = hls.register_rendition(
+            &stream,
+            "audio",
+            RenditionInput {
+                format: Format::Fmp4,
+                target_duration: 2,
+                window_segments: 3,
+                bandwidth: 96000,
+                codecs: "mp4a.40.2".into(),
+            },
+        )?;
+        let r = hls.rendition(&stream, "audio", Some(g))?;
+        // No master playlist yet.
+        assert!(matches!(
+            hls.dash_manifest(&stream, None),
+            Err(Error::NotFound)
+        ));
+        initialize(&hls, &r, 1)?;
+        for sequence in 4..6 {
+            media(&hls, &r, sequence, 1, false)?;
+        }
+        hls.publish(
+            &r,
+            Publication {
+                initialization: Some(1),
+                expected_revision: 0,
+                segments: (4..6)
+                    .map(|sequence| Reference {
+                        sequence,
+                        duration_ms: 2000,
+                        discontinuity: false,
+                    })
+                    .collect(),
+                end: false,
+            },
+        )?;
+        hls.master(
+            &stream,
+            Master {
+                expected_revision: 0,
+                renditions: vec![types::Identity("audio".into())],
+            },
+        )?;
+        let (bytes, tag) = hls.dash_manifest(&stream, Some("exp=1&sig=2"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| Error::StateUnavailable)?;
+        assert!(text.contains("<MPD "));
+        assert!(text.contains("type=\"dynamic\""));
+        assert!(text.contains("startNumber=\"4\""));
+        assert!(text.contains("-init-1.mp4?exp=1&amp;sig=2"));
+        assert!(text.contains("t=\"352800\""));
+        assert!(tag.starts_with("\"dash-"));
+        Ok(())
     }
     #[test]
     fn initialization_retention_follows_snapshot_media_and_held_responses() -> Result<(), Error> {

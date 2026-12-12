@@ -20,6 +20,11 @@ pub(super) struct Init {
     config: [u8; 64],
     config_len: usize,
 }
+impl Init {
+    pub(super) fn timescale(&self) -> u32 {
+        self.timescale
+    }
+}
 #[derive(Clone, Copy)]
 struct BoxRef<'a> {
     kind: [u8; 4],
@@ -454,7 +459,8 @@ pub(super) fn initialization(bytes: &[u8], codec: &str) -> Result<Init, Error> {
         config_len: configuration.len(),
     })
 }
-pub(super) fn fragment(bytes: &[u8], init: &Init) -> Result<(), Error> {
+/// Validate a media fragment; returns its base media decode time in track timescale units.
+pub(super) fn fragment(bytes: &[u8], init: &Init) -> Result<u64, Error> {
     tree(bytes, 0, &mut 0)?;
     let moof = one(bytes, b"moof")?;
     let mdat = one(bytes, b"mdat")?;
@@ -505,21 +511,23 @@ pub(super) fn fragment(bytes: &[u8], init: &Init) -> Result<(), Error> {
         return Err(Error::MalformedMedia);
     }
     let tfdt = one(traf.data, b"tfdt")?;
-    match tfdt.data.first() {
+    let start = match tfdt.data.first() {
         Some(0) => {
             full(tfdt.data, 0, 0)?;
             if tfdt.data.len() != 8 {
                 return Err(Error::MalformedMedia);
             }
+            u64::from(u32_at(tfdt.data, 4)?)
         }
         Some(1) => {
             full(tfdt.data, 1, 0)?;
             if tfdt.data.len() != 12 {
                 return Err(Error::MalformedMedia);
             }
+            (u64::from(u32_at(tfdt.data, 4)?) << 32) | u64::from(u32_at(tfdt.data, 8)?)
         }
         _ => return Err(Error::MalformedMedia),
-    }
+    };
     let mut cursor = mdat.start + mdat.header;
     let end = cursor + mdat.data.len();
     let mut samples = 0usize;
@@ -589,7 +597,7 @@ pub(super) fn fragment(bytes: &[u8], init: &Init) -> Result<(), Error> {
     if runs == 0 || cursor != end {
         return Err(Error::MalformedMedia);
     }
-    Ok(())
+    Ok(start)
 }
 
 #[cfg(test)]

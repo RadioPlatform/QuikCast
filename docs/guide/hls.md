@@ -137,11 +137,28 @@ They appear in the console's Listeners total, the Listeners page, its HLS page a
 
 `GET /api/hls` on the admin address lists each directory stream, and `GET /api/hls/radio/listeners` lists its listener sessions. Fields and session rules are in the [management API](/reference/management-api#get-api-hls-stream-listeners). Behind a proxy, configure [`[trusted_proxies]`](/guide/https-and-proxies) so clients are identified by their real address.
 
+## MPEG-DASH
+
+Streams that use **fragmented MP4** (AAC or FLAC) are also served as MPEG-DASH, from the same segments HLS uses. There is nothing to configure or upload:
+
+```text
+http://your-server:8000/hls/radio/manifest.mpd
+```
+
+Quikcast builds the manifest from the published playlist, so it appears once you have published the master playlist and updates with every new publication. Players such as dash.js and Shaka Player can open it.
+
+- **Only fMP4 renditions are included.** MPEG-TS and packed AAC/MP3 renditions stay HLS-only. A stream with no fMP4 rendition returns `404` for the manifest.
+- **Live and ended streams.** While a rendition is live, the manifest is dynamic and slides with the window. After you end the rendition, it becomes a static manifest for the segments that remain.
+- **Discontinuities.** The manifest covers the segments after the latest discontinuity, because a change of initialization segment cannot be described inside one DASH period.
+- **Renditions with different codecs** (for example AAC and FLAC) are listed as separate adaptation sets, since players cannot switch between them.
+- **Same controls as HLS.** `cors_origin`, [signed links](/guide/signed-urls#hls-streams), `[access]` rules and the `hls_*` metrics apply. For signed streams the manifest carries the link's query on every segment URL.
+- **Directory mode** serves `.mpd` files as `application/dash+xml`, next to the `.m4s` and `.mp4` files your muxer writes. A directory manifest is served as written, so it is not available on streams that use signed links.
+
 ## Supported formats
 
 AAC (LC, HE-AAC, HE-AACv2) in MPEG-TS, packed `.aac` or fragmented MP4; packed MP3; and FLAC in fragmented MP4. The exact format and `codecs` combinations are in the [HLS ingest API reference](/reference/hls-ingest-api#supported-combinations).
 
-Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and DASH.
+Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS. DASH is available for fragmented MP4 only; see [MPEG-DASH](#mpeg-dash).
 
 ## Good to know
 

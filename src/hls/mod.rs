@@ -1,5 +1,6 @@
 mod budget;
 mod config;
+mod dash;
 mod directory;
 mod format;
 mod http;

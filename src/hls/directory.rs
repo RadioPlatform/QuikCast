@@ -43,6 +43,7 @@ pub(super) fn content(name: &str) -> Option<(&'static str, Kind)> {
     let (_, extension) = name.rsplit_once('.')?;
     match extension.to_ascii_lowercase().as_str() {
         "m3u8" => Some((PLAYLIST_MIME, Kind::Playlist)),
+        "mpd" => Some((super::dash::MPD_MIME, Kind::Playlist)),
         "ts" => Some(("video/mp2t", Kind::MediaSegment)),
         "m4s" => Some(("audio/mp4", Kind::MediaSegment)),
         "aac" => Some(("audio/aac", Kind::MediaSegment)),

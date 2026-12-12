@@ -451,6 +451,7 @@ impl Hls {
             &self.metrics,
         )?;
         let bytes = read(body, head, &charge, self.config.max_segment_bytes, deadline).await?;
+        let mut start = None;
         let properties = match rendition.format {
             Format::MpegTs => {
                 ts::validate(&bytes)?;
@@ -459,11 +460,13 @@ impl Hls {
             Format::PackedAac | Format::PackedMp3 => {
                 Some(packed::validate(&bytes, rendition.format)?)
             }
-            Format::Fmp4 => mp4::fragment(
-                &bytes,
-                &initialization.as_ref().ok_or(Error::HlsConflict)?.info,
-            )
-            .map(|()| None)?,
+            Format::Fmp4 => {
+                start = Some(mp4::fragment(
+                    &bytes,
+                    &initialization.as_ref().ok_or(Error::HlsConflict)?.info,
+                )?);
+                None
+            }
         };
         if tokio::time::Instant::now() >= deadline {
             return Err(Error::SourceTimeout);
@@ -477,6 +480,7 @@ impl Hls {
             MediaContext {
                 initialization,
                 properties,
+                start,
             },
             charge.freeze(bytes),
         )?;
@@ -671,7 +675,22 @@ impl Hls {
             .insert(CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
         Ok(response)
     }
-    fn public_object(&self, parts: &[&str], stream: &Stream) -> Result<PublicObject, Error> {
+    fn public_object(
+        &self,
+        parts: &[&str],
+        stream: &Stream,
+        grant: Option<&crate::listener_auth::Grant>,
+    ) -> Result<PublicObject, Error> {
+        if parts.len() == 3 && parts[2] == super::dash::MANIFEST {
+            let (bytes, tag) = self.dash_manifest(stream, grant.map(|g| g.query.as_str()))?;
+            return Ok(PublicObject {
+                bytes,
+                tag,
+                mime: super::dash::MPD_MIME,
+                kind: Kind::Playlist,
+                immutable: false,
+            });
+        }
         if parts.len() == 3 && parts[2] == "master.m3u8" {
             let state = stream.state.lock().map_err(|_| Error::StateUnavailable)?;
             if state.deleted {
@@ -788,6 +807,7 @@ impl Hls {
         if parts.len() < 3 {
             return Err(Error::NotFound);
         }
+        let from_directory = preloaded.is_some();
         let PublicObject {
             mut bytes,
             mut tag,
@@ -798,11 +818,20 @@ impl Hls {
             Some(object) => object,
             None => {
                 let stream = self.stream(parts[1], None)?;
-                self.public_object(&parts, &stream)?
+                self.public_object(&parts, &stream, grant)?
             }
         };
         let playlist = kind == Kind::Playlist;
-        if playlist && let Some(grant) = grant {
+        let manifest = mime == super::dash::MPD_MIME;
+        // Generated manifests carry the signed query themselves. A manifest read from a
+        // directory cannot be rewritten safely, so signed streams do not serve it.
+        if manifest && from_directory && grant.is_some() {
+            return Err(Error::NotFound);
+        }
+        if playlist
+            && !manifest
+            && let Some(grant) = grant
+        {
             let charge = Charge::new(&self.global, None, 4 * PLAYLIST_CAP, &self.metrics)?;
             let mut output = charge.buffer(4 * PLAYLIST_CAP)?;
             propagate_playlist(&bytes, &grant.query, &mut output)?;
