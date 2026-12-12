@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **MPEG-DASH for fragmented MP4 audio.** Streams with an fMP4 rendition (AAC or FLAC) are also served as DASH at `/hls/NAME/manifest.mpd`, built from the same segments HLS uses, so there is nothing new to configure or upload. The manifest is live while the stream runs and static once it ends. Signed links, `cors_origin`, `[access]` rules and the `hls_*` metrics apply as they do for HLS. In directory mode, `.mpd` files are now served as `application/dash+xml`. See [MPEG-DASH](/guide/hls#mpeg-dash).
+
 ## 0.4.1 (2026-12-10)
 
 - **Limit source bitrate.** `max_bitrate_kbps` under `[sources]` sets a default for every mount, and on a `[[mounts]]` entry it overrides that default for one mount (`0` is unlimited). An encoder that declares a higher bitrate is refused with `403`, and one that sends faster than the limit is disconnected with the new `bitrate_limit` reason. See [limiting source bitrate](/reference/configuration#limiting-source-bitrate).
