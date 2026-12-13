@@ -60,6 +60,7 @@ export default withMermaid(defineConfig({
             { text: 'Relay another station', link: '/guide/relays' },
             { text: 'Primary and replica', link: '/guide/replicas' },
             { text: 'HLS for browsers and apps', link: '/guide/hls' },
+            { text: 'MPEG-DASH for audio', link: '/guide/dash' },
             { text: 'Icecast-compatible API', link: '/guide/icecast-api' },
           ],
         },

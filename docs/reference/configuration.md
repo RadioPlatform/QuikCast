@@ -1189,7 +1189,7 @@ The ingest password. Set exactly one. It must differ from every mount password. 
 
 A directory whose subdirectories are served as HLS streams at `/hls/<subdirectory>/...`. A relative path is relative to the configuration file. The directory must exist and be readable at startup (`--check` verifies it). Names must be 1–64 letters, digits, `_` or `-`.
 
-Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac` or `.mp3` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
+Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3` or `.mpd` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
 
 ```toml
 [hls]

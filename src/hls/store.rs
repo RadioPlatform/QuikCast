@@ -1767,6 +1767,11 @@ mod object_tests {
         assert!(text.contains("-init-1.mp4?exp=1&amp;sig=2"));
         assert!(text.contains("t=\"352800\""));
         assert!(tag.starts_with("\"dash-"));
+        // Ending the rendition alone turns the manifest static.
+        hls.end_rendition(&r, 1)?;
+        let (bytes, _) = hls.dash_manifest(&stream, None)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| Error::StateUnavailable)?;
+        assert!(text.contains("type=\"static\""));
         Ok(())
     }
     #[test]

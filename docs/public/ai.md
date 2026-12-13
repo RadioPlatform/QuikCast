@@ -116,7 +116,7 @@ With `--service` the configuration is `/etc/quikcast/quikcast.toml` and secrets 
 ## Table of contents
 
 - Part 1: Getting started: What is Quikcast?, Install, Quickstart, Connect an encoder
-- Part 2: Streaming: Streams and mounts, Backup streams (fallback), Keep listeners connected (silence), Relay another station, Primary and replica servers, HLS for browsers and apps, Icecast-compatible admin API
+- Part 2: Streaming: Streams and mounts, Backup streams (fallback), Keep listeners connected (silence), Relay another station, Primary and replica servers, HLS for browsers and apps, MPEG-DASH for audio, Icecast-compatible admin API
 - Part 3: Security: Limit who can listen, Write security rules, Signed, expiring links, HTTPS and proxies
 - Part 4: Running it: Operator console, Monitoring, Production checklist, Deploy on Dokploy, Troubleshooting
 - Part 5: Reference: Configuration reference, Command line and signals, Rules language, Management API, HLS ingest API, Metrics, Capacity and limits, Glossary
@@ -161,6 +161,7 @@ The full list is in the "Glossary".
 - **Backups.** If a source drops, new listeners can be sent to a backup mount automatically.
 - **Relays.** Rebroadcast an Icecast or SHOUTcast stream, with backup upstreams if the first one fails. Audio-only HLS upstreams are supported but experimental (see "Relay another station").
 - **HLS.** Serve the segmented streams that browsers and phone apps prefer.
+- **MPEG-DASH.** Serve fragmented MP4 audio to DASH players (see "MPEG-DASH for audio").
 - **Access control.** Allow or block listeners by IP, country or player, or use expiring links your own app signs.
 - **HTTPS.** Built in, with certificate renewal on a config reload. Or put a proxy in front.
 - **A console and an API.** A web console for live status and a public status page, plus a JSON API and Prometheus metrics for automation.
@@ -1545,28 +1546,11 @@ They appear in the console's Listeners total, the Listeners page, its HLS page a
 
 `GET /api/hls` on the admin address lists each directory stream, and `GET /api/hls/radio/listeners` lists its listener sessions. Fields and session rules are in the "Management API". Behind a proxy, configure `[trusted_proxies]` (see "HTTPS and proxies") so clients are identified by their real address.
 
-### MPEG-DASH
-
-Streams that use **fragmented MP4** (AAC or FLAC) are also served as MPEG-DASH, from the same segments HLS uses. There is nothing to configure or upload:
-
-```text
-http://your-server:8000/hls/radio/manifest.mpd
-```
-
-Quikcast builds the manifest from the published playlist, so it appears once you have published the master playlist and updates with every new publication. Players such as dash.js and Shaka Player can open it.
-
-- **Only fMP4 renditions are included.** MPEG-TS and packed AAC/MP3 renditions stay HLS-only. A stream with no fMP4 rendition returns `404` for the manifest.
-- **Live and ended streams.** While a rendition is live, the manifest is dynamic and slides with the window. After you end the rendition, it becomes a static manifest for the segments that remain.
-- **Discontinuities.** The manifest covers the segments after the latest discontinuity, because a change of initialization segment cannot be described inside one DASH period.
-- **Renditions with different codecs** (for example AAC and FLAC) are listed as separate adaptation sets, since players cannot switch between them.
-- **Same controls as HLS.** `cors_origin`, signed links (see "Signed, expiring links"), `[access]` rules and the `hls_*` metrics apply. For signed streams the manifest carries the link's query on every segment URL.
-- **Directory mode** serves `.mpd` files as `application/dash+xml`, next to the `.m4s` and `.mp4` files your muxer writes. A directory manifest is served as written, so it is not available on streams that use signed links.
-
 ### Supported formats
 
 AAC (LC, HE-AAC, HE-AACv2) in MPEG-TS, packed `.aac` or fragmented MP4; packed MP3; and FLAC in fragmented MP4. The exact format and `codecs` combinations are in the HLS ingest API reference (see "HLS ingest API").
 
-Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS. DASH is available for fragmented MP4 only; see MPEG-DASH.
+Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS. For DASH, see "MPEG-DASH for audio".
 
 ### Good to know
 
@@ -1574,6 +1558,153 @@ Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS.
 - **Public URLs are generated for you.** Players only need the master playlist address. Everything else comes from it.
 - **Protect a stream** with signed links (see "Signed, expiring links") if it should not be public.
 - **Caching is already tuned.** Playlists are `no-cache`; ingested segments are immutable and cached for a year, which is what CDNs want.
+
+## MPEG-DASH for audio
+
+**MPEG-DASH** (Dynamic Adaptive Streaming over HTTP) is an ISO standard for streaming media as small files described by an XML manifest, the **MPD**. It does the same job as HLS (see "HLS for browsers and apps"), but it is a separate format with its own manifest and its own players. Use it when your player is built on DASH, such as dash.js or Shaka Player.
+
+### DASH or HLS?
+
+| | DASH | HLS |
+|---|---|---|
+| Manifest | One XML file, `manifest.mpd` | Text playlists, `master.m3u8` plus one per rendition |
+| Media Quikcast can serve | Fragmented MP4 (AAC, FLAC) | Fragmented MP4, MPEG-TS, packed AAC and MP3 |
+| Typical players | dash.js, Shaka Player | Safari, iPhone apps, hls.js, Shaka Player, VLC |
+
+You do not have to choose. A fragmented MP4 stream is served both ways from the same segments. If you need to reach iPhones, offer HLS.
+
+### How Quikcast serves DASH
+
+There are two ways, matching where your segments come from:
+
+- **Published streams.** Your producer uploads fragmented MP4 segments, and Quikcast **writes the MPD for you**.
+- **A directory.** Your muxer writes its own MPD and segments to disk, and Quikcast serves those files unchanged.
+
+As with HLS, Quikcast never encodes. Something else must produce the segments.
+
+```mermaid
+flowchart LR
+  P["Your producer<br/>(FFmpeg + script)"] -->|"upload fMP4 segments<br/>private ingest API"| Q["Quikcast<br/>writes the MPD"]
+  Q -->|"/hls/radio/manifest.mpd"| B["DASH players"]
+```
+
+> **Note: Why DASH settings and URLs say `hls`**
+>
+> DASH shares Quikcast's segment delivery with HLS. It is turned on by the `[hls]` table, published through `/internal/v1/hls/`, and played from `/hls/NAME/manifest.mpd`. Access rules, signed links and `hls_*` metrics cover both.
+
+### 1. Turn it on
+
+```toml
+[hls]
+username = "hls"
+secret_file = "secrets/hls-ingest"
+cors_origin = "https://player.example.com"
+```
+
+The ingest password must be different from every mount password. `cors_origin` lets a web player on that exact origin load your stream. See "Configuration reference" for capacity settings.
+
+### 2. Publish a stream
+
+This script makes three 2-second AAC segments, publishes them and leaves you a manifest you can play. Run it from the folder that holds `secrets/`, on the same machine as Quikcast.
+
+```sh
+HLS=http://127.0.0.1:9090/internal/v1/hls/streams
+PW=$(cat secrets/hls-ingest)
+c() { curl -sS --fail-with-body -u "hls:$PW" "$@"; }     # authenticated curl
+gen() { sed -E 's/.*"generation":"([0-9]+)".*/\1/'; }     # pull the generation out of a reply
+
+# Make an initialization segment (init.mp4) and three media segments (seg0.m4s ...)
+ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=440:duration=6" -c:a aac -b:a 128k \
+  -f hls -hls_time 2 -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 \
+  -hls_segment_filename 'seg%d.m4s' -hls_list_size 0 segments.m3u8
+
+# 1. Create the stream, then a fragmented MP4 rendition.
+SG=$(c -X PUT $HLS/radio | gen)
+RG=$(c -X PUT $HLS/radio/renditions/aac \
+  -H 'Content-Type: application/json' -H "X-HLS-Generation: $SG" \
+  -d '{"format":"fmp4","target_duration":2,"window_segments":6,"bandwidth":128000,"codecs":"mp4a.40.2"}' | gen)
+R=$HLS/radio/renditions/aac
+G=(-H "X-HLS-Generation: $SG" -H "X-HLS-Rendition-Generation: $RG")
+
+# 2. Upload the initialization segment, then the media segments.
+c -X PUT $R/initializations/1 "${G[@]}" -H "Content-Type: audio/mp4" --data-binary @init.mp4
+for n in 0 1 2; do
+  c -X PUT $R/segments/$n "${G[@]}" -H "X-HLS-Initialization: 1" -H "X-HLS-Duration-Ms: 2000" \
+    -H "Content-Type: audio/mp4" --data-binary @seg$n.m4s
+done
+
+# 3. Publish the window, then the master playlist. The manifest needs both.
+c -X PUT $R/publication "${G[@]}" -H 'Content-Type: application/json' \
+  -d '{"initialization":1,"expected_revision":0,"segments":[{"sequence":0,"duration_ms":2000},{"sequence":1,"duration_ms":2000},{"sequence":2,"duration_ms":2000}],"end":true}'
+c -X PUT $HLS/radio/master -H 'Content-Type: application/json' -H "X-HLS-Generation: $SG" \
+  -d '{"expected_revision":0,"renditions":["aac"]}'
+```
+
+The script ends the rendition (`"end": true`) so you can play it whenever you like. A live producer sends `"end": false` and keeps uploading new segments and publishing a sliding window. Every call is described in the HLS ingest API reference (see "HLS ingest API").
+
+> **Tip: Running it again**
+>
+> A stream name stays in use until it is deleted or Quikcast restarts, so a second run gets `409`. Restart Quikcast or change `radio` to a new name.
+
+### 3. Play it
+
+```text
+http://your-server:8000/hls/radio/manifest.mpd
+```
+
+With [Shaka Player](https://github.com/shaka-project/shaka-player):
+
+```js
+const player = new shaka.Player();
+await player.attach(document.querySelector('audio'));
+await player.load('https://radio.example.com/hls/radio/manifest.mpd');
+```
+
+With [dash.js](https://github.com/Dash-Industry-Forum/dash.js):
+
+```js
+const player = dashjs.MediaPlayer().create();
+player.initialize(document.querySelector('audio'), 'https://radio.example.com/hls/radio/manifest.mpd', true);
+```
+
+A web page on another origin needs that origin in `cors_origin`.
+
+### What is in the manifest
+
+- **Only fragmented MP4 renditions.** MPEG-TS and packed renditions are HLS-only. A stream without an fMP4 rendition returns `404` for the manifest.
+- **A segment timeline.** Segment start times are read from the media itself, so your producer's timestamps must increase from each segment to the next.
+- **Live or finished.** While the stream is live the manifest is `dynamic` and slides with the window. Once every included rendition has ended it is `static`.
+- **Discontinuities.** Only the segments after the latest discontinuity are listed, because one DASH period cannot describe a change of initialization segment.
+- **Mixed codecs.** AAC and FLAC renditions are listed as separate adaptation sets, so players do not switch between them.
+- **No time server.** The manifest does not name a clock (`UTCTiming`), so a player may use its own default. dash.js asks `time.akamai.com`.
+
+### Serve DASH from a directory
+
+If your muxer already writes DASH to disk, point Quikcast at the folder above it. No producer password is needed.
+
+```toml
+[hls]
+directory = "/var/lib/radio/streams"
+cors_origin = "https://player.example.com"
+```
+
+Each subdirectory is one stream. Create it first, then run your muxer. This FFmpeg command writes a live stream:
+
+```sh
+mkdir -p /var/lib/radio/streams/radio
+ffmpeg -re -i input.mp3 -c:a aac -b:a 128k -f dash -seg_duration 2 -window_size 6 \
+  -use_template 1 -use_timeline 1 /var/lib/radio/streams/radio/manifest.mpd
+```
+
+It plays at `/hls/radio/manifest.mpd`. Quikcast serves the MPD exactly as your muxer wrote it, as `application/dash+xml`, along with its `.m4s` and `.mp4` files. The path, file and caching rules are the same as for HLS from a directory (see "HLS for browsers and apps"), and listeners are counted the same way (see "HLS for browsers and apps").
+
+### Protect a stream
+
+Signed links (see "Signed, expiring links") work on published streams: request `manifest.mpd` with the signed query, and Quikcast adds it to every segment address in the manifest. A **directory** MPD cannot be rewritten, so streams that use signed links answer `404` for it.
+
+### Not supported
+
+Video, encryption (DRM), low-latency DASH, multiple periods in generated manifests, and relaying a DASH source into a mount.
 
 ## Icecast-compatible admin API
 
@@ -4132,7 +4263,7 @@ The ingest password. Set exactly one. It must differ from every mount password. 
 
 A directory whose subdirectories are served as HLS streams at `/hls/<subdirectory>/...`. A relative path is relative to the configuration file. The directory must exist and be readable at startup (`--check` verifies it). Names must be 1–64 letters, digits, `_` or `-`.
 
-Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac` or `.mp3` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in Serve HLS from a directory (see "HLS for browsers and apps").
+Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3` or `.mpd` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in Serve HLS from a directory (see "HLS for browsers and apps").
 
 ```toml
 [hls]
@@ -5947,7 +6078,7 @@ See "Metrics" for additive fields, exact byte semantics, reason enums and the co
 
 ## HLS ingest API
 
-The private API your **producer** uses to publish HLS audio. For a gentle introduction read "HLS for browsers and apps" first.
+The private API your **producer** uses to publish HLS audio. For a gentle introduction read "HLS for browsers and apps" first. Fragmented MP4 streams published here are also served as MPEG-DASH (see "MPEG-DASH for audio").
 
 All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls/`, use HTTP Basic authentication with the `[hls]` username and password, and are separate from the "Management API" and its bearer token.
 

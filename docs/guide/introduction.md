@@ -28,6 +28,7 @@ The full list is in the [glossary](/reference/glossary).
 - **Backups.** If a source drops, new listeners can be sent to a backup mount automatically.
 - **Relays.** Rebroadcast an Icecast or SHOUTcast stream, with backup upstreams if the first one fails. Audio-only HLS upstreams are supported but [experimental](/guide/relays#relay-an-hls-stream).
 - **HLS.** Serve the segmented streams that browsers and phone apps prefer.
+- **MPEG-DASH.** Serve fragmented MP4 audio to [DASH players](/guide/dash).
 - **Access control.** Allow or block listeners by IP, country or player, or use expiring links your own app signs.
 - **HTTPS.** Built in, with certificate renewal on a config reload. Or put a proxy in front.
 - **A console and an API.** A web console for live status and a public status page, plus a JSON API and Prometheus metrics for automation.

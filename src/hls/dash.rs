@@ -229,12 +229,12 @@ impl Hls {
         stream: &Stream,
         query: Option<&str>,
     ) -> Result<(Bytes, String), Error> {
-        let (renditions, stream_ended) = {
+        let renditions = {
             let state = stream.state.lock().map_err(|_| Error::StateUnavailable)?;
             if state.deleted || state.master.is_none() {
                 return Err(Error::NotFound);
             }
-            let renditions: Vec<_> = state
+            state
                 .master_names
                 .iter()
                 .filter_map(|name| {
@@ -243,11 +243,11 @@ impl Hls {
                         .get(name)
                         .map(|r| (name.clone(), r.clone()))
                 })
-                .collect();
-            (renditions, state.ended)
+                .collect::<Vec<_>>()
         };
         let mut reps = Vec::new();
-        let mut all_ended = stream_ended;
+        // Static once every included rendition has ended; a stream can only end after that.
+        let mut all_ended = true;
         let mut target = 1;
         for (name, rendition) in renditions {
             if rendition.format != Format::Fmp4 {
