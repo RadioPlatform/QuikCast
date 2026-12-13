@@ -230,6 +230,13 @@ pub struct MountConfig {
     /// global `[headers]` and Quikcast's own value of the same name.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// Station description for an encoder on this mount that sends none. Unset follows
+    /// `[sources.defaults]`.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Station genre, as `description`.
+    #[serde(default)]
+    pub genre: Option<String>,
 }
 
 /// Most custom headers one table may set.
@@ -366,35 +373,45 @@ impl SourcesConfig {
 }
 impl SourceDefaults {
     pub(crate) fn headers(&self) -> Result<http::HeaderMap, Error> {
-        let mut headers = http::HeaderMap::new();
-        for (field, name, value) in [
-            ("name", "ice-name", &self.name),
-            ("description", "ice-description", &self.description),
-            ("genre", "ice-genre", &self.genre),
-            ("url", "ice-url", &self.url),
-        ] {
-            if let Some(value) = value {
-                headers.insert(
-                    name,
-                    http::HeaderValue::from_str(value).map_err(|e| {
-                        Error::caused(
-                            format!("sources.defaults.{field}: invalid metadata header"),
-                            e,
-                        )
-                    })?,
-                );
-            }
-        }
-        if let Some(public) = self.public {
+        station_headers(
+            "sources.defaults",
+            [&self.name, &self.description, &self.genre, &self.url],
+            self.public,
+        )
+    }
+}
+/// Configured station text as the `icy-*` headers listeners receive. `table` names the
+/// configuration table in errors.
+fn station_headers(
+    table: &str,
+    [name, description, genre, url]: [&Option<String>; 4],
+    public: Option<bool>,
+) -> Result<http::HeaderMap, Error> {
+    let mut headers = http::HeaderMap::new();
+    for (field, header, value) in [
+        ("name", "ice-name", name),
+        ("description", "ice-description", description),
+        ("genre", "ice-genre", genre),
+        ("url", "ice-url", url),
+    ] {
+        if let Some(value) = value {
             headers.insert(
-                "ice-public",
-                http::HeaderValue::from_static(if public { "1" } else { "0" }),
+                header,
+                http::HeaderValue::from_str(value).map_err(|e| {
+                    Error::caused(format!("{table}.{field}: invalid metadata header"), e)
+                })?,
             );
         }
-        Ok(crate::protocol::SourceMetadata::from_headers(&headers)
-            .map_err(|e| e.context("sources.defaults"))?
-            .headers)
     }
+    if let Some(public) = public {
+        headers.insert(
+            "ice-public",
+            http::HeaderValue::from_static(if public { "1" } else { "0" }),
+        );
+    }
+    Ok(crate::protocol::SourceMetadata::from_headers(&headers)
+        .map_err(|e| e.context(table.to_owned()))?
+        .headers)
 }
 
 fn source_username() -> String {
@@ -741,6 +758,7 @@ impl Config {
                 ));
             }
             custom_headers(&mount.headers, &format!("mounts[{index}].headers"))?;
+            mount.station_headers(index)?;
             self.silence
                 .for_mount(mount)
                 .map_err(|e| e.context(format!("mounts[{index}].silence")))?;
@@ -770,6 +788,14 @@ impl Config {
 impl MountConfig {
     pub(crate) fn credential(&self) -> Result<Credential, Error> {
         load_credential(&self.username, &self.secret, &self.secret_file)
+    }
+    /// The headers this mount's own station keys set, over `[sources.defaults]`.
+    pub(crate) fn station_headers(&self, index: usize) -> Result<http::HeaderMap, Error> {
+        station_headers(
+            &format!("mounts[{index}]"),
+            [&None, &self.description, &self.genre, &None],
+            None,
+        )
     }
 }
 
@@ -822,6 +848,8 @@ mod tests {
                 silence: None,
                 silence_format: None,
                 silence_file: None,
+                description: None,
+                genre: None,
                 intro: None,
                 headers: Default::default(),
                 listener_auth: Default::default(),
@@ -999,6 +1027,8 @@ secret = "0123456789abcdef"
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -1037,6 +1067,35 @@ secret = "0123456789abcdef"
             )
             .is_err()
         );
+        Ok(())
+    }
+    #[test]
+    fn mount_station_keys_are_validated_like_the_defaults() -> Result<(), Error> {
+        let parse = |line: &str| {
+            toml::from_str::<Config>(&format!(
+                "[[mounts]]\npath='/a'\nsecret='mount-secret-0123456789'\n{line}\n"
+            ))
+            .map_err(|e| Error::caused("test config", e))
+        };
+        parse("description='Today’s café mix'\ngenre=''")?.validate()?;
+        for field in ["description", "genre"] {
+            for value in [
+                r#""two\nlines""#.to_owned(),
+                format!("'{}'", "x".repeat(8193)),
+            ] {
+                let error = parse(&format!("{field} = {value}"))?
+                    .validate()
+                    .err()
+                    .ok_or(Error::StateUnavailable)?;
+                let text = format!("{error:?} {error}");
+                assert!(text.contains("mounts[0]"), "{text}");
+            }
+            let error = parse(&format!(r#"{field} = "two\nlines""#))?
+                .validate()
+                .err()
+                .ok_or(Error::StateUnavailable)?;
+            assert!(error.to_string().contains(&format!("mounts[0].{field}")));
+        }
         Ok(())
     }
     #[test]
@@ -1114,6 +1173,8 @@ secret = "0123456789abcdef"
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -1165,6 +1226,8 @@ secret = "0123456789abcdef"
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),

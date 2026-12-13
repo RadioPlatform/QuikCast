@@ -901,7 +901,17 @@ description = "Local music and talk"
 genre = "Various"
 ```
 
-These fill only what the encoder did not send, so an encoder's own values win. There are no per-mount values. See "Configuration reference".
+A listed mount can have its own description and genre:
+
+```toml
+[[mounts]]
+path = "/jazz"
+secret_file = "secrets/jazz-source"
+description = "Late night jazz"
+genre = "Jazz"
+```
+
+For each value, what the encoder sends wins, then the mount's key, then `[sources.defaults]`. See "Configuration reference" and `[sources.defaults]` (see "Configuration reference").
 
 ### Supported formats
 
@@ -3553,6 +3563,20 @@ Keep this mount's listener count off the public status page and `/console/status
 
 The most listeners this mount allows. `0` removes the per-mount cap (the global limits still apply). A listener served through `fallback` counts against the mount that actually serves it.
 
+#### `description` and `genre`
+
+> **Type** `string` · **Default** inherit `[sources.defaults]` · **Applies** reload, from the next time an encoder connects
+
+This stream's station description and genre, for an encoder that does not send its own. Each is chosen separately: the encoder's `ice-description` or `ice-genre` header first, then the mount's key, then `[sources.defaults]`. An absent or empty key inherits. Text may use any language; line breaks and other control characters stop startup or reload. Relays and HLS ingest do not use these keys.
+
+```toml
+[[mounts]]
+path = "/jazz"
+secret_file = "secrets/jazz-source"
+description = "Late night jazz"
+genre = "Jazz"
+```
+
 #### `charset`
 
 > **Type** `string` · **Default** UTF-8 · **Applies** reload
@@ -3837,7 +3861,7 @@ The shared encoder credential for dynamic mounts and for configured mounts that 
 
 > **Applies** reload, from the next time an encoder connects
 
-Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. Relays and HLS ingest do not use it.
+Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. A listed mount can set its own `description` and `genre`, which replace these for that mount. Relays and HLS ingest do not use it.
 
 Each field is filled separately: an encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win, and an empty header counts as not sent. A reload does not change a connected encoder; it picks up new values when it reconnects. These fields describe the station only; they cannot change limits, security or routing.
 
@@ -6839,6 +6863,8 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # fallback_when_full = true          # at listener_limit, serve new listeners from the fallback (needs fallback)
 # listener_limit = 500               # omit: inherit limits.listeners_per_mount; 0: unlimited locally (restart)
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
+# description = "Late night jazz"    # if the encoder sends none; omit: inherit [sources.defaults]
+# genre = "Jazz"                     # as description
 # hide_listener_count = true         # keep this mount's listener count off the public status page
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
 # max_bitrate_kbps = 128             # highest source bitrate in kbit/s; omit: inherit [sources] max_bitrate_kbps; 0: unlimited

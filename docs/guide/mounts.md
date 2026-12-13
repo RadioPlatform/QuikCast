@@ -89,7 +89,17 @@ description = "Local music and talk"
 genre = "Various"
 ```
 
-These fill only what the encoder did not send, so an encoder's own values win. There are no per-mount values. See [`[sources.defaults]`](/reference/configuration#sources-defaults).
+A listed mount can have its own description and genre:
+
+```toml
+[[mounts]]
+path = "/jazz"
+secret_file = "secrets/jazz-source"
+description = "Late night jazz"
+genre = "Jazz"
+```
+
+For each value, what the encoder sends wins, then the mount's key, then `[sources.defaults]`. See [`description` and `genre`](/reference/configuration#station-details) and [`[sources.defaults]`](/reference/configuration#sources-defaults).
 
 ## Supported formats
 

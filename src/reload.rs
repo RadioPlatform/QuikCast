@@ -38,6 +38,8 @@ pub(crate) struct MountSettings {
     pub max_bitrate_kbps: Option<u32>,
     /// Custom response headers for this mount's listeners, over the global ones.
     pub headers: http::HeaderMap,
+    /// `[sources.defaults]` overlaid with this mount's own station keys.
+    pub station_defaults: http::HeaderMap,
 }
 impl Snapshot {
     /// Hand each configured mount the silence setting it was published with.
@@ -233,6 +235,7 @@ impl Snapshot {
             rules.run_tests(&access)?;
         }
         let source_credential = config.sources.credential()?.map(Arc::new);
+        let source_defaults = config.sources.defaults.headers()?;
         let settings = config
             .mounts
             .iter()
@@ -293,11 +296,15 @@ impl Snapshot {
                             &m.headers,
                             &format!("mounts[{index}].headers"),
                         )?,
+                        station_defaults: {
+                            let mut headers = source_defaults.clone();
+                            headers.extend(m.station_headers(index)?);
+                            headers
+                        },
                     },
                 ))
             })
             .collect::<Result<HashMap<_, _>, Error>>()?;
-        let source_defaults = config.sources.defaults.headers()?;
         let headers = crate::config::custom_headers(&config.headers, "headers")?;
         let hls_listener_auth = crate::listener_auth::hls_policies(config.hls.as_ref())?;
         let hls_credential = config
@@ -482,6 +489,8 @@ pub(crate) fn mount_set(
                 silence_format: _,
                 silence_file: _,
                 headers: _,
+                description: _,
+                genre: _,
             } = mount;
             let mount = live.and_then(|m| m.get(path)).cloned().unwrap_or_else(|| {
                 let mut limits = config.limits.clone();
@@ -909,8 +918,22 @@ mod tests {
         assert!(!source.generation.cancelled.is_cancelled());
         assert_eq!(source.generation.metadata.headers["icy-genre"], "Old");
         drop(source);
-        let source = crate::ingest::admit(&request, r, &r.config.load())?;
+        let mut source = crate::ingest::admit(&request, r, &r.config.load())?;
+        source.start()?;
         assert_eq!(source.generation.metadata.headers["icy-genre"], "New");
+        // A mount's own key is added, then removed, by reload alone.
+        files.write(&original.replace("path='/a'", "path='/a'\ngenre='Mount'"))?;
+        server.reload_handle().reload().await?;
+        assert!(!source.generation.cancelled.is_cancelled());
+        assert_eq!(source.generation.metadata.headers["icy-genre"], "New");
+        drop(source);
+        let source = crate::ingest::admit(&request, r, &r.config.load())?;
+        assert_eq!(source.generation.metadata.headers["icy-genre"], "Mount");
+        drop(source);
+        files.write(&original)?;
+        server.reload_handle().reload().await?;
+        let source = crate::ingest::admit(&request, r, &r.config.load())?;
+        assert_eq!(source.generation.metadata.headers["icy-genre"], "Old");
         Ok(())
     }
     #[tokio::test]

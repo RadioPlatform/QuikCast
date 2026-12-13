@@ -620,6 +620,20 @@ Keep this mount's listener count off the public status page and `/console/status
 
 The most listeners this mount allows. `0` removes the per-mount cap (the global limits still apply). A listener served through `fallback` counts against the mount that actually serves it.
 
+### `description` and `genre` {#station-details}
+
+> **Type** `string` · **Default** inherit [`[sources.defaults]`](#sources-defaults) · **Applies** reload, from the next time an encoder connects
+
+This stream's station description and genre, for an encoder that does not send its own. Each is chosen separately: the encoder's `ice-description` or `ice-genre` header first, then the mount's key, then `[sources.defaults]`. An absent or empty key inherits. Text may use any language; line breaks and other control characters stop startup or reload. Relays and HLS ingest do not use these keys.
+
+```toml
+[[mounts]]
+path = "/jazz"
+secret_file = "secrets/jazz-source"
+description = "Late night jazz"
+genre = "Jazz"
+```
+
 ### `charset`
 
 > **Type** `string` · **Default** UTF-8 · **Applies** reload
@@ -904,7 +918,7 @@ The shared encoder credential for dynamic mounts and for configured mounts that 
 
 > **Applies** reload, from the next time an encoder connects
 
-Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. Relays and HLS ingest do not use it.
+Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. A listed mount can set its own [`description` and `genre`](#station-details), which replace these for that mount. Relays and HLS ingest do not use it.
 
 Each field is filled separately: an encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win, and an empty header counts as not sent. A reload does not change a connected encoder; it picks up new values when it reconnects. These fields describe the station only; they cannot change limits, security or routing.
 

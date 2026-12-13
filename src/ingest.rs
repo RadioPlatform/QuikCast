@@ -94,8 +94,10 @@ pub(crate) fn admit(
         .and_then(crate::media::Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
     let mut metadata = SourceMetadata::from_headers(&head.headers)?;
-    // Station defaults fill only what the encoder did not send, on every mount.
-    for (name, value) in &config.source_defaults {
+    // Station defaults fill only what the encoder did not send. A listed mount's own keys
+    // are already laid over the server-wide ones.
+    let defaults = settings.map_or(&config.source_defaults, |s| &s.station_defaults);
+    for (name, value) in defaults {
         if !metadata.headers.contains_key(name) {
             metadata.headers.insert(name.clone(), value.clone());
         }
@@ -528,6 +530,41 @@ mod dynamic_tests {
                 r,
                 &c
             ),
+            Err(Error::HeadersTooLarge)
+        ));
+        Ok(())
+    }
+    #[test]
+    fn station_headers_prefer_encoder_then_mount_then_defaults() -> ResultTest {
+        let server = Server::new(toml::from_str(&format!(
+            "[sources]\nallow_dynamic_mounts=true\nsecret='{SECRET}'\n[sources.defaults]\nname='Default'\ndescription='Server'\ngenre='Various'\n[[mounts]]\npath='/own'\ndescription='Today’s café mix'\ngenre='Électro'\n[[mounts]]\npath='/half'\ngenre='Jazz'\n[[mounts]]\npath='/empty'\ndescription=''"
+        ))?)?;
+        let r = &server.runtime;
+        let c = r.config.load_full();
+        for (path, extra, description, genre) in [
+            ("/own", "", "Today’s café mix", "Électro"),
+            (
+                "/own",
+                "ice-description: Live\r\nice-genre: Talk\r\n",
+                "Live",
+                "Talk",
+            ),
+            ("/own", "ice-genre: Talk\r\n", "Today’s café mix", "Talk"),
+            ("/half", "", "Server", "Jazz"),
+            ("/empty", "", "Server", "Various"),
+            // Mount keys belong to their mount only.
+            ("/dynamic", "", "Server", "Various"),
+        ] {
+            let source = admit(&head(path, "source", SECRET, extra)?, r, &c)?;
+            let headers = &source.generation.metadata.headers;
+            assert_eq!(headers["icy-name"], "Default", "{path}");
+            assert_eq!(headers["icy-description"], description, "{path} {extra}");
+            assert_eq!(headers["icy-genre"], genre, "{path} {extra}");
+        }
+        // Encoder, mount and default values are bounded together.
+        let long = format!("ice-url: {}\r\n", "x".repeat(8180));
+        assert!(matches!(
+            admit(&head("/own", "source", SECRET, &long)?, r, &c),
             Err(Error::HeadersTooLarge)
         ));
         Ok(())

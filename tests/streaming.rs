@@ -101,6 +101,8 @@ fn config() -> Config {
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -122,6 +124,8 @@ fn config() -> Config {
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
@@ -3727,7 +3731,8 @@ async fn declared_mount_fills_station_headers_the_encoder_omits() -> TestResult 
     let mut c = config();
     c.sources.defaults.name = Some("Default Name".into());
     c.sources.defaults.description = Some("Today’s café mix".into());
-    c.sources.defaults.genre = Some("Électro".into());
+    c.sources.defaults.genre = Some("Various".into());
+    c.mounts[0].genre = Some("Électro".into());
     c.management = Some(quikcast::config::ManagementConfig {
         token: Some(MANAGEMENT_TOKEN.into()),
         token_file: None,

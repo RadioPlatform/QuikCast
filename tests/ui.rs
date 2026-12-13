@@ -48,6 +48,8 @@ fn config(ui: UiConfig) -> Config {
             silence: None,
             silence_format: None,
             silence_file: None,
+            description: None,
+            genre: None,
             intro: None,
             headers: Default::default(),
             listener_auth: Default::default(),
