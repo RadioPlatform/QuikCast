@@ -902,7 +902,11 @@ The shared encoder credential for dynamic mounts and for configured mounts that 
 
 ### `[sources.defaults]`
 
-Descriptive station metadata used when an encoder sends none. An encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win. These fields describe the station only; they cannot change limits, security or routing.
+> **Applies** reload, from the next time an encoder connects
+
+Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. Relays and HLS ingest do not use it.
+
+Each field is filled separately: an encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win, and an empty header counts as not sent. A reload does not change a connected encoder; it picks up new values when it reconnects. These fields describe the station only; they cannot change limits, security or routing.
 
 | Key | Type | Meaning |
 |---|---|---|

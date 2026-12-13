@@ -888,11 +888,20 @@ genre = "Various"
 
 Now an encoder that authenticates with that password can broadcast to any free path, for instance `/dance`. The mount exists while the source is connected and disappears once its last listener leaves. Nothing is written to your config. Mounts you list under `[[mounts]]` always take precedence.
 
-`[sources.defaults]` provides the station name, description, genre and website for any source that does not send its own.
+`[sources.defaults]` provides the station name, description, genre, website and public flag for any encoder that does not send its own, on dynamic and listed mounts alike.
 
 ### Station name and genre
 
-For listed mounts, your encoder (BUTT, Liquidsoap) sends the name, genre and song title. Quikcast passes them to players that ask for them. You do not configure these per mount in the config file.
+Your encoder (BUTT, Liquidsoap) sends the name, description, genre and song title. Quikcast passes them to listeners and players. If an encoder leaves the station details out, set them once for the whole server:
+
+```toml
+[sources.defaults]
+name = "Community Radio"
+description = "Local music and talk"
+genre = "Various"
+```
+
+These fill only what the encoder did not send, so an encoder's own values win. There are no per-mount values. See "Configuration reference".
 
 ### Supported formats
 
@@ -1526,11 +1535,28 @@ They appear in the console's Listeners total, the Listeners page, its HLS page a
 
 `GET /api/hls` on the admin address lists each directory stream, and `GET /api/hls/radio/listeners` lists its listener sessions. Fields and session rules are in the "Management API". Behind a proxy, configure `[trusted_proxies]` (see "HTTPS and proxies") so clients are identified by their real address.
 
+### MPEG-DASH
+
+Streams that use **fragmented MP4** (AAC or FLAC) are also served as MPEG-DASH, from the same segments HLS uses. There is nothing to configure or upload:
+
+```text
+http://your-server:8000/hls/radio/manifest.mpd
+```
+
+Quikcast builds the manifest from the published playlist, so it appears once you have published the master playlist and updates with every new publication. Players such as dash.js and Shaka Player can open it.
+
+- **Only fMP4 renditions are included.** MPEG-TS and packed AAC/MP3 renditions stay HLS-only. A stream with no fMP4 rendition returns `404` for the manifest.
+- **Live and ended streams.** While a rendition is live, the manifest is dynamic and slides with the window. After you end the rendition, it becomes a static manifest for the segments that remain.
+- **Discontinuities.** The manifest covers the segments after the latest discontinuity, because a change of initialization segment cannot be described inside one DASH period.
+- **Renditions with different codecs** (for example AAC and FLAC) are listed as separate adaptation sets, since players cannot switch between them.
+- **Same controls as HLS.** `cors_origin`, signed links (see "Signed, expiring links"), `[access]` rules and the `hls_*` metrics apply. For signed streams the manifest carries the link's query on every segment URL.
+- **Directory mode** serves `.mpd` files as `application/dash+xml`, next to the `.m4s` and `.mp4` files your muxer writes. A directory manifest is served as written, so it is not available on streams that use signed links.
+
 ### Supported formats
 
 AAC (LC, HE-AAC, HE-AACv2) in MPEG-TS, packed `.aac` or fragmented MP4; packed MP3; and FLAC in fragmented MP4. The exact format and `codecs` combinations are in the HLS ingest API reference (see "HLS ingest API").
 
-Not supported: Ogg or native FLAC in HLS, encryption, video, low-latency HLS and DASH.
+Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS. DASH is available for fragmented MP4 only; see MPEG-DASH.
 
 ### Good to know
 
@@ -3539,6 +3565,12 @@ The character set of title text sent to the metadata endpoint (see "Connect an e
 
 The longest a single listener may stay connected to this mount. When the time is up, Quikcast closes that connection and most players reconnect on their own. It is counted from when the listener connected, and applies to listeners who asked for this mount, including those served through its `fallback`. Disconnects are counted under the `duration_limit` reason (see "Metrics"). Use it to stop forgotten browser tabs and idle players holding connections open for days.
 
+#### `max_bitrate_kbps`
+
+> **Type** `integer` · **Default** inherits `[sources] max_bitrate_kbps` · **Range** 0–1,000,000 kbit/s · **Applies** reload
+
+The highest audio bitrate an encoder may send to this mount. `0` removes the limit for this mount, even when `[sources]` sets one, and a higher value than the global default raises it. A reload applies to encoders that connect afterwards; one already connected keeps the limit it started with until it reconnects. See limiting source bitrate.
+
 #### `intro`
 
 > **Type** `string` (file path) · **Default** none · **Applies** reload
@@ -3789,6 +3821,12 @@ Even with `allow_dynamic_mounts = false`, setting credentials here makes every `
 
 When `true`, a correctly authenticated encoder may create a new mount just by connecting to a free path. It requires the credentials below, and the retained-audio budget must have room for at least one more stream.
 
+#### `max_bitrate_kbps`
+
+> **Type** `integer` · **Default** `0` (unlimited) · **Range** 0–1,000,000 kbit/s · **Applies** reload
+
+The highest audio bitrate an encoder may send to any mount, including mounts created by dynamic sources. A mount's own `max_bitrate_kbps` replaces this value. See limiting source bitrate.
+
 #### `username` and `secret_file` / `secret`
 
 > **Type** `string` · **Default** username `"source"` · **Applies** reload
@@ -3797,7 +3835,11 @@ The shared encoder credential for dynamic mounts and for configured mounts that 
 
 #### `[sources.defaults]`
 
-Descriptive station metadata used when an encoder sends none. An encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win. These fields describe the station only; they cannot change limits, security or routing.
+> **Applies** reload, from the next time an encoder connects
+
+Station metadata for encoders that do not send their own. It applies to every mount an encoder connects to, listed under `[[mounts]]` or dynamic, with or without the other `[sources]` settings. Relays and HLS ingest do not use it.
+
+Each field is filled separately: an encoder's own `ice-name`, `ice-description`, `ice-genre`, `ice-url` and `ice-public` headers always win, and an empty header counts as not sent. A reload does not change a connected encoder; it picks up new values when it reconnects. These fields describe the station only; they cannot change limits, security or routing.
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -3806,6 +3848,15 @@ Descriptive station metadata used when an encoder sends none. An encoder's own `
 | `genre` | string | The genre. |
 | `url` | string | The station's website. |
 | `public` | boolean | Whether the stream may be listed publicly. |
+
+#### Limiting source bitrate
+
+`max_bitrate_kbps` protects the outbound bandwidth you sized with `listeners × bitrate`. It is checked twice:
+
+1. **When the encoder connects.** If it declares a bitrate (`Ice-Audio-Info: bitrate=…` or `icy-br`) above the limit, it is refused with `403 Forbidden` and never claims the mount.
+2. **While it streams.** Quikcast measures the bytes the encoder actually sends, so the limit holds even when the encoder declares nothing or understates it. The average over each 10 seconds may exceed the limit by up to 15%, and a short burst up to twice that window's allowance (an encoder flushing its buffer on connect) is tolerated. An encoder beyond that is disconnected and counted under the `bitrate_limit` reason (see "Metrics"). The mount's fallback or silence then takes over as for any lost source.
+
+The limit applies to encoder connections (`PUT` and `SOURCE`). It does not apply to relays or HLS ingest. The measured rate is the raw audio stream rate, so set the limit at the bitrate you intend (for example `128`) and let the headroom absorb variation.
 
 ### `[[relays]]`
 
@@ -6176,6 +6227,7 @@ Hits for each rule and the state of each list are at `GET /api/rules` (see "Mana
 | `internal_fault` | An internal error. Please report it. |
 | `administrative_disconnect` | An operator disconnected it through the API or console. |
 | `duration_limit` | The listener reached the mount's `max_listener_duration`. |
+| `bitrate_limit` | The encoder sent audio faster than the mount's `max_bitrate_kbps`. |
 
 ### What is not measured
 
@@ -6789,6 +6841,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # charset = "ISO-8859-1"             # charset of metadata updates for this mount (default UTF-8)
 # hide_listener_count = true         # keep this mount's listener count off the public status page
 # max_listener_duration = 14400      # seconds a listener may stay connected; 0/omit: unlimited
+# max_bitrate_kbps = 128             # highest source bitrate in kbit/s; omit: inherit [sources] max_bitrate_kbps; 0: unlimited
 # intro = "audio/station-id.mp3"     # MP3/AAC clip played to each new listener (same format as the stream)
 
 # Listener authentication for this mount: signed, expiring URLs.
@@ -6847,6 +6900,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ---------------------------------------------------------------------------
 # [sources]
 # allow_dynamic_mounts = false       # true requires the credentials below
+# max_bitrate_kbps = 0               # highest source bitrate in kbit/s for every mount; 0: unlimited (reload)
 # username = "source"
 # secret_file = "secrets/dynamic-source" # or secret = "..."
 # [sources.defaults]                 # station metadata for sources that send none

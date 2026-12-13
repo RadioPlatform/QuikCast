@@ -356,6 +356,31 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn station_status_keeps_utf8_values() -> Result<(), Error> {
+        let mut source = HeaderMap::new();
+        for (name, value) in [
+            ("ice-name", "Radio Ünïcode"),
+            ("ice-description", "Today’s café mix"),
+            ("ice-genre", "Électro"),
+        ] {
+            source.insert(
+                name,
+                HeaderValue::from_str(value).map_err(|_| Error::MalformedRequest)?,
+            );
+        }
+        // Bytes that are not UTF-8 stay out of status output.
+        source.insert(
+            "ice-url",
+            HeaderValue::from_bytes(b"caf\xe9").map_err(|_| Error::MalformedRequest)?,
+        );
+        let station = SourceMetadata::from_headers(&source)?.station();
+        assert_eq!(station.name.as_deref(), Some("Radio Ünïcode"));
+        assert_eq!(station.description.as_deref(), Some("Today’s café mix"));
+        assert_eq!(station.genre.as_deref(), Some("Électro"));
+        assert_eq!(station.url, None);
+        Ok(())
+    }
+    #[test]
     fn form_queries_preserve_values_and_enforce_decoded_key_and_size_bounds() -> Result<(), Error> {
         assert!(form_query("", 4)?.is_empty());
         assert_eq!(
@@ -468,10 +493,11 @@ pub(crate) struct StationMetadata {
 }
 impl SourceMetadata {
     pub(crate) fn station(&self) -> StationMetadata {
+        // `HeaderValue::to_str` accepts visible ASCII only; station text is often not.
         let text = |key: &str| {
             self.headers
                 .get(key)
-                .and_then(|v| v.to_str().ok())
+                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
                 .map(str::to_owned)
         };
         let declared = |key: &str| {

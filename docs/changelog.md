@@ -2,8 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
+## 0.4.2 (2026-12-13)
 
+- **Station defaults apply to listed mounts.** `[sources.defaults]` was used only for dynamic mounts. It now also fills in the name, description, genre, website and public flag for encoders on `[[mounts]]` that do not send them. An encoder's own values still win. If you set these for dynamic mounts, listed mounts now show them too. See [`[sources.defaults]`](/reference/configuration#sources-defaults).
+- **Non-ASCII station details show in status.** A name, description or genre with accents or curly quotes reached listeners but was missing from the management API and status pages.
 - **MPEG-DASH for fragmented MP4 audio.** Streams with an fMP4 rendition (AAC or FLAC) are also served as DASH at `/hls/NAME/manifest.mpd`, built from the same segments HLS uses, so there is nothing new to configure or upload. The manifest is live while the stream runs and static once it ends. Signed links, `cors_origin`, `[access]` rules and the `hls_*` metrics apply as they do for HLS. In directory mode, `.mpd` files are now served as `application/dash+xml`. See [MPEG-DASH](/guide/hls#mpeg-dash).
 
 ## 0.4.1 (2026-12-10)

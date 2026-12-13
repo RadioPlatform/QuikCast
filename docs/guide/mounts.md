@@ -76,11 +76,20 @@ genre = "Various"
 
 Now an encoder that authenticates with that password can broadcast to any free path, for instance `/dance`. The mount exists while the source is connected and disappears once its last listener leaves. Nothing is written to your config. Mounts you list under `[[mounts]]` always take precedence.
 
-`[sources.defaults]` provides the station name, description, genre and website for any source that does not send its own.
+`[sources.defaults]` provides the station name, description, genre, website and public flag for any encoder that does not send its own, on dynamic and listed mounts alike.
 
 ## Station name and genre
 
-For listed mounts, your encoder (BUTT, Liquidsoap) sends the name, genre and song title. Quikcast passes them to players that ask for them. You do not configure these per mount in the config file.
+Your encoder (BUTT, Liquidsoap) sends the name, description, genre and song title. Quikcast passes them to listeners and players. If an encoder leaves the station details out, set them once for the whole server:
+
+```toml
+[sources.defaults]
+name = "Community Radio"
+description = "Local music and talk"
+genre = "Various"
+```
+
+These fill only what the encoder did not send, so an encoder's own values win. There are no per-mount values. See [`[sources.defaults]`](/reference/configuration#sources-defaults).
 
 ## Supported formats
 

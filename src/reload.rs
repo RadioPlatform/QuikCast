@@ -889,6 +889,31 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn reloaded_source_defaults_reach_declared_mounts_on_reconnect() -> Result<(), Error> {
+        let files = Files::new()?;
+        let original = text("[sources.defaults]\ngenre='Old'");
+        files.write(&original)?;
+        let server = Server::from_path(&files.path())?;
+        let r = &server.runtime;
+        let request = crate::protocol::parse(
+            format!(
+                "PUT /a HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mpeg\r\nAuthorization: Basic {}\r\n\r\n",
+                STANDARD.encode(format!("source:{SECRET}"))
+            )
+            .as_bytes(),
+        )?;
+        let mut source = crate::ingest::admit(&request, r, &r.config.load())?;
+        source.start()?;
+        files.write(&original.replace("genre='Old'", "genre='New'"))?;
+        server.reload_handle().reload().await?;
+        assert!(!source.generation.cancelled.is_cancelled());
+        assert_eq!(source.generation.metadata.headers["icy-genre"], "Old");
+        drop(source);
+        let source = crate::ingest::admit(&request, r, &r.config.load())?;
+        assert_eq!(source.generation.metadata.headers["icy-genre"], "New");
+        Ok(())
+    }
+    #[tokio::test]
     async fn failure_keeps_identical_snapshot_and_media_generation() -> Result<(), Error> {
         let files = Files::new()?;
         let original = text("");

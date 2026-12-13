@@ -94,21 +94,20 @@ pub(crate) fn admit(
         .and_then(crate::media::Media::parse)
         .ok_or(Error::UnsupportedMedia)?;
     let mut metadata = SourceMetadata::from_headers(&head.headers)?;
-    if settings.is_none() {
-        for (name, value) in &config.source_defaults {
-            if !metadata.headers.contains_key(name) {
-                metadata.headers.insert(name.clone(), value.clone());
-            }
+    // Station defaults fill only what the encoder did not send, on every mount.
+    for (name, value) in &config.source_defaults {
+        if !metadata.headers.contains_key(name) {
+            metadata.headers.insert(name.clone(), value.clone());
         }
-        if metadata
-            .headers
-            .values()
-            .map(|v| v.as_bytes().len())
-            .sum::<usize>()
-            > 8202
-        {
-            return Err(Error::HeadersTooLarge);
-        }
+    }
+    if metadata
+        .headers
+        .values()
+        .map(|v| v.as_bytes().len())
+        .sum::<usize>()
+        > 8202
+    {
+        return Err(Error::HeadersTooLarge);
     }
     if let Some(cap) = bitrate_cap(config, &head.path)
         && metadata
@@ -421,6 +420,7 @@ mod dynamic_tests {
             r,
             &c,
         )?;
+        assert_eq!(explicit.generation.metadata.headers["icy-genre"], "Genre");
         assert!(
             !r.mount("/static")?
                 .ok_or(Error::NotFound)?
@@ -428,7 +428,8 @@ mod dynamic_tests {
                 .dynamic
         );
         let inherited = admit(&head("/inherited", "global", SECRET, "")?, r, &c)?;
-        assert!(inherited.generation.metadata.headers.is_empty());
+        assert_eq!(inherited.generation.metadata.headers["icy-name"], "Default");
+        drop((explicit, inherited));
         for path in [
             "/",
             "/api",
@@ -502,7 +503,33 @@ mod dynamic_tests {
             );
         }
         assert!(r.dynamic_mounts.all()?.is_empty());
-        drop((explicit, inherited));
+        // A declared mount fills the same gaps, and only the gaps.
+        let source = admit(
+            &head(
+                "/static",
+                "local",
+                "local-secret-0123456789",
+                "ice-description: Own\r\nice-genre:  \r\n",
+            )?,
+            r,
+            &c,
+        )?;
+        let headers = &source.generation.metadata.headers;
+        assert_eq!(headers["icy-description"], "Own");
+        assert_eq!(headers["icy-genre"], "Genre");
+        assert_eq!(headers["icy-url"], "https://example.com");
+        assert_eq!(headers["icy-pub"], "1");
+        drop(source);
+        // Encoder values and defaults are bounded together.
+        let long = format!("ice-url: {}\r\n", "x".repeat(8180));
+        assert!(matches!(
+            admit(
+                &head("/static", "local", "local-secret-0123456789", &long)?,
+                r,
+                &c
+            ),
+            Err(Error::HeadersTooLarge)
+        ));
         Ok(())
     }
     #[test]

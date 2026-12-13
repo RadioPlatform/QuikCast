@@ -3722,6 +3722,56 @@ async fn public_requested_mount_owns_auth_and_acl_remains_authoritative() -> Tes
     server.stop().await
 }
 
+#[tokio::test]
+async fn declared_mount_fills_station_headers_the_encoder_omits() -> TestResult {
+    let mut c = config();
+    c.sources.defaults.name = Some("Default Name".into());
+    c.sources.defaults.description = Some("Today’s café mix".into());
+    c.sources.defaults.genre = Some("Électro".into());
+    c.management = Some(quikcast::config::ManagementConfig {
+        token: Some(MANAGEMENT_TOKEN.into()),
+        token_file: None,
+        ..Default::default()
+    });
+    let server = TestServer::start(c).await?;
+    for (extra, description, genre) in [
+        ("", "Today’s café mix", "Électro"),
+        (
+            "Ice-Description: Encoder’s own\r\nIce-Genre: Jazz\r\n",
+            "Encoder’s own",
+            "Jazz",
+        ),
+    ] {
+        let mut encoder = TcpStream::connect(server.address).await?;
+        encoder
+            .write_all(source_head("PUT", "HTTP/1.1", extra).as_bytes())
+            .await?;
+        assert!(head(&mut encoder).await?.starts_with(b"HTTP/1.0 200 OK"));
+        until(|| metric(&server.metrics, "active_sources") == 1).await?;
+        let mut listener = TcpStream::connect(server.address).await?;
+        listener
+            .write_all(b"GET /station.mp3 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await?;
+        let response = String::from_utf8(head(&mut listener).await?)?;
+        for line in [
+            "icy-name: Test Station".to_owned(),
+            format!("icy-description: {description}"),
+            format!("icy-genre: {genre}"),
+        ] {
+            assert!(response.contains(&line), "{line} missing from {response}");
+        }
+        let (_, info) = management(&server, "GET", "/api/mounts/station.mp3").await?;
+        assert_eq!(
+            info["source"]["source_metadata"]["description"],
+            description
+        );
+        assert_eq!(info["source"]["source_metadata"]["genre"], genre);
+        drop((encoder, listener));
+        until(|| metric(&server.metrics, "active_sources") == 0).await?;
+    }
+    server.stop().await
+}
+
 fn dynamic_config() -> Config {
     let mut c = config();
     c.sources.allow_dynamic_mounts = true;
