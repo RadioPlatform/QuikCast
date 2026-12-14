@@ -17,5 +17,4 @@ secret_file = "secrets/radio-source"
 
 # Everything else is optional and off until you add it: HTTPS, fallback streams,
 # relays, access limits, the operator console, the management API and HLS.
-# Every option, commented and ready to copy: config/quikcast.reference.toml in the
-# repository, or https://quikcastdocs.streamafrica.net/reference/configuration
+# Every option is described at https://quikcastdocs.streamafrica.net/reference/configuration

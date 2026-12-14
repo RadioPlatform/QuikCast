@@ -9,8 +9,6 @@ Either way you end up with a running server. Then [connect an encoder](/guide/co
 
 ## Requirements
 
-Quikcast is one program with no database and no other runtime.
-
 **Supported systems for the install script.** Linux on x86_64 or arm64 with glibc 2.35 or newer. Docker has no such limit.
 
 <div class="distros">
@@ -22,7 +20,7 @@ Other distributions with glibc 2.35 or newer also work. Alpine (musl) is not sup
 
 **Minimum resources.**
 
-- **1 vCPU and 512 MB of RAM.** Audio is passed through, not re-encoded. One mount with 1,000 listeners used about a third of a core and 65 MB in testing.
+- **1 vCPU and 512 MB of RAM.** Audio is passed through, not re-encoded. As a guide, one stream with 1,000 listeners uses about a third of a core and 65 MB.
 - **50 MB of disk.** The program is about 15 MB.
 - **Bandwidth is the real limit.** Each listener downloads the stream's bitrate, so 1,000 listeners on a 128 kbps stream need about 128 Mbps of upload.
 
@@ -37,7 +35,7 @@ curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh
 quikcast --version
 ```
 
-The script checks that your system is supported, verifies the download against its published SHA-256 checksum, and refuses to install if it does not match. Run it again at any time to update.
+Run it again at any time to update.
 
 To also run Quikcast as a background service that starts on boot, add `--service`:
 
@@ -45,7 +43,7 @@ To also run Quikcast as a background service that starts on boot, add `--service
 curl -fsSL https://rpstatic.streamafrica.net/quikcast/install.sh | sh -s -- --service
 ```
 
-On a first install from a terminal, the script offers to run `qc setup`, a guided setup that asks who should reach your stream and sets up HTTPS if you want it. Scripts and CI never get a prompt.
+On a first install from a terminal, the script offers to run `qc setup`, a guided setup that asks who should reach your stream and sets up HTTPS if you want it.
 
 That creates a `quikcast` system user, a starter configuration in `/etc/quikcast/quikcast.toml` with the [operator console](/guide/operator-console) already on, generated passwords for encoders and for the console in `/etc/quikcast/secrets/`, and a systemd service, then starts it. Show the passwords with `qc password`. An existing configuration is never overwritten. The server listens on `127.0.0.1:8000` until you change `listen`.
 
@@ -105,11 +103,11 @@ If you installed with `--service`, a station is already running with a starter m
 
 ## Docker
 
-Quikcast is published as a ready-made image for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`. It is the same program as the script installs, running as a non-root user, with nothing else to install. You need Docker (or Docker Desktop). To deploy on Dokploy instead, see [Deploy on Dokploy](/guide/dokploy).
+Quikcast is published as a ready-made image for x86_64 and arm64 at `ghcr.io/radioplatform/quikcast`. It runs as a non-root user. You need Docker (or Docker Desktop). To deploy on Dokploy instead, see [Deploy on Dokploy](/guide/dokploy).
 
 ### Docker quick start
 
-Docker Compose is the easiest way to run Quikcast: the settings live in a file you can keep, and updating is one command. Everything below shows Compose first and plain `docker run` beside it.
+Docker Compose is the easiest way to run Quikcast: the settings live in a file you can keep, and updating is one command.
 
 **1. Make a folder and a password.** Your encoder needs a password to broadcast. It lives in a file, never in the config.
 
@@ -253,13 +251,13 @@ Every option is in the [configuration reference](/reference/configuration), and 
 
 | Tag | What it is | Use it for |
 | --- | --- | --- |
-| `0.3.5` | Exactly that release, forever. | Production. |
-| `0.3` | The newest patch release of 0.3. | Production, if you want fixes automatically. |
+| `0.4.2` | Exactly that release, forever. | Production. |
+| `0.4` | The newest patch release of 0.4. | Production, if you want fixes automatically. |
 | `latest` | The newest stable release. | Trying it out. |
 
-Pre-releases (such as `0.4.0-rc.1`) only get their exact tag, never `latest` or `0.3`. For the strictest pinning, use a digest: `ghcr.io/radioplatform/quikcast@sha256:...` (shown on the package page).
+Pre-releases (such as `0.4.0-rc.1`) only get their exact tag, never `latest` or `0.4`. For the strictest pinning, use a digest: `ghcr.io/radioplatform/quikcast@sha256:...` (shown on the package page).
 
-To update, pull the new image and recreate the container. Listeners reconnect after a short gap, so do it at a quiet time. If you use a fixed tag such as `0.3.5`, change it in your file first.
+To update, pull the new image and recreate the container. Listeners reconnect after a short gap, so do it at a quiet time. If you use a fixed tag such as `0.4.2`, change it in your file first.
 
 ::: code-group
 
@@ -269,7 +267,7 @@ docker compose up -d
 ```
 
 ```sh [docker run]
-docker pull ghcr.io/radioplatform/quikcast:0.3
+docker pull ghcr.io/radioplatform/quikcast:0.4
 docker rm -f quikcast
 # ...then your original docker run command again
 ```
@@ -334,14 +332,6 @@ Then the scrape target is `127.0.0.1:9090`, exactly as in the monitoring guide.
 
 Every connected listener uses one file descriptor, and Docker's default limit is often 1,024, which caps a station at about 1,000 listeners. That is why the examples above set `--ulimit nofile=65536:65536`. Keep it above [`limits.max_connections`](/reference/limits) (12,000 by default, which needs about 12,200). At startup Quikcast logs `open-file limit` with the result. If the limit is too low it reduces how many listeners it admits rather than failing mid-stream.
 
-### Verify
-
-Each image includes BuildKit provenance and an SBOM, and is scanned for fixable vulnerabilities before it is published. See them with:
-
-```sh
-docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5
-```
-
 ### Docker troubleshooting
 
 | What you see | Cause and fix |
@@ -353,7 +343,7 @@ docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5
 | Startup fails with `admin_listen` not loopback | Use `admin_listen = "127.0.0.1:9090"`, or turn on [remote management](/reference/configuration#remote-management). |
 | The station stops accepting around 1,000 listeners | Raise the file limit: `--ulimit nofile=65536:65536`. |
 | Every listener shows the same address | Add your proxy's network to `[trusted_proxies]`. |
-| `manifest unknown` or `denied` when pulling | The tag does not exist (check spelling and the [package page](https://github.com/orgs/RadioPlatform/packages)), or the package is not public yet. |
+| `manifest unknown` or `denied` when pulling | The tag does not exist. Check the spelling and the [package page](https://github.com/orgs/RadioPlatform/packages). |
 | `exec format error` | The image does not match your CPU. Both x86_64 and arm64 are published; check that your Docker is not forcing `--platform` to the other one. |
 
 For problems that are not about Docker, see [Troubleshooting](/guide/troubleshooting).

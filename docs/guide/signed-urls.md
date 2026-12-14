@@ -138,7 +138,7 @@ curl -X POST -H "Authorization: Bearer $QUIKCAST_TOKEN" \
   "$QUIKCAST_ADMIN_URL/api/revocations?sig=VFu-3J9JLyvyAbZwMz_upmhVy0BouocqUWFd4ADtedY&expires=1791504000"
 ```
 
-The link then gets the same `403` as any bad link, on the stream, its playlists and HLS. The entry removes itself when the link would have expired anyway. Revocations are kept in memory, so they reset on restart (a link's life is short, but re-apply them after a restart if one matters) and they do not reach other nodes. A listener already playing is not cut off; use [a ban with `kick`](/reference/management-api#post-api-bans-ip-address-or-cidr-ttl-seconds-n-reason-text-kick-true-false) to end the session.
+The link then gets the same `403` as any bad link, on the stream, its playlists and HLS. The entry removes itself when the link would have expired anyway. Revocations are kept in memory, so they reset on restart (a link's life is short, but re-apply them after a restart if one matters) and they do not reach your other servers. A listener already playing is not cut off; use [a ban with `kick`](/reference/management-api#post-api-bans-ip-address-or-cidr-ttl-seconds-n-reason-text-kick-true-false) to end the session.
 
 ## Bind links to an IP address
 

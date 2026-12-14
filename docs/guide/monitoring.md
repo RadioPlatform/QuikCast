@@ -112,7 +112,7 @@ log_filter = "quikcast=debug"   # also shows each listener and the reason for ea
 or temporarily with the `QUIKCAST_LOG` environment variable.
 
 ::: warning Where logs go matters
-Logs are written through a fast, non-blocking buffer. Standard output must be a **terminal, a pipe, or the systemd journal**, something that is actively read. Redirecting straight to a regular file (`> quikcast.log`) is refused at startup. Under systemd or Docker this is automatic. From a shell, pipe through `tee`: `quikcast --config q.toml | tee quikcast.log`.
+Standard output must be a **terminal, a pipe, or the systemd journal**, something that is actively read. Redirecting straight to a regular file (`> quikcast.log`) is refused at startup. Under systemd or Docker this is automatic. From a shell, pipe through `tee`: `quikcast --config q.toml | tee quikcast.log`.
 
 If the reader stops, Quikcast drops log lines rather than freezing your stream, and counts them in `logging_dropped_total`.
 :::

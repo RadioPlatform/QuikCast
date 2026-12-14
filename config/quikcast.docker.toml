@@ -5,16 +5,16 @@
 #
 # DOKPLOY NOTES
 # - listen MUST be 0.0.0.0:8000 in the container, otherwise the port mapping
-#   has nothing to forward to. The repo example defaults to 127.0.0.1, which
+#   has nothing to forward to. The default is 127.0.0.1, which
 #   only works for bare-metal local runs.
 # - Keep admin_listen on 127.0.0.1:9090 unless something outside the container
 #   needs it, and do not publish 9090 in Dokploy. /health/live, /health/ready and
-#   /metrics only exist on that listener, and the Dockerfile HEALTHCHECK probes it
+#   /metrics only exist on that listener, and the image's health check uses it
 #   from inside the container.
 # - Remote management: set admin_listen = "0.0.0.0:9090" and
 #   [management] allow_remote = true with a token of at least 32 bytes. Health and
 #   metrics stay unauthenticated there. If you set allowed_ips, include 127.0.0.1,
-#   and leave management.tls off, or the HEALTHCHECK fails.
+#   and leave management.tls off, or the health check fails.
 # - Behind Dokploy/Traefik, set trusted_proxies if you need real client IPs:
 #     [trusted_proxies]
 #     ips = ["10.0.0.0/8"]   # adjust to your Dokploy network

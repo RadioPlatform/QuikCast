@@ -6,7 +6,7 @@ All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls
 
 ## Conventions
 
-- **Names.** A stream or rendition name is 1–64 letters, digits, `_` or `-`. Names are never used as file paths.
+- **Names.** A stream or rendition name is 1–64 letters, digits, `_` or `-`.
 - **Generations.** Creating a stream or rendition returns a *generation*, as a JSON **string**. Send it back, unchanged, in `X-HLS-Generation` (stream) and `X-HLS-Rendition-Generation` (rendition) on later calls. A stale generation is rejected, which stops an old producer from damaging its replacement.
 - **Revisions.** Every publication has a revision starting at `0`. You send the revision you expect; a mismatch is rejected.
 - **Numbers.** Sequence numbers and IDs are plain unsigned decimals: no sign, no leading zeros (except `0`).

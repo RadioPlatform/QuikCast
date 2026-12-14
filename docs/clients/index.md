@@ -36,4 +36,4 @@ More languages may follow. Until then, any language can call the [management API
 
 ## Versions
 
-A client is released separately from the server and reads only the fields it knows, so an older client keeps working against a newer server. A new server feature may need a newer client. Each library's changelog says which server version it was checked against.
+An older client keeps working with a newer server. To use a new server feature, you may need a newer client. Each library's changelog says which server version it was checked against.

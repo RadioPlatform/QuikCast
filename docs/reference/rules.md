@@ -186,7 +186,7 @@ hoarder:    deny when ip.listeners >= 2
 home_first: deny when mount.listeners > 800 && country !in home
 ```
 
-`ip.rate` and `ip.listeners` are listener values, so they are not available in `source { }`. Counting only happens when a rule uses them: a file without `ip.rate` keeps no rate counters. The counters hold up to 100,000 addresses; when full, a new address counts as `1` rather than being refused.
+`ip.rate` and `ip.listeners` are listener values, so they are not available in `source { }`. The counters hold up to 100,000 addresses; when full, a new address counts as `1` rather than being refused.
 
 ### Time and day
 
@@ -402,4 +402,4 @@ security.qc:3:26: country is compared with a string; write a country code such a
 
 ## Performance
 
-The file is compiled once when it loads. Checking a visitor walks the compiled rules without allocating memory, and stops at the first decision. A 20-rule file takes about half a microsecond. Counters such as `ip.rate` and `ip.listeners` are only kept when a rule uses them. An IP lookup in a list of any size takes about 50 ns, and ASN and country lists are looked up the same way. Text lists are compared entry by entry, so keep them to a few thousand lines. Without `rules_file`, none of this runs.
+Rules add very little delay, even with large IP, ASN and country lists. Text lists are checked one entry at a time, so keep them to a few thousand lines.

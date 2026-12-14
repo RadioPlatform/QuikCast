@@ -152,7 +152,7 @@ How it works:
 | Encrypted segments (`EXT-X-KEY`), byte ranges, FLAC or ALAC in MP4, video-only variants | No |
 
 ::: warning Expect some delay
-HLS is built from segments, so a relayed HLS stream plays roughly **10 to 30 seconds behind** the source, depending on how long each segment is. That is a property of HLS, not of Quikcast.
+HLS is built from segments, so a relayed HLS stream plays roughly **10 to 30 seconds behind** the source, depending on how long each segment is.
 :::
 
 Good to know:

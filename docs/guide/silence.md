@@ -74,10 +74,10 @@ A mount's [`fallback`](/guide/fallback) comes first. Silence is the last resort,
 
 ## Limits
 
-- **MP3 and AAC (ADTS) only.** Ogg and FLAC mounts, and `audio/aacp` streams, keep today's behaviour: listeners are disconnected when the encoder drops. Quikcast cannot make a valid Ogg or FLAC stream out of nothing.
+- **MP3 and AAC (ADTS) only.** Ogg and FLAC mounts, and `audio/aacp` streams, do not support silence: listeners are disconnected when the encoder drops. Quikcast cannot make a valid Ogg or FLAC stream out of nothing.
 - **Configured mounts only.** Mounts an encoder creates on connection (see `allow_dynamic_mounts`) have no settings to carry it.
 - **Same format.** A listener who heard MP3 silence cannot move to an AAC encoder, since that is a different stream type. Quikcast disconnects them after ten seconds so that they reconnect to the live stream.
-- **Cost.** Silence is generated only while a mount has no source *and* at least one listener, and stops five seconds after the last listener leaves. It uses 64 kbit/s and no more memory than 32 KiB per mount.
+- **Cost.** Silence is generated only while a mount has no source *and* at least one listener, and stops five seconds after the last listener leaves. It uses 64 kbit/s.
 
 ::: tip Silence does not replace a longer source timeout
 If your encoder stalls for a few seconds, [`limits.source_timeout_ms`](/reference/configuration#source-timeout-ms) decides when Quikcast gives up on it. Until then listeners hear nothing, because the stream just stops. Silence starts once the source is closed.

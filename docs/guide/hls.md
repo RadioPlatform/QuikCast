@@ -121,7 +121,7 @@ What is served:
 
 - Only regular files with an HLS extension: `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3`. Everything else is a `404`, including `.state_*.json` files and any other file or directory whose name starts with a dot.
 - Paths that try to leave the stream (`..`, encoded slashes) are refused. A symlink is followed only if it stays inside the same stream directory, and a stream directory that links outside the root is not served.
-- Playlists are read fresh on every request with `Cache-Control: no-cache`. Writing a temporary file and renaming it is safe: a request sees the old file or the new one, never a mix. A file rewritten in place while read is retried, and an empty playlist counts as missing.
+- Playlists are read fresh on every request with `Cache-Control: no-cache`. To update a playlist safely, write a temporary file and rename it over the old one. An empty playlist counts as missing.
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
 
@@ -148,4 +148,4 @@ Not supported: Ogg or native FLAC in HLS, encryption, video and low-latency HLS.
 - **Ingested HLS lives in memory.** (Directory HLS stays on disk.) Restarting Quikcast clears all HLS content. Your producer must register and upload again.
 - **Public URLs are generated for you.** Players only need the master playlist address. Everything else comes from it.
 - **Protect a stream** with [signed links](/guide/signed-urls#hls-streams) if it should not be public.
-- **Caching is already tuned.** Playlists are `no-cache`; ingested segments are immutable and cached for a year, which is what CDNs want.
+- **Caching is already tuned.** Playlists are `no-cache`; ingested segments are cached for a year, so a CDN in front works without extra settings.

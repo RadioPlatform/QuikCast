@@ -4,7 +4,7 @@ Every setting Quikcast accepts, in the order you will meet them in a real file. 
 
 Prefer a form to a text editor? The [config generator](/reference/config-generator) builds a file for the common setups.
 
-New to Quikcast? Start with the [quickstart](/guide/quickstart) for a working local setup, then come back here when you need to know exactly what a line does. A copy-ready file with every option commented lives at `config/quikcast.reference.toml` in the repository; `config/quikcast.example.toml` is the short starting point.
+New to Quikcast? Start with the [quickstart](/guide/quickstart) for a working local setup, then come back here when you need to know exactly what a line does.
 
 ## How to read this page
 
@@ -75,8 +75,6 @@ The default only accepts connections from the same machine, which is right for l
 listen = "0.0.0.0:8000"
 ```
 
-Use port `0` only in automated tests; the operating system then picks a free port.
-
 ### `admin_listen`
 
 > **Type** `string` (`host:port`) · **Default** `"127.0.0.1:9090"` · **Applies** restart
@@ -89,9 +87,9 @@ This address **must be a loopback address** (`127.0.0.1` or `::1`) unless you op
 
 > **Type** `string` · **Default** `"quikcast=info"` · **Applies** restart
 
-A [tracing filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) that decides how much is logged. Examples: `"quikcast=debug"` for connection-level detail, `"quikcast=warn"` for problems only.
+How much is logged. Examples: `"quikcast=debug"` for connection-level detail, `"quikcast=warn"` for problems only.
 
-The `QUIKCAST_LOG` environment variable overrides this value when set. Logs go to standard output through a bounded, non-blocking writer, so the output must be a terminal or a pipe that something is reading. Redirecting straight to a regular file is rejected. Logging currently requires a Unix system.
+The `QUIKCAST_LOG` environment variable overrides this value when set. Logs go to standard output, which must be a terminal or a pipe that something is reading. Redirecting straight to a regular file is rejected.
 
 ## `[tls]`
 
@@ -260,8 +258,8 @@ tls = true                               # needs [tls]
 
 What Quikcast enforces once `allow_remote = true`:
 
-- A token of at least 32 bytes, compared in constant time (padded fixed-size comparison). There are no accounts and no lockout of the token itself.
-- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. The table holds 4096 clients; if it is full of active entries, new clients are not tracked. A successful call clears the client's counter. Addresses in [`throttle_exempt_ips`](#throttle-exempt-ips) are not limited. Without `allow_remote`, the management API is not throttled; the [Icecast-compatible admin API](#icecast-admin) always is.
+- A token of at least 32 bytes. There are no accounts, and failed attempts never lock the token itself.
+- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. A successful call clears the client's counter. Addresses in [`throttle_exempt_ips`](#throttle-exempt-ips) are not limited. Without `allow_remote`, the management API is not throttled; the [Icecast-compatible admin API](#icecast-admin) always is.
 - Optional peer allow-list (`allowed_ips`), throttling exemptions (`throttle_exempt_ips`) and optional TLS (`tls`).
 - A startup warning in the log that the API is reachable beyond loopback.
 
@@ -269,7 +267,7 @@ What it does not do:
 
 - **Without `tls = true` the bearer token and all responses travel in clear text.** Put the port behind a TLS-terminating proxy, a VPN or a private network, and firewall it to the management client.
 - `/health/live`, `/health/ready` and `/metrics` share this listener and stay unauthenticated, so they are reachable too, and so are the HLS ingest routes (`/internal/...`, protected by the HLS producer credential). Use `allowed_ips` or a firewall to keep them private.
-- Throttling is per client IP behind your firewall's view; a distributed attacker is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
+- Throttling is per client address, so an attacker using many addresses is not stopped, and an attacker who can spoof a trusted client address can lock that address out. A token is only as strong as its entropy.
 - The token grants every management action (drain, disconnect, source control). There are no read-only tokens.
 
 In a container, the Quikcast image checks its own health at `http://127.0.0.1:9090/health/live`. Keep `admin_listen` on port `9090` (`"0.0.0.0:9090"`), include `127.0.0.1` in `allowed_ips` if you set it, and leave `tls` off. Otherwise Docker reports the container as unhealthy.
@@ -314,7 +312,7 @@ The password written directly in the config. Prefer `password_file`.
 
 ## `[ui]`
 
-The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. It is compiled into the binary, so there is nothing else to install. It is off by default.
+The embedded operator console, served at `/console` on **both** listeners, and an optional public status page at `/`. The table can also be written as `[console]`; use one spelling per file. There is nothing else to install. It is off by default.
 
 ```toml
 [ui]
@@ -338,7 +336,7 @@ When `false`, every `/console` and `/ui` URL, the status page at `/` and the ass
 
 > **Type** `string` · **Default** `"private"` · **Values** `"private"`, `"public"`, `"both"` · **Applies** reload
 
-`"private"` shows a login form and, after sign-in, the full console at `/console`. `"public"` shows only a small sanitized status page at `/` and offers no login or controls. `"both"` runs the two at once: the status page at `/` and the console at `/console`, which still needs its sign-in. `/console/status` is readable without signing in in **every** mode where the UI is enabled. The console used to live at `/ui`; requests to `/ui` and below redirect to `/console`.
+`"private"` shows a login form and, after sign-in, the full console at `/console`. `"public"` shows only a small status page at `/` and offers no login or controls. `"both"` runs the two at once: the status page at `/` and the console at `/console`, which still needs its sign-in. `/console/status` is readable without signing in in **every** mode where the UI is enabled. The console used to live at `/ui`; requests to `/ui` and below redirect to `/console`.
 
 ### `username`
 
@@ -561,7 +559,7 @@ Only one encoder can own a mount at a time. A second one is refused with `409 So
 
 The URL path listeners use. It must start with `/`, be at most 2,048 bytes, and use only ASCII letters, digits and `/ . _ - ~`. Names are case-sensitive, and nested names such as `/stations/jazz` are fine.
 
-Not allowed: `/` alone, a trailing `/`, `//`, `.` or `..` parts, spaces, Unicode, or any path under the reserved roots `/api`, `/admin`, `/internal`, `/health`, `/metrics` and `/hls`.
+Not allowed: `/` alone, a trailing `/`, `//`, `.` or `..` parts, spaces, Unicode, or any path under the reserved roots `/api`, `/admin`, `/internal`, `/health`, `/metrics`, `/hls`, `/ui` and `/console`.
 
 The extension does not choose the codec. `/radio.mp3` can carry any supported format; the encoder's content type decides.
 
@@ -1158,7 +1156,7 @@ This replica's own public address, such as `https://eu.example.com`, with no pat
 
 ## `[hls]`
 
-A separate subsystem that serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
+Serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
 Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. See [What can be reloaded](#what-can-be-reloaded) for what applies on reload.
 
@@ -1297,4 +1295,4 @@ kill -HUP "$(pidof quikcast)"
 | Adding or removing the `[hls]` table (removing it drops ingested HLS streams from memory) | |
 | Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
-A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see [Operations: reload, drain and troubleshooting](/guide/production#change-settings-without-stopping).
+A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see [Change settings without stopping](/guide/production#change-settings-without-stopping).

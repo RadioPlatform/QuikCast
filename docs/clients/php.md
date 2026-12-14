@@ -1,6 +1,6 @@
 # PHP client
 
-`quikcast/quikcast` is a PHP library for the [management API](/reference/management-api). It returns typed read-only objects, maps every API error code to its own exception and builds on [ElliePHP HttpClient](https://github.com/ElliePHP/HttpClient) (Symfony HttpClient).
+`quikcast/quikcast` is a PHP library for the [management API](/reference/management-api). It returns typed read-only objects, maps every API error code to its own exception.
 
 Source and issues: [github.com/RadioPlatform/quikcastphp](https://github.com/RadioPlatform/quikcastphp).
 
@@ -69,7 +69,7 @@ foreach ($client->listeners()->paginate('/radio.mp3') as $page) {
     }
 }
 
-// Everything at once. Mount registries are bounded, so this is fine for admin tools.
+// Everything at once.
 $all = $client->listeners()->all('/radio.mp3');
 
 // Disconnect one listener.

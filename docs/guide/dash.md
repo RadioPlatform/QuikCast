@@ -27,8 +27,8 @@ flowchart LR
   Q -->|"/hls/radio/manifest.mpd"| B["DASH players"]
 ```
 
-::: info Why DASH settings and URLs say `hls`
-DASH shares Quikcast's segment delivery with HLS. It is turned on by the `[hls]` table, published through `/internal/v1/hls/`, and played from `/hls/NAME/manifest.mpd`. Access rules, signed links and `hls_*` metrics cover both.
+::: info DASH settings and URLs say `hls`
+DASH and HLS share the same settings. DASH is turned on by the `[hls]` table, published through `/internal/v1/hls/`, and played from `/hls/NAME/manifest.mpd`. Access rules, signed links and `hls_*` metrics cover both.
 :::
 
 ## 1. Turn it on

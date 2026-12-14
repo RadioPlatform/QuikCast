@@ -53,7 +53,7 @@ Sign-in cookies are `Secure` by default, so browsers send them only over HTTPS. 
 
 **System** shows server details and **Stop accepting connections**. That is [draining](/guide/production#restarting-without-dropping-listeners): it is one-way, and the server accepts connections again only after a restart.
 
-Disconnecting a source or listener, reconnecting a relay and stopping connections each ask for confirmation. Configuration, passwords and HLS publishing are not in the console on purpose.
+Disconnecting a source or listener, reconnecting a relay and stopping connections each ask for confirmation. To change settings or passwords, edit the configuration file or use [`qc`](/guide/installation#manage-quikcast-with-qc).
 
 The page refreshes every three seconds while visible. Your time range, filters and theme stay put.
 
@@ -121,6 +121,6 @@ The console used to be at `/ui`. That address, and everything under it, now redi
 - Five attempts per second per address, with protection against bursts.
 - Changing the password, username or mode signs everyone out after the next reload.
 
-## Reload and updates
+## Apply changes
 
-Console settings reload with the rest of the config (`kill -HUP`). The console is part of the binary, so updating it means installing a newer Quikcast.
+Console settings apply on reload (`kill -HUP`), with the rest of the configuration.

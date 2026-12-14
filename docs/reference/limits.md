@@ -1,6 +1,6 @@
 # Capacity and limits
 
-Quikcast refuses to start with limits that its memory budget cannot honour, so a server that boots is a server that has reserved what it promised. This page explains how the limits relate and how to size them. The individual settings are listed in the [`[limits]` reference](/reference/configuration#limits).
+Quikcast checks your limits against its memory budget at startup and refuses to start if they do not fit, so you find out before listeners do. This page explains how the limits relate and how to size them. The individual settings are listed in the [`[limits]` reference](/reference/configuration#limits).
 
 ## The short version
 

@@ -58,14 +58,14 @@ Lists from URLs are used as currently cached in `rules_cache_dir`, or empty. `--
 | Variable | Meaning |
 |---|---|
 | `QUIKCAST_CONFIG` | Path to the configuration file, used when `--config` is not given. `--config` wins if both are set. |
-| `QUIKCAST_LOG` | A [tracing filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) such as `quikcast=debug`. Overrides `log_filter` from the config. |
+| `QUIKCAST_LOG` | How much to log, such as `quikcast=debug` or `quikcast=warn`. Overrides `log_filter` from the config. |
 
 ## Signals (Linux and macOS)
 
 | Signal | What happens |
 |---|---|
 | `SIGHUP` | Reload the configuration. All or nothing: if anything is invalid the old configuration stays in force and the reason is logged. See [what can be reloaded](/reference/configuration#what-can-be-reloaded). |
-| `SIGTERM`, `SIGINT` (Ctrl+C) | Graceful shutdown. Listeners stop accepting, connections are given `shutdown_timeout_ms` to finish, and then anything left is closed. |
+| `SIGTERM`, `SIGINT` (Ctrl+C) | Graceful shutdown. The server stops accepting connections, connections are given `shutdown_timeout_ms` to finish, and then anything left is closed. |
 
 On Windows only Ctrl+C is available, and the configuration cannot be reloaded without restarting.
 

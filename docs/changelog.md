@@ -15,7 +15,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## 0.4.0 (2026-12-02)
 
-- **Listener events stream.** `GET /api/events` on the admin address is a Server-Sent Events feed of `listener.connected`, `listener.disconnected`, `listener.moved`, `source.connected` and `source.disconnected`, with the same listener `id` as `/api/listeners`. A control panel can react to changes instead of polling every few seconds. Reconnect with `?after=N` or `Last-Event-ID` to replay what you missed from a ring of the last 4,096 events; when that is not possible, such as after a restart or a slow reader, Quikcast sends `reset` and you list `/api/listeners` again. Events cost nothing until the first subscriber connects, and nothing is added to the audio path. `/api/server` advertises the `listener-events` capability. See [Listener events](/reference/management-api#listener-events).
+- **Listener events stream.** `GET /api/events` on the admin address is a Server-Sent Events feed of `listener.connected`, `listener.disconnected`, `listener.moved`, `source.connected` and `source.disconnected`, with the same listener `id` as `/api/listeners`. A control panel can react to changes instead of polling every few seconds. Reconnect with `?after=N` or `Last-Event-ID` to replay what you missed from a ring of the last 4,096 events; when that is not possible, such as after a restart or a slow reader, Quikcast sends `reset` and you list `/api/listeners` again. `/api/server` advertises the `listener-events` capability. See [Listener events](/reference/management-api#listener-events).
 - **Keep listeners connected while a mount has no source.** With `[silence] enabled = true`, or `silence = true` on one mount, a mount without an encoder plays silence instead of dropping its listeners. They stay on the same connection and move to the live stream when an encoder returns, with no `409 Conflict` because silence is not a source. It copies the format of the last stream heard, so players hear no change, and a source that dies mid-frame has its last frame finished with zeros. Works for MP3 and AAC mounts, and after a backup stream's `fallback` chain is exhausted. Instead of silence a mount can loop an audio file of your own (`silence_file`, or `[silence] file` for every mount), such as a "be right back" message. Applies on reload. See [Keep listeners connected](/guide/silence).
 
 ## 0.3.9 (2026-11-27)
@@ -42,13 +42,11 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## 0.3.5 (2026-11-24)
 
-- **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It holds the same binary as the release download and runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Run with Docker](/guide/installation#docker) and [Deploy on Dokploy](/guide/dokploy).
-- **Images are tested and scanned.** Each image is smoke-tested and scanned for fixable vulnerabilities before it is published, and carries build provenance and an SBOM, which `docker buildx imagetools inspect ghcr.io/radioplatform/quikcast:0.3.5` lists.
-- **`docker compose up` now pulls the published image.**
+- **A Docker image you can pull.** Quikcast is now published to `ghcr.io/radioplatform/quikcast` for x86_64 and arm64 with every release. It runs as a non-root user. Use `latest` to follow stable releases, `0.3` for patch releases only, or an exact version such as `0.3.5` (or a digest) in production. Pre-releases only get their exact tag. See [Run with Docker](/guide/installation#docker) and [Deploy on Dokploy](/guide/dokploy).
 
 ## 0.3.4 (2026-11-24)
 
-- **A rules language for access control.** Point `[access] rules_file` at a file of named rules written in a small, code-like language, for logic the TOML lists cannot express, such as "block curl, but not from home" or "this stream only from Ghana". Rules run top to bottom and the first match decides. They run after the TOML `[access]` rules, which keep working as before, and a `source { }` section guards encoders before the password check. The file is compiled once when it loads, and a decision takes about half a microsecond. See [Write security rules](/guide/rules) and the [rules language reference](/reference/rules).
+- **A rules language for access control.** Point `[access] rules_file` at a file of named rules written in a small, code-like language, for logic the TOML lists cannot express, such as "block curl, but not from home" or "this stream only from Ghana". Rules run top to bottom and the first match decides. They run after the TOML `[access]` rules, which keep working as before, and a `source { }` section guards encoders before the password check. A decision takes about half a microsecond. See [Write security rules](/guide/rules) and the [rules language reference](/reference/rules).
 
   ```rust
   let home = [GH, NG, KE]
@@ -83,7 +81,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## 0.3.0 (2026-11-13)
 
-- **HE-AAC and HE-AACv2 are accepted.** HLS ingest takes `mp4a.40.5` and `mp4a.40.29` as well as `mp4a.40.2`, including fragmented MP4 whose sample entry shows the doubled SBR output rate, and HLS relays unwrap fragmented MP4 that declares HE-AAC or HE-AACv2. Encoder sources sending ADTS already passed through; the docs now say so. Checked with FDK-AAC streams.
+- **HE-AAC and HE-AACv2 are accepted.** HLS ingest takes `mp4a.40.5` and `mp4a.40.29` as well as `mp4a.40.2`, including fragmented MP4 whose sample entry shows the doubled SBR output rate, and HLS relays unwrap fragmented MP4 that declares HE-AAC or HE-AACv2. Encoders sending ADTS already worked.
 - **Fallback and overflow move AAC listeners between any AAC configurations.** The mid-stream check no longer requires AAC-LC with matching profile, rate and channels; it needs only the same format, plus a whole ADTS frame to cut at. HE-AAC mounts can now fail back, and AAC-LC, HE-AAC and HE-AACv2 mounts can back each other up. MP3 is unchanged.
 
 ## 0.2.9 (2026-11-12)
@@ -127,16 +125,14 @@ What changed in each release of Quikcast. Install or update with the [install sc
 ## 0.2.2 (2026-11-07)
 
 - **HLS listener sessions.** `GET /api/hls/{stream}/listeners` lists the active listeners of an HLS stream served from a directory: IP address, user agent, country, first and last seen, request counts and bytes served. `GET /api/hls` and `GET /api/hls/{stream}` now report `active_sessions` and `session_timeout_seconds`. New setting: `[hls] directory_session_timeout_secs` (default 30).
-- Release downloads now include a `manifest.json` with the size and SHA-256 checksum of each file.
 
 ## 0.2.1 (2026-11-07)
 
 - Releases are built for Linux (x64 and arm64) only; macOS builds were dropped.
-- Release binaries are now published to Cloudflare R2.
 
 ## 0.2.0 (2026-11-07)
 
-- Release process: releases are started by hand and the tag is only created once CI and the builds pass. No change to the server.
+- Maintenance release. No change to the server.
 
 ## 0.1.2 (2026-11-07)
 
@@ -197,4 +193,4 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## 0.0.1 to 0.0.3 (2026-10-09)
 
-The first releases: the management API with a drain lifecycle, FLAC and mount fallback, access controls, more HLS codecs, signed listener URLs, a small operator console, a bundled GeoIP database, and the build and release workflows.
+The first releases: the management API with a drain lifecycle, FLAC and mount fallback, access controls, more HLS codecs, signed listener URLs, a small operator console and a bundled GeoIP database.

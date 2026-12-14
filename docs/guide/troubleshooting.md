@@ -13,7 +13,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 
 | Message or symptom | What to do |
 |---|---|
-| `failed to deserialize configuration ... (schema)` with a line number | A setting is misspelled or has the wrong type (for example text where a number is expected). Unknown settings are rejected on purpose. Fix the line shown. |
+| `failed to deserialize configuration ... (schema)` with a line number | A setting is misspelled or has the wrong type (for example text where a number is expected). Fix the line shown. |
 | `secret_file: failed to read ...` | The path is wrong or unreadable. Paths are relative to the **config file**, not your current folder. |
 | `... exactly one of secret or secret_file` | Set one, not both and not neither. |
 | `Address already in use` | Another program (maybe a second Quikcast) uses that port. Stop it or change `listen`. |
@@ -39,8 +39,8 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 
 | Symptom | Cause and fix |
 |---|---|
-| `404` for the stream | No source is connected to the mount (or the path is misspelled). Quikcast does not serve silence. Start your encoder. |
-| `403 Forbidden` | An [access rule](/guide/access-control) or a [signed-link check](/guide/signed-urls) refused the request. The response never says which, deliberately. Turn on `quikcast=debug` logging to see the reason. |
+| `404` for the stream | No source is connected to the mount (or the path is misspelled). Start your encoder, or keep listeners connected with [silence](/guide/silence) or a [backup stream](/guide/fallback). |
+| `403 Forbidden` | An [access rule](/guide/access-control) or a [signed-link check](/guide/signed-urls) refused the request. The response does not say which. Turn on `quikcast=debug` logging to see the reason. |
 | `403` only from your own computer | Testing from `127.0.0.1` against a country allow list: private addresses have no country and fail an allow list. |
 | `503` | The server has stopped accepting connections (draining) or is full. Check `max_listeners` and `listeners_per_mount`, and `/api/server`. |
 | Stream stops after a while | Listeners who cannot keep up are disconnected. Check `slow_consumers_total`. A slow connection or an underpowered proxy is the usual cause. |

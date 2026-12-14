@@ -51,7 +51,7 @@ Logs go to the journal automatically: `journalctl -u quikcast -f`.
 
 ### Docker
 
-See [Docker](/guide/installation#docker) for the full steps. The published image and the repository's `docker-compose.yml` are the best starting points. In your own setup remember:
+See [Docker](/guide/installation#docker) for the full steps. In your own setup remember:
 
 - `listen = "0.0.0.0:8000"` inside the container, and publish only port `8000`.
 - Mount your config at `/etc/quikcast/quikcast.toml` and secrets at `/etc/quikcast/secrets/`, read-only.
@@ -96,9 +96,12 @@ All runtime state is in memory: connected sources and listeners, statistics, lis
 
 ## Upgrading
 
-1. Download the new release and read its notes.
-2. Run the **new** binary's `--check` against your existing config.
-3. Replace the binary and restart (drain first if you want a gentle stop).
+1. Read the [changelog](/changelog) for the versions you are skipping.
+2. With the install script, run `qc update`. Your station keeps playing until you restart.
+3. Check your config with the new version: `qc check`.
+4. Restart with `qc restart` (drain first if you want a gentle stop).
+
+If something is wrong, `qc rollback` returns to the previous version. For Docker, see [Tags and updates](/guide/installation#tags-and-updates).
 
 ## Sizing
 
