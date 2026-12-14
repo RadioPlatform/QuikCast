@@ -9,8 +9,7 @@ a problem, and say which version you tested (`quikcast --version`).
 
 Please report vulnerabilities privately, not in a public issue or discussion.
 
-Use GitHub's private reporting: open the repository's **Security** tab and choose
-**Report a vulnerability**. Include:
+Email <security@streamafrica.net> and include:
 
 - the Quikcast version and how you run it (binary, Docker, behind a proxy)
 - the smallest configuration that shows the problem
@@ -30,7 +29,7 @@ changelog unless you would rather stay anonymous.
 ## Scope
 
 In scope: the `quikcast` server and the embedded operator console, the management
-and HLS ingest APIs, and the install scripts in this repository.
+and HLS ingest APIs, and the install script.
 
 Out of scope: problems that need an attacker who already holds your source,
 console or management credentials, reports that only affect a server you

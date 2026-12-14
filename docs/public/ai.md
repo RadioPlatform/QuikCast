@@ -3060,7 +3060,11 @@ Find your symptom, then apply the fix.
 
 1. Raise logging: `QUIKCAST_LOG=quikcast=debug quikcast --config quikcast.toml`.
 2. Look at `/api/stats` and `/api/mounts` for what Quikcast believes is happening.
-3. Report it to the Quikcast maintainers with your Quikcast version (`quikcast --version`), the **redacted** config, and the relevant log lines. Never paste passwords or tokens.
+3. Email <security@streamafrica.net> with your Quikcast version (`quikcast --version`), the **redacted** config, and the relevant log lines. Never paste passwords or tokens.
+
+### Report a security problem
+
+Email <security@streamafrica.net>, not a public issue or forum. Say which version you run and how, what you did, what you expected and what happened. Do not include passwords, tokens or listener data.
 
 ---
 
