@@ -5,6 +5,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 ## Unreleased
 
 - **`[hls]` is now `[adaptive]`.** The table that turns on HLS also serves MPEG-DASH, so it has a name that says so. Both formats are on by default; set `hls = false` or `dash = false` to serve only one (not both). The old `[hls]` name still works and logs a warning, so existing configurations need no change; a file that has both tables is refused. Changing `hls` or `dash` needs a restart. URLs, the ingest API and the `hls_*` metrics keep their names. See [`[adaptive]`](/reference/configuration#adaptive).
+- **Stable live DASH manifests.** `availabilityStartTime` moved forward on every refresh between uploads, which could make players drift or rebuffer. It now stays the same while a stream runs, and changes only after a discontinuity or a long gap. The manifest also stays identical, with the same `ETag`, until something new is published.
 
 ## 0.4.2 (2026-12-13)
 

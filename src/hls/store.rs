@@ -88,7 +88,9 @@ pub(super) struct RenditionState {
     retained_bytes: u64,
     last_segment_ingest_at: Option<u64>,
     last_object_ingest_at: Option<u64>,
-    last_playlist_publication_at: Option<u64>,
+    pub last_playlist_publication_at: Option<u64>,
+    /// Wall-clock time (Unix ms) of media time zero, for the DASH `availabilityStartTime`.
+    pub dash_anchor_ms: Option<u64>,
 }
 pub(super) struct Stream {
     pub generation: u64,
@@ -384,6 +386,7 @@ impl Hls {
                     expired_floor: None,
                     retired,
                     discontinuity_sequence: 0,
+                    dash_anchor_ms: None,
                     retained_bytes: 0,
                     last_segment_ingest_at: None,
                     last_object_ingest_at: None,
@@ -693,6 +696,31 @@ impl Hls {
             discontinuity_sequence,
             initialization.as_deref(),
         )?;
+        let published_at = crate::management::unix_ms();
+        // Move the DASH anchor only when the playlist gains a segment: republishing the
+        // same window later says nothing new about where media time zero is.
+        let previous_last = state.references.last().map(|reference| reference.sequence);
+        let is_new = |sequence| previous_last.is_none_or(|previous| sequence > previous);
+        if let Some(init) = &initialization
+            && is_new(last)
+            && let Some(newest) = input.segments.last()
+            && let Some(start) = state.segments.get(&last).and_then(|segment| segment.start)
+        {
+            let scale = u64::from(init.info.timescale()).max(1);
+            let edge_ms = (start / scale)
+                .saturating_mul(1000)
+                .saturating_add(start % scale * 1000 / scale)
+                .saturating_add(u64::from(newest.duration_ms));
+            state.dash_anchor_ms = Some(super::dash::anchor(
+                state.dash_anchor_ms,
+                published_at.saturating_sub(edge_ms),
+                input
+                    .segments
+                    .iter()
+                    .any(|reference| reference.discontinuity && is_new(reference.sequence)),
+                u64::from(rendition.target),
+            ));
+        }
         let now = Instant::now();
         for (sequence, segment) in &mut state.segments {
             if *sequence >= first && *sequence <= last {
@@ -714,7 +742,7 @@ impl Hls {
         state.revision = revision;
         state.discontinuity_sequence = discontinuity_sequence;
         state.ended = input.end;
-        state.last_playlist_publication_at = Some(crate::management::unix_ms());
+        state.last_playlist_publication_at = Some(published_at);
         count(&self.metrics.hls_publications);
         tracing::debug!(
             generation = rendition.generation,
@@ -1767,6 +1795,10 @@ mod object_tests {
         assert!(text.contains("-init-1.mp4?exp=1&amp;sig=2"));
         assert!(text.contains("t=\"352800\""));
         assert!(tag.starts_with("\"dash-"));
+        // A refresh with nothing newly published is byte for byte the same.
+        std::thread::sleep(Duration::from_millis(1100));
+        let (again, same_tag) = hls.dash_manifest(&stream, Some("exp=1&sig=2"))?;
+        assert_eq!((&again, &same_tag), (&bytes, &tag));
         // Ending the rendition alone turns the manifest static.
         hls.end_rendition(&r, 1)?;
         let (bytes, _) = hls.dash_manifest(&stream, None)?;

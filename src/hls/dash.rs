@@ -12,10 +12,7 @@ use super::{
 };
 use crate::error::Error;
 use bytes::Bytes;
-use std::{
-    fmt::Write,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fmt::Write;
 
 pub(super) const MPD_MIME: &str = "application/dash+xml";
 pub(super) const MANIFEST: &str = "manifest.mpd";
@@ -86,14 +83,31 @@ fn duration(seconds: f64) -> String {
     format!("PT{seconds:.3}S")
 }
 
+/// Wall-clock time of media time zero after a publication. Players require
+/// `availabilityStartTime` to stay the same across refreshes, so the previous value is
+/// kept through ordinary publishing jitter. It moves after a discontinuity, or once the
+/// producer's timeline is further from it than a stall or clock drift can be hidden.
+pub(super) fn anchor(
+    previous: Option<u64>,
+    candidate: u64,
+    discontinuity: bool,
+    target: u64,
+) -> u64 {
+    let tolerance = (target * 3).max(10) * 1000;
+    match previous {
+        Some(previous) if !discontinuity && previous.abs_diff(candidate) <= tolerance => previous,
+        _ => candidate,
+    }
+}
+
 /// Render an MPD. `ended` makes it static (on-demand); otherwise it is a live manifest
-/// whose newest segment end is anchored to `now`, so players can place the live edge
-/// whatever time base the producer used.
+/// that starts at `start` and was last changed at `published` (both Unix seconds).
 pub(super) fn render(
     reps: &[Rep],
     ended: bool,
     target: u32,
-    now: u64,
+    start: u64,
+    published: u64,
     query: Option<&str>,
 ) -> Result<String, Error> {
     if reps.is_empty() || reps.iter().any(|rep| rep.segments.is_empty()) {
@@ -102,10 +116,6 @@ pub(super) fn render(
     let window = reps
         .iter()
         .map(|rep| rep.seconds(rep.end() - rep.first()))
-        .fold(0.0, f64::max);
-    let edge = reps
-        .iter()
-        .map(|rep| rep.seconds(rep.end()))
         .fold(0.0, f64::max);
     let mut out = String::with_capacity(2048);
     out.push_str(
@@ -122,14 +132,13 @@ pub(super) fn render(
         )
         .map_err(fail)?;
     } else {
-        let start = now.saturating_sub(edge.ceil() as u64);
         writeln!(
             out,
             " type=\"dynamic\" availabilityStartTime=\"{}\" publishTime=\"{}\" \
              minimumUpdatePeriod=\"{}\" timeShiftBufferDepth=\"{}\" \
              suggestedPresentationDelay=\"{}\" minBufferTime=\"{}\">",
             iso(start),
-            iso(now),
+            iso(published),
             duration(f64::from(target)),
             duration(window),
             duration(f64::from(target) * 2.0),
@@ -249,6 +258,8 @@ impl Hls {
         // Static once every included rendition has ended; a stream can only end after that.
         let mut all_ended = true;
         let mut target = 1;
+        // Latest of each, so no segment is announced before it could have existed.
+        let (mut anchor_ms, mut published_ms) = (0, 0);
         for (name, rendition) in renditions {
             if rendition.format != Format::Fmp4 {
                 continue;
@@ -298,6 +309,8 @@ impl Hls {
             let declared = rendition.codecs.as_str();
             let flac = init.info.codec == "flac";
             all_ended &= state.ended;
+            anchor_ms = anchor_ms.max(state.dash_anchor_ms.unwrap_or(0));
+            published_ms = published_ms.max(state.last_playlist_publication_at.unwrap_or(0));
             target = target.max(rendition.target);
             reps.push(Rep {
                 name,
@@ -326,10 +339,14 @@ impl Hls {
                 segments,
             });
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let text = render(&reps, all_ended, target, now, query)?;
+        let text = render(
+            &reps,
+            all_ended,
+            target,
+            anchor_ms.div_ceil(1000),
+            published_ms / 1000,
+            query,
+        )?;
         let charge = Charge::new(
             &self.global,
             Some(&stream.budget),
@@ -380,7 +397,7 @@ mod tests {
             (176_400, 88200),
             (264_600, 80000),
         ])];
-        let mpd = render(&reps, false, 2, 1_000_000, None)?;
+        let mpd = render(&reps, false, 2, 999_000, 1_000_000, None)?;
         assert!(mpd.contains("type=\"dynamic\""));
         assert!(mpd.contains("startNumber=\"10\""));
         assert!(mpd.contains("initialization=\"aac/7-init-3.mp4\""));
@@ -394,7 +411,7 @@ mod tests {
     #[test]
     fn ended_manifest_is_static_with_offset() -> Result<(), Error> {
         let reps = [rep(vec![(44100, 44100), (88200, 44100)])];
-        let mpd = render(&reps, true, 2, 1_000_000, None)?;
+        let mpd = render(&reps, true, 2, 999_000, 1_000_000, None)?;
         assert!(mpd.contains("type=\"static\""));
         assert!(mpd.contains("mediaPresentationDuration=\"PT2.000S\""));
         assert!(mpd.contains("presentationTimeOffset=\"44100\""));
@@ -405,7 +422,7 @@ mod tests {
     #[test]
     fn signed_query_is_escaped_into_every_object_url() -> Result<(), Error> {
         let reps = [rep(vec![(0, 44100)])];
-        let mpd = render(&reps, false, 2, 10, Some("exp=1&sig=a\"b"))?;
+        let mpd = render(&reps, false, 2, 9, 10, Some("exp=1&sig=a\"b"))?;
         assert!(mpd.contains("7-init-3.mp4?exp=1&amp;sig=a&quot;b\""));
         assert!(mpd.contains("7-$Number$.m4s?exp=1&amp;sig=a&quot;b\""));
         Ok(())
@@ -414,11 +431,11 @@ mod tests {
     #[test]
     fn empty_or_untimed_input_is_not_found() {
         assert!(matches!(
-            render(&[], false, 2, 0, None),
+            render(&[], false, 2, 0, 0, None),
             Err(Error::NotFound)
         ));
         assert!(matches!(
-            render(&[rep(vec![])], false, 2, 0, None),
+            render(&[rep(vec![])], false, 2, 0, 0, None),
             Err(Error::NotFound)
         ));
     }
@@ -429,8 +446,17 @@ mod tests {
         flac.name = "flac".into();
         flac.family = "flac";
         flac.codecs = "flac".into();
-        let mpd = render(&[rep(vec![(0, 44100)]), flac], false, 2, 10, None)?;
+        let mpd = render(&[rep(vec![(0, 44100)]), flac], false, 2, 9, 10, None)?;
         assert_eq!(mpd.matches("<AdaptationSet").count(), 2);
         Ok(())
+    }
+
+    #[test]
+    fn anchor_holds_through_jitter_and_moves_after_a_break() {
+        assert_eq!(anchor(None, 5_000, false, 2), 5_000);
+        assert_eq!(anchor(Some(5_000), 6_500, false, 2), 5_000);
+        assert_eq!(anchor(Some(5_000), 4_000, false, 2), 5_000);
+        assert_eq!(anchor(Some(5_000), 6_500, true, 2), 6_500);
+        assert_eq!(anchor(Some(5_000), 65_000, false, 2), 65_000);
     }
 }
