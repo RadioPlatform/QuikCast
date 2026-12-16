@@ -172,7 +172,7 @@ const sig = createHmac('sha256', key).update(`${path}\n${expires}\n${listenerIp}
 HLS streams can be protected the same way. The identity you sign is the stream's public path, for example `/hls/members`, no matter which playlist or segment is requested. One signature covers the master playlist, every rendition and all segments of that stream.
 
 ```toml
-[hls.listener_auth."/hls/members"]
+[adaptive.listener_auth."/hls/members"]
 type = "signed_url"
 secret_file = "secrets/members-key"
 ```

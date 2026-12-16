@@ -2,7 +2,7 @@
 
 The private API your **producer** uses to publish HLS audio. For a gentle introduction read [HLS for browsers and apps](/guide/hls) first. Fragmented MP4 streams published here are also served as [MPEG-DASH](/guide/dash).
 
-All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls/`, use HTTP Basic authentication with the `[hls]` username and password, and are separate from the [management API](/reference/management-api) and its bearer token.
+All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls/`, use HTTP Basic authentication with the `[adaptive]` username and password, and are separate from the [management API](/reference/management-api) and its bearer token.
 
 ## Conventions
 

@@ -27,20 +27,20 @@ flowchart LR
   Q -->|"/hls/radio/manifest.mpd"| B["DASH players"]
 ```
 
-::: info DASH settings and URLs say `hls`
-DASH and HLS share the same settings. DASH is turned on by the `[hls]` table, published through `/internal/v1/hls/`, and played from `/hls/NAME/manifest.mpd`. Access rules, signed links and `hls_*` metrics cover both.
+::: info DASH and HLS share one table
+DASH and HLS share the `[adaptive]` table. Both are on by default; set `dash = false` or `hls = false` to serve only one. Streams are published through `/internal/v1/hls/` and played from `/hls/NAME/manifest.mpd`, and the `hls_*` metrics cover both. Access rules and signed links apply to both. Older configurations call this table `[hls]`; it still works.
 :::
 
 ## 1. Turn it on
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
 ```
 
-The ingest password must be different from every mount password. `cors_origin` lets a web player on that exact origin load your stream. See [`[hls]` in the reference](/reference/configuration#hls) for capacity settings.
+The ingest password must be different from every mount password. `cors_origin` lets a web player on that exact origin load your stream. See [`[adaptive]` in the reference](/reference/configuration#adaptive) for capacity settings.
 
 ## 2. Publish a stream
 
@@ -122,7 +122,7 @@ A web page on another origin needs that origin in `cors_origin`.
 If your muxer already writes DASH to disk, point Quikcast at the folder above it. No producer password is needed.
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/streams"
 cors_origin = "https://player.example.com"
 ```

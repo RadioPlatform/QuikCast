@@ -36,6 +36,8 @@ pub struct Config {
     pub relays: Vec<RelayConfig>,
     pub primary: Option<PrimaryConfig>,
     pub replica: Option<ReplicaConfig>,
+    /// Adaptive streaming (HLS and DASH). `[hls]` is the old name for this table.
+    #[serde(rename = "adaptive", alias = "hls")]
     pub hls: Option<crate::hls::HlsConfig>,
     pub management: Option<ManagementConfig>,
     pub icecast_admin: Option<IcecastAdminConfig>,
@@ -439,6 +441,17 @@ impl Config {
                 e,
             )
         })?;
+        if let Ok(table) = text.parse::<toml::Table>() {
+            let (adaptive, old) = (table.contains_key("adaptive"), table.contains_key("hls"));
+            if adaptive && old {
+                return Err(Error::Configuration(
+                    "[adaptive] and [hls] are the same table; remove [hls], its old name",
+                ));
+            }
+            if old {
+                tracing::warn!("[hls] is deprecated: rename the table to [adaptive]");
+            }
+        }
         // These are the same two stages used by toml::from_str. Keeping them
         // separate identifies syntax failures versus schema/type failures.
         let deserializer = toml::de::Deserializer::parse(text).map_err(|e| {
@@ -567,7 +580,7 @@ impl Config {
         crate::relay::config::validate(self)?;
         self.trusted_proxies.prepare()?;
         if let Some(hls) = &self.hls {
-            hls.validate().map_err(|e| e.context("hls"))?;
+            hls.validate().map_err(|e| e.context("adaptive"))?;
         }
         if self.mounts.is_empty()
             && self.hls.is_none()

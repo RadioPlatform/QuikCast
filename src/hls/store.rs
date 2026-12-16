@@ -1775,6 +1775,81 @@ mod object_tests {
         Ok(())
     }
     #[test]
+    fn hls_and_dash_flags_switch_off_their_own_playlists() -> Result<(), Error> {
+        for (hls_on, dash_on) in [(true, true), (true, false), (false, true)] {
+            let hls = Hls::new(
+                HlsConfig {
+                    secret: Some("hls-flag-gating-secret-0123456789".into()),
+                    max_segment_bytes: 65536,
+                    max_segments: 32,
+                    rendition_budget: 8 * 1024 * 1024,
+                    allocation_budget: 32 * 1024 * 1024,
+                    hls: hls_on,
+                    dash: dash_on,
+                    ..HlsConfig::default()
+                },
+                Arc::new(Metrics::default()),
+                Arc::new(crate::lifecycle::Lifecycle::default()),
+            )?;
+            let g = hls.register("station")?;
+            let stream = hls.stream("station", Some(g))?;
+            let g = hls.register_rendition(
+                &stream,
+                "audio",
+                RenditionInput {
+                    format: Format::Fmp4,
+                    target_duration: 2,
+                    window_segments: 3,
+                    bandwidth: 96000,
+                    codecs: "mp4a.40.2".into(),
+                },
+            )?;
+            let r = hls.rendition(&stream, "audio", Some(g))?;
+            initialize(&hls, &r, 1)?;
+            media(&hls, &r, 4, 1, false)?;
+            hls.publish(
+                &r,
+                Publication {
+                    initialization: Some(1),
+                    expected_revision: 0,
+                    segments: vec![Reference {
+                        sequence: 4,
+                        duration_ms: 2000,
+                        discontinuity: false,
+                    }],
+                    end: false,
+                },
+            )?;
+            hls.master(
+                &stream,
+                Master {
+                    expected_revision: 0,
+                    renditions: vec![types::Identity("audio".into())],
+                },
+            )?;
+            let status = |file: &str| -> Result<http::StatusCode, Error> {
+                let head = crate::protocol::parse(
+                    format!("GET /hls/station/{file} HTTP/1.0\r\n\r\n").as_bytes(),
+                )?;
+                match hls.serve(&head, None) {
+                    Ok(response) => Ok(response.status()),
+                    Err(Error::NotFound) => Ok(http::StatusCode::NOT_FOUND),
+                    Err(e) => Err(e),
+                }
+            };
+            let expect = |on: bool| {
+                if on {
+                    http::StatusCode::OK
+                } else {
+                    http::StatusCode::NOT_FOUND
+                }
+            };
+            assert_eq!(status("master.m3u8")?, expect(hls_on));
+            assert_eq!(status("manifest.mpd")?, expect(dash_on));
+        }
+        Ok(())
+    }
+    #[test]
     fn initialization_retention_follows_snapshot_media_and_held_responses() -> Result<(), Error> {
         let config = HlsConfig {
             secret: Some("hls-object-retention-secret-0123456789".into()),

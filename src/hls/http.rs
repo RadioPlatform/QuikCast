@@ -807,6 +807,14 @@ impl Hls {
         if parts.len() < 3 {
             return Err(Error::NotFound);
         }
+        if let Some((_, extension)) = parts[parts.len() - 1].rsplit_once('.') {
+            let extension = extension.to_ascii_lowercase();
+            if (extension == "mpd" && !self.config.dash)
+                || (extension == "m3u8" && !self.config.hls)
+            {
+                return Err(Error::NotFound);
+            }
+        }
         let from_directory = preloaded.is_some();
         let PublicObject {
             mut bytes,

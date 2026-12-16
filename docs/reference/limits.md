@@ -70,7 +70,7 @@ These are separate and do not borrow from `retained_audio_budget`:
 | Budget | Setting | Notes |
 |---|---|---|
 | Relay workers | `relay_allocation_budget` | At least 2 MiB per relay (up to 64 relays), counted even when a relay is disabled. |
-| HLS | `[hls] allocation_budget`, `rendition_budget` | In-memory segments for all HLS streams. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
+| HLS | `[adaptive] allocation_budget`, `rendition_budget` | In-memory segments for all HLS streams. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
 
 ## Choosing a listener limit
 

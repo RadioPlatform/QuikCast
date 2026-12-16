@@ -259,7 +259,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ---------------------------------------------------------------------------
 # Independent MPEG-TS / packed-audio / fMP4 HLS               (reload credentials, CORS, auth; restart for capacities)
 # ---------------------------------------------------------------------------
-# [hls]
+# [adaptive]
+# hls = true                        # serve HLS playlists; set false for DASH only
+# dash = true                        # serve DASH manifests; set false for HLS only (not both false)
 # username = "hls"
 # secret_file = "secrets/hls-ingest" # or secret = "...". MUST differ from every mount secret
 # cors_origin = "https://player.example" # omit: no CORS
@@ -275,7 +277,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # directory_listener_window_secs = 60        # window for unique-IP active_listeners
 # directory_session_timeout_secs = 30        # window for GET /api/hls/STREAM/listeners sessions
 # Signed-URL protection per HLS stream (up to 64; key is "/hls/STREAM"):
-# [hls.listener_auth."/hls/private"]
+# [adaptive.listener_auth."/hls/private"]
 # type = "signed_url"
 # secret_file = "secrets/hls-private-signing-key"
 # max_ttl_seconds = 86400

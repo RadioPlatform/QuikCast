@@ -44,7 +44,7 @@ Secrets are never defaults, so you must supply them. Where a setting offers both
 
 | Kind | Length | Characters | Used by |
 |---|---|---|---|
-| Mount / HLS password | 16–512 bytes | any bytes; a password may contain `:` | `secret`, `secret_file` on mounts, `[sources]`, `[hls]` |
+| Mount / HLS password | 16–512 bytes | any bytes; a password may contain `:` | `secret`, `secret_file` on mounts, `[sources]`, `[adaptive]` |
 | Usernames | 1–64 bytes | ASCII graphic, no whitespace, no `:` | every `username` |
 | Management token | 32–512 bytes | ASCII graphic, no whitespace | `[management]` |
 | Upstream relay password | 1–512 bytes | ASCII graphic, no whitespace | `[[relays]]` |
@@ -542,7 +542,7 @@ These are only checked on mounts that have silence turned on.
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
 
-Configure 1 to [`limits.max_mounts`](#max-mounts) mounts (64 by default). Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
+Configure 1 to [`limits.max_mounts`](#max-mounts) mounts (64 by default). Zero mounts is allowed only if you enable `[adaptive]` or `[sources]`.
 
 ```toml
 [[mounts]]
@@ -1154,20 +1154,32 @@ Copy only these paths.
 
 This replica's own public address, such as `https://eu.example.com`, with no path. When set, the replica tells the primary its address and the streams it carries, so the primary can [redirect listeners](/guide/replicas#send-listeners-to-replicas) to it. Listeners must be able to reach this address.
 
-## `[hls]`
+## `[adaptive]`
 
-Serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
+Serves **HLS** (`.m3u8` playlists with segment files) and **MPEG-DASH** (`.mpd` manifests) to browsers and mobile players. Earlier versions called this table `[hls]`. The old name still works but logs a warning, and a file with both is refused. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
 Ingested content is held in memory and lost on restart. Alternatively, [`directory`](#directory) serves HLS files that another program writes to disk. See [What can be reloaded](#what-can-be-reloaded) for what applies on reload.
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
 ```
 
 See [HLS ingest API](/reference/hls-ingest-api) for the ingest API and supported formats.
+
+### `hls` / `dash`
+
+> **Type** `boolean` · **Default** `true` · **Applies** restart
+
+Which formats to serve. Both are on by default, so a bare `[adaptive]` with an ingest password serves HLS playlists and DASH manifests from the same segments. Set `dash = false` to serve HLS only, or `hls = false` to serve DASH only; the disabled format answers `404`. They cannot both be `false`. See [MPEG-DASH for audio](/guide/dash).
+
+```toml
+[adaptive]
+secret_file = "secrets/hls-ingest"
+dash = false
+```
 
 ### `username`
 
@@ -1190,7 +1202,7 @@ A directory whose subdirectories are served as HLS streams at `/hls/<subdirector
 Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3` or `.mpd` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in [Serve HLS from a directory](/guide/hls#serve-hls-from-a-directory).
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/hls"
 ```
 
@@ -1225,12 +1237,12 @@ The website allowed to play your HLS from a browser. Use `"*"` or exactly one or
 | `rendition_budget` | `134217728` | up to `allocation_budget` | Memory reserved per rendition. |
 | `allocation_budget` | `536870912` | up to 4 GiB | Total memory for HLS. |
 
-### `[hls.listener_auth."/hls/NAME"]`
+### `[adaptive.listener_auth."/hls/NAME"]`
 
 Protect one HLS stream with signed URLs. The key is the stream's public path, `/hls/` followed by 1–64 letters, digits, `_` or `-`. A stream with no entry is public; up to 64 entries are allowed. One signature covers the playlists and every segment of that stream. The fields are the same as [`[mounts.listener_auth]`](#mounts-listener-auth).
 
 ```toml
-[hls.listener_auth."/hls/private"]
+[adaptive.listener_auth."/hls/private"]
 type = "signed_url"
 secret_file = "secrets/hls-private-key"
 ```
@@ -1287,12 +1299,12 @@ kill -HUP "$(pidof quikcast)"
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
 | `[access]`, the rules file and every list file | `listener_limit` of an existing mount |
-| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
+| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[adaptive]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[headers]` and every mount's `headers` | |
 | `[[relays]]` (a changed relay restarts) | |
-| `[hls]` credentials, `cors_origin`, `listener_auth` | |
-| Adding or removing the `[hls]` table (removing it drops ingested HLS streams from memory) | |
+| `[adaptive]` credentials, `cors_origin`, `listener_auth` | |
+| Adding or removing the `[adaptive]` table (removing it drops ingested HLS streams from memory) | |
 | Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
 A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see [Change settings without stopping](/guide/production#change-settings-without-stopping).

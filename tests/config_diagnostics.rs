@@ -6,6 +6,7 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SECRET: &str = "private-source-secret-0123456789";
+const HLS_SECRET: &str = "adaptive-ingest-secret-0123456789";
 const BASE: &str = "[[mounts]]\npath='/radio'\nsecret='private-source-secret-0123456789'\n";
 struct Files(PathBuf);
 impl Files {
@@ -290,12 +291,20 @@ fn relay_hls_and_external_resources_keep_field_and_dependency_context() -> Resul
             ],
         ),
         (
-            format!("{BASE}[hls]\nsecret='{SECRET}'\nmax_segment_bytes=0"),
-            vec!["hls", "max_segment_bytes", "188..=16777216"],
+            format!("{BASE}[adaptive]\nsecret='{SECRET}'\nmax_segment_bytes=0"),
+            vec!["adaptive", "max_segment_bytes", "188..=16777216"],
         ),
         (
-            format!("{BASE}[hls]\nsecret_file='absent-hls'"),
-            vec!["hls", "secret_file", "absent-hls", "os error"],
+            format!("{BASE}[adaptive]\nsecret_file='absent-hls'"),
+            vec!["adaptive", "secret_file", "absent-hls", "os error"],
+        ),
+        (
+            format!("{BASE}[adaptive]\nsecret='{HLS_SECRET}'\nhls=false\ndash=false"),
+            vec!["adaptive", "hls and dash cannot both be false"],
+        ),
+        (
+            format!("{BASE}[adaptive]\nsecret='{HLS_SECRET}'\n[hls]\nsecret='{HLS_SECRET}'"),
+            vec!["[adaptive] and [hls] are the same table"],
         ),
         (
             format!("{BASE}[management]\ntoken_file='absent-token'"),
@@ -469,6 +478,20 @@ fn structured_proxy_diagnostics_survive_file_loading() -> Result {
             &failure(&files.config(&format!("{fields}\n{BASE}"))?)?,
             &expected,
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn adaptive_table_and_its_old_hls_name_load_the_same_settings() -> Result {
+    let files = Files::new()?;
+    for table in ["adaptive", "hls"] {
+        let path = files.config(&format!(
+            "{BASE}[{table}]\nsecret='{HLS_SECRET}'\ndash=false\n"
+        ))?;
+        let config = Config::load(&path)?;
+        let adaptive = config.hls.ok_or("table missing")?;
+        assert!(adaptive.hls && !adaptive.dash, "[{table}]");
     }
     Ok(())
 }

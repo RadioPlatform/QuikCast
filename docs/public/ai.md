@@ -56,7 +56,7 @@ Each recipe is a fragment to merge into the config. Details and all options are 
 | Backup stream when the encoder drops | On the mount: `fallback = "/backup.mp3"` (another configured mount; chains up to 8) | Part 2, "Backup streams" |
 | Rebroadcast someone else's stream | `[[relays]]` with `mount`, plus `url`, `urls` or `upstreams` (exactly one). The mount must exist under `[[mounts]]` and is then owned by the relay (no encoder). Max 64 relays. | Part 2, "Relay another station" |
 | Copy every stream of another Quikcast server | `[primary]` (list sharing, with a replica password) on the server with encoders; `[replica]` (`primary` address, password) on the other. No `[[mounts]]` needed on the replica. | Part 2, "Primary and replica" |
-| Browser/app friendly HLS | `[hls]` with `secret_file` (differs from mount secrets); an encoder pushes segments to the admin-side ingest API | Part 2, "HLS", and the HLS ingest API |
+| Browser/app friendly HLS | `[adaptive]` with `secret_file` (differs from mount secrets); an encoder pushes segments to the admin-side ingest API | Part 2, "HLS", and the HLS ingest API |
 | Limit who can listen (IP, user agent, country) | Global `[access]` and/or per-mount `[mounts.access]` (ANDed) | Part 3, "Limit who can listen" |
 | Expiring private links | Per mount `[mounts.listener_auth]` with `type = "signed_url"` and `secret_file` | Part 3, "Signed, expiring links" |
 | Restrict which IPs may connect encoders | `[mounts.source_access]` (IP only; credentials still apply) | Part 3 |
@@ -1418,7 +1418,7 @@ flowchart LR
 ### 1. Turn HLS on
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
@@ -1501,7 +1501,7 @@ Open it in Safari, VLC, or a web player such as hls.js.
 If another program already writes HLS to disk (Liquidsoap's `output.file.hls`, FFmpeg's `hls` muxer, any tool that makes `.m3u8` playlists and segments), Quikcast can serve that directory directly, with no ingest API or producer password.
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/hls"
 cors_origin = "https://player.example.com"
 ```
@@ -1524,9 +1524,9 @@ What is served:
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
 
-The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[hls]` itself applies on reload); files and subdirectories can appear and disappear at any time.
+The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
-Directory streams share everything else with ingested HLS: `cors_origin`, signed links (see "Signed, expiring links") (`[hls.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
+Directory streams share everything else with ingested HLS: `cors_origin`, signed links (see "Signed, expiring links") (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
 
 #### Counting listeners
 
@@ -1578,14 +1578,14 @@ flowchart LR
   Q -->|"/hls/radio/manifest.mpd"| B["DASH players"]
 ```
 
-> **Note: DASH settings and URLs say `hls`**
+> **Note: DASH and HLS share one table**
 >
-> DASH and HLS share the same settings. DASH is turned on by the `[hls]` table, published through `/internal/v1/hls/`, and played from `/hls/NAME/manifest.mpd`. Access rules, signed links and `hls_*` metrics cover both.
+> DASH and HLS share the `[adaptive]` table. Both are on by default; set `dash = false` or `hls = false` to serve only one. Streams are published through `/internal/v1/hls/` and played from `/hls/NAME/manifest.mpd`, and the `hls_*` metrics cover both. Access rules and signed links apply to both. Older configurations call this table `[hls]`; it still works.
 
 ### 1. Turn it on
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
@@ -1673,7 +1673,7 @@ A web page on another origin needs that origin in `cors_origin`.
 If your muxer already writes DASH to disk, point Quikcast at the folder above it. No producer password is needed.
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/streams"
 cors_origin = "https://player.example.com"
 ```
@@ -2306,7 +2306,7 @@ const sig = createHmac('sha256', key).update(`${path}\n${expires}\n${listenerIp}
 HLS streams can be protected the same way. The identity you sign is the stream's public path, for example `/hls/members`, no matter which playlist or segment is requested. One signature covers the master playlist, every rendition and all segments of that stream.
 
 ```toml
-[hls.listener_auth."/hls/members"]
+[adaptive.listener_auth."/hls/members"]
 type = "signed_url"
 secret_file = "secrets/members-key"
 ```
@@ -2767,7 +2767,7 @@ quikcast --config /etc/quikcast/quikcast.toml --check && kill -HUP "$(pidof quik
 
 A reload is **all or nothing**. If anything is wrong the running configuration is kept and the reason is logged. Connected encoders and listeners are not interrupted.
 
-These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console, HLS credentials, and turning `[hls]` on or off. You can also add or remove `[[mounts]]` entries: new streams appear without touching the others, and a removed stream disconnects its encoder and listeners. These need a **restart**: `listen`, `admin_listen`, `log_filter`, a mount's `listener_limit`, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings and `directory` while HLS is on. See the full table (see "Configuration reference").
+These apply on reload: passwords, certificates, `[trusted_proxies]`, `[access]` and its list files, backups (`fallback`), signed-link keys, relays, `[sources]`, the console, HLS credentials, and turning `[adaptive]` on or off. You can also add or remove `[[mounts]]` entries: new streams appear without touching the others, and a removed stream disconnects its encoder and listeners. These need a **restart**: `listen`, `admin_listen`, `log_filter`, a mount's `listener_limit`, every `[limits]` value, enabling or disabling `[tls]`, and HLS capacity settings and `directory` while HLS is on. See the full table (see "Configuration reference").
 
 The signal returns immediately and does not say whether it worked. Check the logs, or compare `config_generation` and `config_reload_failures_total` in the metrics.
 
@@ -3116,7 +3116,7 @@ Secrets are never defaults, so you must supply them. Where a setting offers both
 
 | Kind | Length | Characters | Used by |
 |---|---|---|---|
-| Mount / HLS password | 16–512 bytes | any bytes; a password may contain `:` | `secret`, `secret_file` on mounts, `[sources]`, `[hls]` |
+| Mount / HLS password | 16–512 bytes | any bytes; a password may contain `:` | `secret`, `secret_file` on mounts, `[sources]`, `[adaptive]` |
 | Usernames | 1–64 bytes | ASCII graphic, no whitespace, no `:` | every `username` |
 | Management token | 32–512 bytes | ASCII graphic, no whitespace | `[management]` |
 | Upstream relay password | 1–512 bytes | ASCII graphic, no whitespace | `[[relays]]` |
@@ -3613,7 +3613,7 @@ These are only checked on mounts that have silence turned on.
 
 A **mount** is one stream path, such as `/radio.mp3`, that an encoder feeds and listeners play. Every `[[mounts]]` header starts a new mount; the settings under it, and its sub-tables, belong to it. You can also write `[[mount]]` (and `[mount.access]` and so on) if you prefer the singular; use one spelling per file.
 
-Configure 1 to `limits.max_mounts` mounts (64 by default). Zero mounts is allowed only if you enable `[hls]` or `[sources]`.
+Configure 1 to `limits.max_mounts` mounts (64 by default). Zero mounts is allowed only if you enable `[adaptive]` or `[sources]`.
 
 ```toml
 [[mounts]]
@@ -4225,20 +4225,32 @@ Copy only these paths.
 
 This replica's own public address, such as `https://eu.example.com`, with no path. When set, the replica tells the primary its address and the streams it carries, so the primary can redirect listeners (see "Primary and replica servers") to it. Listeners must be able to reach this address.
 
-### `[hls]`
+### `[adaptive]`
 
-Serves **HLS** (`.m3u8` playlists with segment files) to browsers and mobile players. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
+Serves **HLS** (`.m3u8` playlists with segment files) and **MPEG-DASH** (`.mpd` manifests) to browsers and mobile players. Earlier versions called this table `[hls]`. The old name still works but logs a warning, and a file with both is refused. Quikcast does not encode: your own tool, such as FFmpeg, pushes finished, correctly packaged segments to the private ingest API, and Quikcast stores and serves them from memory. HLS is not derived from your normal mounts.
 
 Ingested content is held in memory and lost on restart. Alternatively, `directory` serves HLS files that another program writes to disk. See What can be reloaded for what applies on reload.
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
 ```
 
 See "HLS ingest API" for the ingest API and supported formats.
+
+#### `hls` / `dash`
+
+> **Type** `boolean` · **Default** `true` · **Applies** restart
+
+Which formats to serve. Both are on by default, so a bare `[adaptive]` with an ingest password serves HLS playlists and DASH manifests from the same segments. Set `dash = false` to serve HLS only, or `hls = false` to serve DASH only; the disabled format answers `404`. They cannot both be `false`. See "MPEG-DASH for audio".
+
+```toml
+[adaptive]
+secret_file = "secrets/hls-ingest"
+dash = false
+```
 
 #### `username`
 
@@ -4261,7 +4273,7 @@ A directory whose subdirectories are served as HLS streams at `/hls/<subdirector
 Only regular files ending in `.m3u8`, `.ts`, `.m4s`, `.mp4`, `.aac`, `.mp3` or `.mpd` are served, up to 16 MiB each, at most four levels below the stream. Everything else returns `404`. Which files are served, caching, naming and precedence over ingested streams are explained in Serve HLS from a directory (see "HLS for browsers and apps").
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/hls"
 ```
 
@@ -4296,12 +4308,12 @@ The website allowed to play your HLS from a browser. Use `"*"` or exactly one or
 | `rendition_budget` | `134217728` | up to `allocation_budget` | Memory reserved per rendition. |
 | `allocation_budget` | `536870912` | up to 4 GiB | Total memory for HLS. |
 
-#### `[hls.listener_auth."/hls/NAME"]`
+#### `[adaptive.listener_auth."/hls/NAME"]`
 
 Protect one HLS stream with signed URLs. The key is the stream's public path, `/hls/` followed by 1–64 letters, digits, `_` or `-`. A stream with no entry is public; up to 64 entries are allowed. One signature covers the playlists and every segment of that stream. The fields are the same as `[mounts.listener_auth]`.
 
 ```toml
-[hls.listener_auth."/hls/private"]
+[adaptive.listener_auth."/hls/private"]
 type = "signed_url"
 secret_file = "secrets/hls-private-key"
 ```
@@ -4358,12 +4370,12 @@ kill -HUP "$(pidof quikcast)"
 | `[trusted_proxies]` (all keys) | Enabling or disabling `[tls]` |
 | `[management]` (except `allow_remote`), `[ui]` | `management.allow_remote`, every `[limits]` setting |
 | `[access]`, the rules file and every list file | `listener_limit` of an existing mount |
-| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[hls]` is on) |
+| Mount credentials, `fallback`, `listener_auth`, `access`, `source_access` | HLS capacity settings and `directory` (while `[adaptive]` is on) |
 | `[sources]` (credentials, dynamic mounts, defaults) | |
 | `[headers]` and every mount's `headers` | |
 | `[[relays]]` (a changed relay restarts) | |
-| `[hls]` credentials, `cors_origin`, `listener_auth` | |
-| Adding or removing the `[hls]` table (removing it drops ingested HLS streams from memory) | |
+| `[adaptive]` credentials, `cors_origin`, `listener_auth` | |
+| Adding or removing the `[adaptive]` table (removing it drops ingested HLS streams from memory) | |
 | Adding or removing a `[[mounts]]` entry (removal disconnects its encoder and listeners) | |
 
 A reload is all or nothing. Existing listeners and encoders stay connected, and rotated credentials affect new connections and updates. For the full behaviour, see "Production checklist".
@@ -5442,7 +5454,7 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 
 With HLS on and nothing published, the result is `[]`.
 
-When `[hls] directory` (see "Configuration reference") is set, each stream folder is listed too, with `"source": "directory"`. A published stream with the same name takes its place. Directory streams have different fields:
+When `[adaptive] directory` (see "Configuration reference") is set, each stream folder is listed too, with `"source": "directory"`. A published stream with the same name takes its place. Directory streams have different fields:
 
 ```json
 {
@@ -6102,7 +6114,7 @@ The state of the rules file (see "Rules language"). Without `rules_file` it retu
 
 The private API your **producer** uses to publish HLS audio. For a gentle introduction read "HLS for browsers and apps" first. Fragmented MP4 streams published here are also served as MPEG-DASH (see "MPEG-DASH for audio").
 
-All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls/`, use HTTP Basic authentication with the `[hls]` username and password, and are separate from the "Management API" and its bearer token.
+All routes are on the **admin address** (`admin_listen`) under `/internal/v1/hls/`, use HTTP Basic authentication with the `[adaptive]` username and password, and are separate from the "Management API" and its bearer token.
 
 ### Conventions
 
@@ -6482,7 +6494,7 @@ These are separate and do not borrow from `retained_audio_budget`:
 | Budget | Setting | Notes |
 |---|---|---|
 | Relay workers | `relay_allocation_budget` | At least 2 MiB per relay (up to 64 relays), counted even when a relay is disabled. |
-| HLS | `[hls] allocation_budget`, `rendition_budget` | In-memory segments for all HLS streams. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
+| HLS | `[adaptive] allocation_budget`, `rendition_budget` | In-memory segments for all HLS streams. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
 
 ### Choosing a listener limit
 
@@ -7146,7 +7158,9 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # ---------------------------------------------------------------------------
 # Independent MPEG-TS / packed-audio / fMP4 HLS               (reload credentials, CORS, auth; restart for capacities)
 # ---------------------------------------------------------------------------
-# [hls]
+# [adaptive]
+# hls = true                        # serve HLS playlists; set false for DASH only
+# dash = true                        # serve DASH manifests; set false for HLS only (not both false)
 # username = "hls"
 # secret_file = "secrets/hls-ingest" # or secret = "...". MUST differ from every mount secret
 # cors_origin = "https://player.example" # omit: no CORS
@@ -7162,7 +7176,7 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # directory_listener_window_secs = 60        # window for unique-IP active_listeners
 # directory_session_timeout_secs = 30        # window for GET /api/hls/STREAM/listeners sessions
 # Signed-URL protection per HLS stream (up to 64; key is "/hls/STREAM"):
-# [hls.listener_auth."/hls/private"]
+# [adaptive.listener_auth."/hls/private"]
 # type = "signed_url"
 # secret_file = "secrets/hls-private-signing-key"
 # max_ttl_seconds = 86400

@@ -19,7 +19,7 @@ flowchart LR
 ## 1. Turn HLS on
 
 ```toml
-[hls]
+[adaptive]
 username = "hls"
 secret_file = "secrets/hls-ingest"
 cors_origin = "https://player.example.com"
@@ -28,7 +28,7 @@ cors_origin = "https://player.example.com"
 - The ingest password **must be different** from every mount password.
 - `cors_origin` lets a website on that exact origin play your HLS in a browser. Leave it out if you only serve apps.
 
-Everything else has defaults. See [`[hls]` in the reference](/reference/configuration#hls) for capacity settings.
+Everything else has defaults. See [`[adaptive]` in the reference](/reference/configuration#adaptive) for capacity settings.
 
 ## 2. Publish a stream
 
@@ -102,7 +102,7 @@ Open it in Safari, VLC, or a web player such as hls.js.
 If another program already writes HLS to disk (Liquidsoap's `output.file.hls`, FFmpeg's `hls` muxer, any tool that makes `.m3u8` playlists and segments), Quikcast can serve that directory directly, with no ingest API or producer password.
 
 ```toml
-[hls]
+[adaptive]
 directory = "/var/lib/radio/hls"
 cors_origin = "https://player.example.com"
 ```
@@ -125,9 +125,9 @@ What is served:
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
 
-The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[hls]` itself applies on reload); files and subdirectories can appear and disappear at any time.
+The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
-Directory streams share everything else with ingested HLS: `cors_origin`, [signed links](/guide/signed-urls#hls-streams) (`[hls.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
+Directory streams share everything else with ingested HLS: `cors_origin`, [signed links](/guide/signed-urls#hls-streams) (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
 
 ### Counting listeners
 

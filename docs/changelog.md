@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **`[hls]` is now `[adaptive]`.** The table that turns on HLS also serves MPEG-DASH, so it has a name that says so. Both formats are on by default; set `hls = false` or `dash = false` to serve only one (not both). The old `[hls]` name still works and logs a warning, so existing configurations need no change; a file that has both tables is refused. Changing `hls` or `dash` needs a restart. URLs, the ingest API and the `hls_*` metrics keep their names. See [`[adaptive]`](/reference/configuration#adaptive).
+
 ## 0.4.2 (2026-12-13)
 
 - **Station defaults apply to listed mounts.** `[sources.defaults]` was used only for dynamic mounts. It now also fills in the name, description, genre, website and public flag for encoders on `[[mounts]]` that do not send them. An encoder's own values still win. If you set these for dynamic mounts, listed mounts now show them too. See [`[sources.defaults]`](/reference/configuration#sources-defaults).

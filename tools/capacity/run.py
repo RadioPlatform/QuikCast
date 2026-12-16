@@ -47,7 +47,7 @@ write_timeout_ms=10000
 shutdown_timeout_ms=10000
 '''
     if args.hls:
-        text+='''[hls]
+        text+='''[adaptive]
 secret='disposable-capacity-hls-credential'
 max_streams=16
 renditions_per_stream=8
@@ -59,7 +59,7 @@ rendition_budget=134217728
 allocation_budget=536870912
 '''
         if args.signed:
-            text+='[hls.listener_auth."/hls/live0"]\ntype="signed_url"\nsecret_file="key"\nmax_ttl_seconds=3600\n'
+            text+='[adaptive.listener_auth."/hls/live0"]\ntype="signed_url"\nsecret_file="key"\nmax_ttl_seconds=3600\n'
     if args.ui: text+='[ui]\nenabled=true\nmode="public"\npublic_mounts=["/m0"]\n'
     for i in range(args.mounts):
         text+=f'[[mounts]]\npath="/m{i}"\nsecret="disposable-capacity-source-credential"\n'

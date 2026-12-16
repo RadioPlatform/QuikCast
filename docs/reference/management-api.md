@@ -595,7 +595,7 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 
 With HLS on and nothing published, the result is `[]`.
 
-When [`[hls] directory`](/reference/configuration#directory) is set, each stream folder is listed too, with `"source": "directory"`. A published stream with the same name takes its place. Directory streams have different fields:
+When [`[adaptive] directory`](/reference/configuration#directory) is set, each stream folder is listed too, with `"source": "directory"`. A published stream with the same name takes its place. Directory streams have different fields:
 
 ```json
 {
@@ -643,7 +643,7 @@ curl -i -H "Authorization: Bearer $QUIKCAST_TOKEN" \
 
 ### `GET /api/hls/{stream}/listeners` {#get-api-hls-stream-listeners}
 
-Lists the active listener sessions of a directory stream (see [`[hls] directory`](/reference/configuration#directory)), most recently active first. Returns `[]` when nobody is listening; 404 `hls_not_found` for an unknown stream, an ingested stream (not tracked) or disabled HLS.
+Lists the active listener sessions of a directory stream (see [`[adaptive] directory`](/reference/configuration#directory)), most recently active first. Returns `[]` when nobody is listening; 404 `hls_not_found` for an unknown stream, an ingested stream (not tracked) or disabled HLS.
 
 HLS has no connection, so a session is one client address plus user agent. It is active if it fetched a playlist or segment within [`directory_session_timeout_secs`](/reference/configuration#directory-session-timeout-secs) (default 30). The client address honours `[trusted_proxies]` and `X-Forwarded-For`. At most 10,000 sessions are kept per stream; the least recently active are evicted first. Sessions reset on restart.
 

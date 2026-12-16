@@ -397,7 +397,7 @@ const toml = computed(() => {
       if (r.onDemand) L.push('on_demand = true')
     })
   if (s.hls) {
-    section('[hls]', 'Independent HLS ingest.')
+    section('[adaptive]', 'Independent HLS ingest.')
     L.push(`username = ${q(s.hlsUser)}`, 'secret_file = "secrets/hls-ingest"')
     if (s.hlsCors) L.push(`cors_origin = ${q(s.hlsCors)}`)
   }

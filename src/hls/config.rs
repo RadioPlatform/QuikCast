@@ -6,6 +6,10 @@ pub(crate) const PLAYLIST_CAP: usize = 256 * 1024;
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HlsConfig {
+    /// Serve HLS playlists (`master.m3u8`, `index.m3u8`).
+    pub hls: bool,
+    /// Serve MPEG-DASH manifests (`manifest.mpd`).
+    pub dash: bool,
     pub listener_auth: std::collections::BTreeMap<String, crate::config::ListenerAuthConfig>,
     pub username: String,
     pub secret: Option<String>,
@@ -39,6 +43,8 @@ impl HlsConfig {
 impl Default for HlsConfig {
     fn default() -> Self {
         Self {
+            hls: true,
+            dash: true,
             username: "hls".into(),
             listener_auth: Default::default(),
             secret: None,
@@ -93,6 +99,11 @@ impl HlsConfig {
         .credential()
     }
     pub(crate) fn validate(&self) -> Result<(), Error> {
+        if !self.hls && !self.dash {
+            return Err(Error::Configuration(
+                "adaptive: hls and dash cannot both be false",
+            ));
+        }
         // Check in the original order so bounded segment sizes precede budget arithmetic.
         if !(1..=64).contains(&self.max_streams) {
             return Err(Error::validation("max_streams", "must be 1..=64"));

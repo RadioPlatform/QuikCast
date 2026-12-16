@@ -313,7 +313,7 @@ impl Snapshot {
             .map(|h| {
                 h.ingest_credential()
                     .map(|c| c.map(Arc::new))
-                    .map_err(|e| e.context("hls"))
+                    .map_err(|e| e.context("adaptive"))
             })
             .transpose()?
             .flatten();
@@ -324,7 +324,7 @@ impl Snapshot {
                     .is_some_and(|s| hls.same_secret(s)))
         {
             return Err(Error::Configuration(
-                "hls.secret: HLS and source scopes require different machine secrets",
+                "adaptive.secret: HLS and source scopes require different machine secrets",
             ));
         }
         let hls_cors = config
