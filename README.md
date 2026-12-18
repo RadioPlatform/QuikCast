@@ -43,7 +43,7 @@ Quikcast does not encode or mix audio, schedule playlists or keep long-term list
 
 4. Connect an encoder to port `8000`, mount `/radio.mp3`, username `source`, and open `http://localhost:8000/radio.mp3` in a player.
 
-The [quickstart](https://quikcastdocs.streamafrica.net/guide/quickstart) walks through it step by step. The download already includes the operator console and country database, so you need no Rust, Python or Node.js to run it.
+The [quickstart](https://quikcastdocs.streamafrica.net/guide/quickstart) walks through it step by step.
 
 ## Documentation
 
