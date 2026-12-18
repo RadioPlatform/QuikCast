@@ -62,13 +62,13 @@ watch(() => route.path, reveal)
 }
 ul { list-style: none; margin: 0; padding: 0; }
 .group + .group { margin-top: 28px; }
-.group-title { margin: 0 0 6px 10px; font-size: 0.8125rem; font-weight: 650; color: var(--text); letter-spacing: 0; }
+.group-title { margin: 0 0 6px 12px; font-size: 0.8125rem; font-weight: 700; color: var(--text); letter-spacing: 0; }
 a {
-  display: block; padding: 5px 10px; border-radius: var(--radius-sm); font-size: 0.875rem; line-height: 1.5;
+  display: block; padding: 6px 12px; border-radius: 999px; font-size: 0.875rem; line-height: 1.5;
   color: var(--text-2); text-decoration: none; transition: color 0.15s, background-color 0.15s;
 }
 a:hover { color: var(--text); background: var(--bg-soft); }
-a.active { color: var(--brand-text); background: var(--brand-soft); font-weight: 550; }
+a.active { color: var(--hit-fg); background: var(--hit-bg); font-weight: 650; }
 .site-links { display: none; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 
 @media (min-width: 960px) {

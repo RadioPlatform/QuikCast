@@ -54,7 +54,7 @@ watch(stamp, formatUpdated)
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'home-page': isHome }">
     <a class="skip" href="#main">Skip to content</a>
     <NavBar :menu-open="menuOpen" @menu="menuOpen = !menuOpen" />
 
@@ -89,13 +89,21 @@ watch(stamp, formatUpdated)
     </div>
 
     <footer v-if="footer?.message" class="site-foot">
-      <p>{{ footer.message }}</p>
+      <div class="foot-inner">
+        <p>{{ footer.message }}</p>
+        <nav class="foot-links" aria-label="Elsewhere">
+          <a href="https://streamafrica.net/products/quikcast" target="_blank" rel="noopener">StreamAfrica</a>
+          <a href="https://github.com/radioPlatform/quikcast" target="_blank" rel="noopener">GitHub</a>
+          <a :href="withBase('/changelog')">Changelog</a>
+        </nav>
+      </div>
     </footer>
   </div>
 </template>
 
 <style scoped>
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
+.shell.home-page { background: var(--canvas); }
 .skip {
   position: fixed; left: 12px; top: -60px; z-index: 100; padding: 8px 14px; border-radius: var(--radius-sm);
   background: var(--brand); color: var(--on-brand); font-weight: 550; text-decoration: none; transition: top 0.15s;
@@ -117,8 +125,8 @@ watch(stamp, formatUpdated)
 .updated { margin: 0 0 20px; font-size: 0.8125rem; color: var(--text-3); }
 .pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pager a {
-  display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; text-decoration: none;
-  border: 1px solid var(--line); border-radius: var(--radius); transition: border-color 0.15s, background-color 0.15s;
+  display: flex; flex-direction: column; gap: 2px; padding: 16px 20px; text-decoration: none;
+  border: 1px solid var(--line); border-radius: 20px; transition: border-color 0.15s, background-color 0.15s;
 }
 .pager a:hover { border-color: var(--brand); background: var(--bg-soft); }
 .pager .next { grid-column: 2; text-align: right; }
@@ -126,8 +134,18 @@ watch(stamp, formatUpdated)
 .dir { font-size: 0.75rem; color: var(--text-3); }
 .label { font-weight: 600; color: var(--brand-text); }
 
-.site-foot { border-top: 1px solid var(--line); }
-.site-foot p { max-width: 1400px; margin: 0 auto; padding: 24px; font-size: 0.8125rem; color: var(--text-3); }
+.site-foot { margin-top: 24px; }
+.home-page .site-foot { margin-top: 0; }
+.foot-inner {
+  max-width: 1400px; margin: 0 auto; padding: 28px 24px 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
+  border-top: 1px solid var(--line);
+}
+.home-page .foot-inner { border-top-color: color-mix(in srgb, var(--text) 18%, transparent); }
+.site-foot p { margin: 0; font-size: 0.875rem; color: var(--text-2); }
+.foot-links { display: flex; flex-wrap: wrap; gap: 4px; }
+.foot-links a { padding: 6px 14px; border-radius: 999px; font-size: 0.875rem; font-weight: 550; color: var(--text); text-decoration: none; transition: background-color 0.15s; }
+.foot-links a:hover { background: var(--pill-bg); color: var(--pill-fg); }
+.foot-links a[target='_blank']::after { content: '↗'; margin-left: 4px; font-size: 0.8em; }
 
 @media (max-width: 1199px) {
   .docs.with-outline { grid-template-columns: minmax(0, 720px); }
@@ -138,7 +156,7 @@ watch(stamp, formatUpdated)
   .docs { padding: 32px 20px 72px; }
   .pager { grid-template-columns: 1fr; }
   .pager .next { grid-column: 1; }
-  .site-foot p { padding: 20px; }
+  .foot-inner { padding: 24px 20px 32px; }
 }
 </style>
 

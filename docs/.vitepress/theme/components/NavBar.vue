@@ -125,49 +125,46 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 .links { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .links a {
-  padding: 6px 12px; border-radius: var(--radius-sm); font-size: 0.875rem; font-weight: 500;
+  padding: 7px 14px; border-radius: 999px; font-size: 0.9375rem; font-weight: 600;
   color: var(--text-2); text-decoration: none; white-space: nowrap; transition: color 0.15s, background-color 0.15s;
 }
-.links a:hover { color: var(--text); background: var(--bg-soft); }
-.links a.active { color: var(--text); background: var(--bg-sunken); }
+.links a:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.links a.active { color: var(--pill-fg); background: var(--pill-bg); }
 .links a[target='_blank']::after { content: '↗'; margin-left: 4px; font-size: 0.8em; color: var(--text-3); }
 
 .tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .search {
-  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; cursor: pointer;
-  background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 8px 0 14px; cursor: pointer;
+  background: var(--bg-soft); border: 1px solid var(--line-strong); border-radius: 999px;
   color: var(--text-3); font-size: 0.875rem; transition: border-color 0.15s, color 0.15s;
 }
 .search:hover { border-color: var(--line-strong); color: var(--text-2); }
-.search-label { min-width: 120px; text-align: left; }
-.search kbd { font-family: var(--font-mono); font-size: 0.6875rem; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); color: var(--text-3); }
+.search-label { min-width: 110px; text-align: left; }
+.search kbd { font-family: var(--font-mono); font-size: 0.6875rem; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg); color: var(--text-3); }
 
 .icon-btn {
-  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; cursor: pointer;
-  background: none; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text-2);
+  display: grid; place-items: center; width: 38px; height: 38px; padding: 0; cursor: pointer;
+  background: none; border: 1px solid transparent; border-radius: 999px; color: var(--text-2);
   transition: background-color 0.15s, color 0.15s;
 }
-.icon-btn:hover { background: var(--bg-soft); color: var(--text); }
+.icon-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 a.icon-btn { text-decoration: none; }
 .menu { display: none; margin-left: -8px; }
 
-.theme { display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); }
+.theme { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-soft); }
 .theme-btn {
-  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; cursor: pointer;
-  background: none; border: 0; border-radius: 6px; color: var(--text-3); transition: background-color 0.15s, color 0.15s;
+  display: grid; place-items: center; width: 30px; height: 30px; padding: 0; cursor: pointer;
+  background: none; border: 0; border-radius: 999px; color: var(--text-3); transition: background-color 0.15s, color 0.15s;
 }
 .theme-btn:hover { color: var(--text); }
 /* Active state follows the attribute set by the inline head script, so there is no flicker before hydration. */
-:global(html[data-theme='light']) .theme-btn[data-mode='light'],
-:global(html[data-theme='system']) .theme-btn[data-mode='system'],
-:global(html[data-theme='dark']) .theme-btn[data-mode='dark'] { background: var(--bg-elev); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
 
 @media (max-width: 959px) {
   .menu { display: grid; }
   .links { display: none; }
   .nav-inner { gap: 12px; padding: 0 16px; }
-  .search { margin-left: auto; width: 34px; padding: 0; justify-content: center; background: none; border-color: transparent; color: var(--text-2); }
-  .search:hover { background: var(--bg-soft); color: var(--text); border-color: transparent; }
+  .search { margin-left: auto; width: 38px; padding: 0; justify-content: center; background: none; border-color: transparent; color: var(--text-2); }
+  .search:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); border-color: transparent; }
   .search-label, .search kbd { display: none; }
   .tools { margin-left: auto; }
   .tools .search { margin-left: 0; }
@@ -175,6 +172,19 @@ a.icon-btn { text-decoration: none; }
 </style>
 
 <style>
+html[data-theme='light'] .nav .theme-btn[data-mode='light'],
+html[data-theme='system'] .nav .theme-btn[data-mode='system'],
+html[data-theme='dark'] .nav .theme-btn[data-mode='dark'] { background: var(--pill-bg); color: var(--pill-fg); }
+.home-page .nav { background: var(--canvas); border-bottom-color: transparent; }
+.home-page .nav .search { background: var(--cream); border-color: transparent; color: var(--ink); }
+.home-page .nav .search kbd { background: #fff; }
+html.dark .home-page .nav .search { background: var(--bg-soft); border-color: var(--line-strong); color: var(--text-3); }
+html.dark .home-page .nav .search kbd { background: var(--bg); }
+.home-page .nav .theme { background: var(--cream); border-color: transparent; }
+html.dark .home-page .nav .theme { background: var(--bg-soft); border-color: var(--line-strong); }
+@media (max-width: 959px) {
+  html .home-page .nav .search, html.dark .home-page .nav .search { background: none; border-color: transparent; color: var(--text-2); width: 38px; padding: 0; justify-content: center; }
+}
 html.dark .nav .logo-light { display: none; }
 html.dark .nav .logo-dark { display: block; }
 </style>
