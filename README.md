@@ -53,8 +53,6 @@ Everything is at <https://quikcastdocs.streamafrica.net/>:
 - [Reference](https://quikcastdocs.streamafrica.net/reference/configuration): configuration, command line, management API and metrics
 - [Changelog](https://quikcastdocs.streamafrica.net/changelog): what changed in each release
 
-The documentation source is in [`docs/`](docs/); see [`docs/README.md`](docs/README.md) to work on it.
-
 ## Security
 
 Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
