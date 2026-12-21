@@ -1,5 +1,5 @@
 /* Quikcast docs: design tokens.
-   Quikcast blue on cool neutrals, navy in dark mode. Light is the default; .dark is set by the theme. */
+   Quikcast blue on cool neutrals, black in dark mode. Light is the default; .dark is set by the theme. */
 
 :root {
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -57,16 +57,16 @@
 }
 
 :root.dark {
-  --bg: #0b1226;
-  --bg-soft: #101a36;
-  --bg-sunken: #18254a;
-  --bg-elev: #111b38;
-  --line: #1f2c54;
-  --line-strong: #31427a;
+  --bg: #000000;
+  --bg-soft: #0e0e0f;
+  --bg-sunken: #1a1a1c;
+  --bg-elev: #111112;
+  --line: #222224;
+  --line-strong: #38383b;
 
-  --text: #eef1f8;
-  --text-2: #b4bcd2;
-  --text-3: #8f9ab8;
+  --text: #ededee;
+  --text-2: #b4b4b8;
+  --text-3: #8c8c92;
 
   --brand: #2563eb;
   --brand-hover: #3b73f0;

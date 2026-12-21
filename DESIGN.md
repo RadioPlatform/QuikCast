@@ -285,5 +285,5 @@ Mermaid uses the plugin's neutral theme in light and its dark theme in dark mode
 - **Palette:** Quikcast blue `#2563eb` on cool neutrals. There is no yellow or cream anywhere.
 - **Home page:** the spec-sheet layout: headline and two actions beside the quickstart code, then a hairline-ruled index of topics. No hero card, screenshots or colour bands.
 - **Chrome:** 64px nav with pill links, search and theme switch. The active link sits on the Sunken wash; the active sidebar item is a soft blue pill. Radii are 10–12px, and pills for controls.
-- **Dark mode:** navy `#0b1226` surfaces instead of near-black, text `#eef1f8`.
+- **Dark mode:** neutral black `#000000` with grey surfaces and no blue tint, text `#ededee`.
 - Tokens live in `docs/.vitepress/theme/styles/tokens.css`. The home page is `components/Home.vue`.
