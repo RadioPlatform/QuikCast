@@ -1,6 +1,6 @@
 # What is Quikcast?
 
-Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP, HLS or MPEG-DASH. Audio passes through without being re-encoded.
+Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP. Audio passes through without being re-encoded. Quikcast can also serve [HLS](/guide/hls) and [MPEG-DASH](/guide/dash) from segments your own producer supplies.
 
 ```mermaid
 flowchart LR
