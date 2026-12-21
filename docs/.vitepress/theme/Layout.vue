@@ -103,7 +103,6 @@ watch(stamp, formatUpdated)
 
 <style scoped>
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
-.shell.home-page { background: var(--canvas); }
 .skip {
   position: fixed; left: 12px; top: -60px; z-index: 100; padding: 8px 14px; border-radius: var(--radius-sm);
   background: var(--brand); color: var(--on-brand); font-weight: 550; text-decoration: none; transition: top 0.15s;
@@ -140,7 +139,6 @@ watch(stamp, formatUpdated)
   max-width: 1400px; margin: 0 auto; padding: 28px 24px 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
   border-top: 1px solid var(--line);
 }
-.home-page .foot-inner { border-top-color: color-mix(in srgb, var(--text) 18%, transparent); }
 .site-foot p { margin: 0; font-size: 0.875rem; color: var(--text-2); }
 .foot-links { display: flex; flex-wrap: wrap; gap: 4px; }
 .foot-links a { padding: 6px 14px; border-radius: 999px; font-size: 0.875rem; font-weight: 550; color: var(--text); text-decoration: none; transition: background-color 0.15s; }

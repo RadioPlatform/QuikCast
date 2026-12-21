@@ -175,16 +175,6 @@ a.icon-btn { text-decoration: none; }
 html[data-theme='light'] .nav .theme-btn[data-mode='light'],
 html[data-theme='system'] .nav .theme-btn[data-mode='system'],
 html[data-theme='dark'] .nav .theme-btn[data-mode='dark'] { background: var(--pill-bg); color: var(--pill-fg); }
-.home-page .nav { background: var(--canvas); border-bottom-color: transparent; }
-.home-page .nav .search { background: var(--cream); border-color: transparent; color: var(--ink); }
-.home-page .nav .search kbd { background: #fff; }
-html.dark .home-page .nav .search { background: var(--bg-soft); border-color: var(--line-strong); color: var(--text-3); }
-html.dark .home-page .nav .search kbd { background: var(--bg); }
-.home-page .nav .theme { background: var(--cream); border-color: transparent; }
-html.dark .home-page .nav .theme { background: var(--bg-soft); border-color: var(--line-strong); }
-@media (max-width: 959px) {
-  html .home-page .nav .search, html.dark .home-page .nav .search { background: none; border-color: transparent; color: var(--text-2); width: 38px; padding: 0; justify-content: center; }
-}
 html.dark .nav .logo-light { display: none; }
 html.dark .nav .logo-dark { display: block; }
 </style>

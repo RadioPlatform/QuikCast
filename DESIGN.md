@@ -280,12 +280,10 @@ Mermaid uses the plugin's neutral theme in light and its dark theme in dark mode
 - The external-link arrow in the top bar and the mac shortcut glyph are text glyphs standing in for icons.
 - The config generator hard-codes syntax token colours, 10px card radius and px type sizes outside the token system.
 
-## Brand layer: landing page and chrome
+## Brand layer: chrome
 
-The landing page and the site chrome follow the StreamAfrica look; reading pages keep the spec-sheet system above.
-
-- **Palette:** Quikcast blue `#2563eb`, sun `#ffc21a`, ink `#0d1b3d`, cream `#fff4d6`. Sun is a fill carrying ink text (the landing canvas, the active sidebar item), never text on white.
-- **Landing page:** a sun canvas in light mode and navy in dark. A large blue hero card, cream cards with 40px corners, an ink band (sun in dark mode) for the API, pill buttons and a blue closing card.
-- **Chrome:** 64px nav with pill links, search and theme switch. The active link is ink (sun in dark mode), the active sidebar item is a sun-soft pill. Radii are 10–12px in content, 20–40px on the landing page, and pills for controls.
+- **Palette:** Quikcast blue `#2563eb` on cool neutrals. There is no yellow or cream anywhere.
+- **Home page:** the spec-sheet layout: headline and two actions beside the quickstart code, then a hairline-ruled index of topics. No hero card, screenshots or colour bands.
+- **Chrome:** 64px nav with pill links, search and theme switch. The active link sits on the Sunken wash; the active sidebar item is a soft blue pill. Radii are 10–12px, and pills for controls.
 - **Dark mode:** navy `#0b1226` surfaces instead of near-black, text `#eef1f8`.
-- Tokens live in `docs/.vitepress/theme/styles/tokens.css`. The landing page is `components/Home.vue`.
+- Tokens live in `docs/.vitepress/theme/styles/tokens.css`. The home page is `components/Home.vue`.

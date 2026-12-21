@@ -6,12 +6,12 @@ This file is the complete documentation for configuring **Quikcast**, a self-hos
 
 1. Read **"Core facts"** and **"Agent workflow"** below first. They are enough for most tasks.
 2. Use the **"Task recipes"** to find the smallest config for what the user wants.
-3. Look up exact keys, defaults and ranges in **Part 5 (Configuration reference)** or **Appendix A** (one TOML file listing every option with its default).
+3. Look up exact keys, defaults and ranges in **Part 5 (Configuration reference)** or **Appendix A** (an example config listing every option with its default).
 4. Always finish by running `quikcast --config <file> --check`.
 
 ## Core facts
 
-- **Configuration is one TOML file** (max 128 KiB), passed with `--config PATH` or the `QUIKCAST_CONFIG` environment variable. There is no built-in default location; the service that the install script sets up uses `/etc/quikcast/quikcast.toml`.
+- **Each Quikcast process reads its own config** (TOML, max 128 KiB), passed with `--config PATH` or the `QUIKCAST_CONFIG` environment variable. There is no built-in default location; the service that the install script sets up uses `/etc/quikcast/quikcast.toml`.
 - **Unknown keys are rejected at startup.** A typo is an error, never silently ignored. Do not invent keys; only use keys that appear in this file.
 - **Root keys first.** `listen`, `admin_listen` and `log_filter` must come before the first `[table]` header, or TOML assigns them to that table.
 - **`*_file` paths resolve relative to the config file's directory**, not the working directory. `~` and `$VARIABLES` are not expanded.
@@ -133,7 +133,7 @@ Internal cross-references in the pages below read `(see "Page title")` and point
 
 ## What is Quikcast?
 
-Quikcast is a live audio streaming server. Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP or HLS. It ships as one binary, takes one TOML file, and passes audio through without re-encoding.
+Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP, HLS or MPEG-DASH. Audio passes through without being re-encoded.
 
 ```mermaid
 flowchart LR

@@ -1,6 +1,6 @@
 # Quikcast
 
-Quikcast is a live audio streaming server for internet radio and broadcasts. Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP, HLS or MPEG-DASH. It is one binary with one TOML configuration file, and it passes audio through without re-encoding.
+Quikcast is a live audio streaming server for internet radio and broadcasts. Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP, HLS or MPEG-DASH. It ships as a single binary and passes audio through without re-encoding.
 
 ## Features
 

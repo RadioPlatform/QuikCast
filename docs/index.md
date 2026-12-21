@@ -29,9 +29,15 @@ features:
   - title: Easy to run
     details: Health checks, Prometheus metrics, config reloads and a Docker image.
     link: /guide/production
+  - title: Configuration reference
+    details: Every key, with its type, default and limits.
+    link: /reference/configuration
+  - title: Management API
+    details: Mounts, sources, listeners and bans over REST, plus live events.
+    link: /reference/management-api
 ---
 
-## The whole thing in 60 seconds
+## Quickstart
 
 Create a password, a config file, and start the server:
 

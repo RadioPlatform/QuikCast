@@ -1,16 +1,9 @@
 /* Quikcast docs: design tokens.
-   StreamAfrica brand: Quikcast blue, sun yellow, ink navy and cream. Light is the default; .dark is set by the theme. */
+   Quikcast blue on cool neutrals, navy in dark mode. Light is the default; .dark is set by the theme. */
 
 :root {
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-
-  /* StreamAfrica palette. Yellow is a fill with navy text, never text on white. */
-  --sun: #ffc21a;
-  --sun-soft: #ffeeb3;
-  --ink: #0d1b3d;
-  --cream: #fff4d6;
-  --coral: #ff4d2e;
 
   --bg: #ffffff;
   --bg-soft: #f6f7fa;
@@ -23,12 +16,10 @@
   --text-2: #43506b;
   --text-3: #5b6781;
 
-  /* The landing page sits on the sun; reading pages stay white. */
-  --canvas: var(--sun);
-  --pill-bg: var(--ink);
-  --pill-fg: var(--cream);
-  --hit-bg: var(--sun-soft);
-  --hit-fg: var(--ink);
+  --pill-bg: var(--bg-sunken);
+  --pill-fg: var(--text);
+  --hit-bg: var(--brand-soft);
+  --hit-fg: var(--brand-text);
 
   --brand: #2563eb;
   --brand-hover: #1d4ed8;
@@ -43,9 +34,7 @@
 
   --radius: 12px;
   --radius-sm: 10px;
-  --radius-lg: 28px;
-  --radius-xl: 40px;
-  --popover-shadow: 0 12px 32px -8px rgba(13, 27, 61, 0.2), 0 2px 6px rgba(13, 27, 61, 0.07);
+  --popover-shadow: 0 12px 32px -8px rgba(15, 26, 51, 0.2), 0 2px 6px rgba(15, 26, 51, 0.07);
 
   --nav-h: 64px;
   --sidebar-w: 264px;
@@ -78,12 +67,6 @@
   --text: #eef1f8;
   --text-2: #b4bcd2;
   --text-3: #8f9ab8;
-
-  --canvas: var(--bg);
-  --pill-bg: var(--sun);
-  --pill-fg: var(--ink);
-  --hit-bg: rgba(255, 194, 26, 0.15);
-  --hit-fg: var(--sun);
 
   --brand: #2563eb;
   --brand-hover: #3b73f0;
