@@ -2,7 +2,7 @@
 
 `user-country.mmdb` is the combined IPv4/IPv6 **user-country** dataset from
 [sapics/ip-location-db](https://github.com/sapics/ip-location-db), retrieved
-2026-11-16 from the `latest` release. Upstream recommends this dataset for
+2026-12-21 from the `latest` release. Upstream recommends this dataset for
 end-user country lookups and distributes it under the
 [Public Domain Dedication and License v1.0](https://opendatacommons.org/licenses/pddl/1.0/)
 (see `LICENSE-PDDL.html`).
