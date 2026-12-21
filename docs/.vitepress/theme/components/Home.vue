@@ -15,10 +15,7 @@ const topics = computed(() => (frontmatter.value.features ?? []) as Topic[])
     <section class="top">
       <div>
         <h1>Quikcast documentation</h1>
-        <div class="about">
-          <p>Encoders publish to named mounts, such as <code>/radio.mp3</code>, over the Icecast source protocol. Listeners play a mount over HTTP, and the audio passes through without being re-encoded.</p>
-          <p>HLS and MPEG-DASH are served from segments your own producer uploads through a private ingest API or writes to a directory. Quikcast does not create them.</p>
-        </div>
+        <p class="about">A self-hosted audio streaming server for internet radio and live broadcasts, shipped as a single binary. It serves Icecast-style streams, HLS and MPEG-DASH, with relays, backup streams, access control and an operator console built in.</p>
         <div class="actions">
           <a
             v-for="a in hero.actions ?? []"
@@ -57,9 +54,7 @@ h1 { margin: 0; font-size: clamp(2.25rem, 1.4rem + 2.6vw, 3.25rem); line-height:
 .btn.plain { border-color: var(--line-strong); color: var(--text); }
 .btn.plain:hover { border-color: var(--text-3); background: var(--bg-soft); }
 
-.about { margin-top: 20px; color: var(--text-2); }
-.about p { margin: 0 0 12px; }
-.about code { font-family: var(--font-mono); font-size: 0.86em; padding: 2px 5px; border-radius: 5px; background: var(--bg-sunken); color: var(--text); }
+.about { margin: 20px 0 0; color: var(--text-2); }
 
 /* Quickstart (the page's Markdown body) */
 .demo :deep(h2) { margin: 0 0 12px; padding: 0; border: 0; font-size: 1.1875rem; }
