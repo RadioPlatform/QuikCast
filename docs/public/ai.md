@@ -117,7 +117,7 @@ With `--service` the configuration is `/etc/quikcast/quikcast.toml` and secrets 
 
 - Part 1: Getting started: What is Quikcast?, Install, Quickstart, Connect an encoder
 - Part 2: Streaming: Streams and mounts, Backup streams (fallback), Keep listeners connected (silence), Relay another station, Primary and replica servers, HLS for browsers and apps, MPEG-DASH for audio, Icecast-compatible admin API
-- Part 3: Security: Limit who can listen, Write security rules, Signed, expiring links, HTTPS and proxies
+- Part 3: Security: Limit who can listen, Write security rules, Signed, expiring links, Ask your application (URL authentication), HTTPS and proxies
 - Part 4: Running it: Operator console, Monitoring, Production checklist, Deploy on Dokploy, Troubleshooting
 - Part 5: Reference: Configuration reference, Command line and signals, Rules language, Management API, HLS ingest API, Metrics, Capacity and limits, Glossary
 - Part 6: Client libraries: Client libraries, PHP client
@@ -172,13 +172,13 @@ The full list is in the "Glossary".
 - **It does not encode or mix audio.** Quikcast forwards audio that is already encoded. Use BUTT, Liquidsoap or FFmpeg to produce it.
 - **It is not an auto-DJ.** Scheduling, playlists and live-over-automation switching belong in a tool such as Liquidsoap (see below).
 - **It does not store history.** Listener statistics live in memory and reset on restart. Scrape the "Metrics" if you want long-term graphs.
-- **It has no user accounts.** Access is controlled by passwords, network rules and signed links that your own application issues.
+- **It has no user accounts.** Access is controlled by passwords, network rules, and signed links or an authentication URL that your own application handles.
 
 ### How it fits with Icecast and Liquidsoap
 
 If you are coming from Icecast, encoders connect the same way, so BUTT, Liquidsoap and FFmpeg settings carry over. Title updates use the same `/admin/metadata` request, and control panels that read listener counts and IPs from Icecast's admin API (see "Icecast-compatible admin API") can read them from Quikcast.
 
-Quikcast is not a full drop-in for Icecast. Configuration is different: it uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored. Access control uses Quikcast's own rules (see "Write security rules") and signed links rather than Icecast's authentication hooks. Some Icecast admin endpoints and web pages are not implemented; see "Icecast-compatible admin API".
+Quikcast is not a full drop-in for Icecast. Configuration is different: it uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored. Access control uses Quikcast's own rules (see "Write security rules"), signed links and Icecast-style URL authentication (see "Ask your application (URL authentication)") for listeners; Icecast's source and mount hooks are not supported. Some Icecast admin endpoints and web pages are not implemented; see "Icecast-compatible admin API".
 
 If you use Liquidsoap, keep it. Liquidsoap decides what plays (playlists, a live DJ taking over, jingles) and Quikcast delivers the result to your audience.
 
@@ -1526,7 +1526,7 @@ What is served:
 
 The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
-Directory streams share everything else with ingested HLS: `cors_origin`, signed links (see "Signed, expiring links") (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
+Directory streams share everything else with ingested HLS: `cors_origin`, signed links (see "Signed, expiring links") (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. With signed links, Quikcast adds the query to the addresses in your muxer's playlists. Addresses with a host name, such as `https://cdn.example/a.ts`, are left unsigned, so keep them relative. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
 
 #### Counting listeners
 
@@ -1690,7 +1690,17 @@ It plays at `/hls/radio/manifest.mpd`. Quikcast serves the MPD exactly as your m
 
 ### Protect a stream
 
-Signed links (see "Signed, expiring links") work on published streams: request `manifest.mpd` with the signed query, and Quikcast adds it to every segment address in the manifest. A **directory** MPD cannot be rewritten, so streams that use signed links answer `404` for it.
+Signed links (see "Signed, expiring links") work on published and directory streams. Request `manifest.mpd` with the signed query, and Quikcast adds it to every segment address in the manifest. The file on disk is not changed.
+
+A directory manifest must say where its segments are with `SegmentTemplate` or `SegmentList`, using addresses on the same server. FFmpeg's `-use_template 1`, shown above, does this. When a stream uses signed links, a manifest answers `404` if it has any of these:
+
+- a `Representation` with neither `SegmentTemplate` nor `SegmentList`, such as single-file output
+- a segment address with a host name, such as `https://cdn.example/…`
+- a `BaseURL` that is not a relative folder ending in `/`
+- byte ranges without their own file address, `Location`, `PatchLocation` or `xlink` references
+- a document type declaration, or more than 1 MiB of signed output
+
+To see why a manifest was refused, set `log_filter = "quikcast=debug"` (see "Configuration reference") and restart Quikcast.
 
 ### Not supported
 
@@ -1725,9 +1735,41 @@ curl -u "admin:$(cat secrets/icecast-admin)" \
 | `/admin/listmounts` | Live mounts and listener counts |
 | `/admin/listclients?mount=…` | Each listener's IP, user agent, seconds connected and ID |
 | `/admin/killclient?mount=…&id=…` | Disconnects one listener |
+| `/admin/killsource?mount=…` | Disconnects the encoder or relay feeding a mount |
+| `/admin/moveclients?mount=…&destination=…` | Moves a mount's listeners to another live mount |
+| `/admin/fallbacks?mount=…&fallback=…` | Changes a mount's backup stream |
 | `/status-json.xsl` | Public JSON status with no login. Clients use it as a fallback when `/admin/stats` fails |
 
 Listener IDs are numbers, as in Icecast. A title written "Artist - Title" is reported as separate artist and title. Behind a proxy, set up `[trusted_proxies]` (see "Configuration reference") so the IPs reported are the real listeners', not the proxy's.
+
+### Move listeners
+
+```sh
+curl -u "admin:$(cat secrets/icecast-admin)" \
+  "http://127.0.0.1:8000/admin/moveclients?mount=/radio.mp3&destination=/event.mp3"
+```
+
+Listeners stay connected and switch at the next frame of audio. They then follow the destination's own backup stream, and stay there even while the original mount is still live.
+
+- The destination must have a source, and both streams must be the same format.
+- Only **MP3 and AAC (ADTS)** listeners can be moved. Ogg and FLAC cannot change stream without reconnecting.
+- A listener stays where it is if the destination is full.
+- The reply means the move was accepted. Check the listener list to see it happen.
+
+Use the same sample rate and channels on both streams, or some players will stutter at the switch. The destination's access rules (see "Limit who can listen") and signed links are not rechecked for listeners you move.
+
+### Change a backup stream
+
+```sh
+curl -u "admin:$(cat secrets/icecast-admin)" \
+  "http://127.0.0.1:8000/admin/fallbacks?mount=/radio.mp3&fallback=/backup.mp3"
+```
+
+This sets the mount's `fallback` (see "Backup streams (fallback)"), including for MP3 and AAC listeners already connected. An empty `fallback=` removes it. Both mounts must be listed in the configuration.
+
+> **Warning: Not saved**
+>
+> The change lasts until the next reload or restart, when the configuration file applies again. Set `fallback` in the file to keep it.
 
 ### Point a client at it
 
@@ -1739,11 +1781,11 @@ Many Icecast clients log in as the user `admin` with no way to change it, so lea
 
 ### Security
 
-`/admin/listclients` exposes listener IP addresses, so treat the credential as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
+`/admin/listclients` exposes listener IP addresses, and the same credential can disconnect sources, move listeners and change backup streams, so treat it as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
 
 ### Not supported
 
-`/admin/moveclients`, `/admin/fallbacks` and the per-mount web admin pages are not implemented. Manage mounts in the config file or the "Management API".
+Icecast's web admin pages and `/admin/manageauth` are not implemented. Use the "Operator console" or the "Management API".
 
 ---
 
@@ -2311,7 +2353,107 @@ type = "signed_url"
 secret_file = "secrets/members-key"
 ```
 
-Sign `/hls/members` and put `expires` and `sig` on the master playlist URL. Quikcast copies them into the playlist entries it generates, so players follow signed links all the way down.
+Sign `/hls/members` and put `expires` and `sig` on the master playlist URL. Quikcast copies them into the playlist entries, so players follow signed links all the way down. This covers published streams and directory streams, but an address on another host never receives the signature. For DASH, see "MPEG-DASH for audio".
+
+## Ask your application (URL authentication)
+
+Quikcast can ask **your own application** about every listener before letting them in, the way Icecast's URL authentication does. Use it when the answer must be decided at the moment of connection, for example to allow one stream per account. If an expiring link is enough, signed links (see "Signed, expiring links") are simpler and keep working when your application is down.
+
+It uses Icecast's field and header names, so a script written for Icecast's `listener_add` works unchanged.
+
+### Turn it on
+
+```toml
+[[mounts]]
+path = "/members.mp3"
+secret_file = "secrets/members-source"
+
+[mounts.listener_auth]
+type = "url"
+listener_add = "https://example.com/auth"
+listener_remove = "https://example.com/auth"
+```
+
+A player then connects with whatever your application expects, such as `/members.mp3?token=abc` or an HTTP Basic user name and password.
+
+### What your application receives
+
+Before any audio is sent, Quikcast makes a form-encoded `POST`:
+
+| Field | Value |
+|---|---|
+| `action` | `listener_add` |
+| `client` | A number for this listener, the same as their `ID` in `/admin/listclients` |
+| `mount` | The mount path and query, such as `/members.mp3?token=abc` |
+| `user`, `pass` | The HTTP Basic credentials the player sent, or empty |
+| `ip` | The listener's address, after `[trusted_proxies]` (see "Configuration reference") |
+| `agent` | The player's `User-Agent` |
+| `server`, `port` | The host name the player used, and the port Quikcast listens on |
+
+### What it answers
+
+The response needs a `2xx` status **and** the admitting header.
+
+| Response header | Effect |
+|---|---|
+| `icecast-auth-user: 1` | The listener is admitted |
+| `icecast-auth-timelimit: 3600` | Disconnect them after this many seconds |
+| `icecast-auth-message: …` | A reason for refusing, written to the debug log |
+
+```js
+import { createServer } from 'node:http'
+
+createServer((req, res) => {
+  let body = ''
+  req.on('data', chunk => (body += chunk))
+  req.on('end', () => {
+    const fields = new URLSearchParams(body)
+    const mount = new URL(fields.get('mount') ?? '/', 'http://localhost')
+
+    if (fields.get('action') === 'listener_add' && mount.searchParams.get('token') === 'abc') {
+      res.setHeader('icecast-auth-user', '1')
+    }
+    res.end()
+  })
+}).listen(3000, '127.0.0.1')
+```
+
+| Outcome | What the player gets |
+|---|---|
+| Admitted | The stream |
+| Answered without `icecast-auth-user: 1` | `401` with a Basic challenge |
+| No answer in `timeout_ms`, an error status, or `max_pending` checks already waiting | `503` |
+
+### When a listener leaves
+
+If `listener_remove` is set, Quikcast posts `action=listener_remove` with the same `server`, `port`, `client`, `mount`, `user` and `pass`, plus `duration` in seconds.
+
+Treat it as best effort. A notice can be lost if your application is down or Quikcast stops, and it is not retried, so let your own records expire too. It can also arrive for a `client` you never admitted, when a player gave up while you were still answering.
+
+### Prove the call is from Quikcast
+
+Give Quikcast a user name and password, and have your application check them:
+
+```toml
+[mounts.listener_auth]
+type = "url"
+listener_add = "https://example.com/auth"
+username = "quikcast"
+secret_file = "secrets/auth-callback"
+```
+
+They are sent as HTTP Basic. Use `https://` unless the application is on the same machine or a private network, because the request also carries your listeners' passwords.
+
+### Good to know
+
+- Access rules (see "Limit who can listen") and bans are checked first, so blocked visitors never reach your application.
+- It protects mounts listed in the configuration. HLS and DASH use signed links (see "Signed, expiring links").
+- `HEAD` requests and `.m3u`, `.pls` or `.xspf` playlists do not call your application. Playlists keep the query, so the stream request inside them does.
+- Listeners moved with `/admin/moveclients` (see "Icecast-compatible admin API") are not checked again.
+- A mount that uses it is not shared with replicas (see "Primary and replica servers").
+- Refusals are counted in `listener_url_auth_denied_total`.
+
+Every key is described under `[mounts.listener_auth]` (see "Configuration reference").
 
 ## HTTPS and proxies
 
@@ -3359,6 +3501,9 @@ password_file = "secrets/icecast-admin"
 | `/admin/listmounts` | Live mounts with their listener counts |
 | `/admin/listclients?mount=/radio.mp3` | One `<listener>` per client with `IP`, `UserAgent`, `Connected` (seconds) and `ID` |
 | `/admin/killclient?mount=/radio.mp3&id=…` | Disconnects that listener |
+| `/admin/killsource?mount=/radio.mp3` | Disconnects the mount's encoder or relay |
+| `/admin/moveclients?mount=/a.mp3&destination=/b.mp3` | Moves MP3 or AAC listeners to another live mount. See "Icecast-compatible admin API" |
+| `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See "Icecast-compatible admin API" |
 | `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
 
 A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as remote management, so `throttle_exempt_ips` applies here too.
@@ -3770,12 +3915,33 @@ bind_ip = false
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
-| `type` | `"none"` | `"none"`, `"signed_url"` | `"none"` leaves the mount public. |
+| `type` | `"none"` | `"none"`, `"signed_url"`, `"url"` | `"none"` leaves the mount public. |
 | `secret_file` | none | 32–4,096 bytes | HMAC key shared with your application. Required for `signed_url`. |
 | `max_ttl_seconds` | `86400` | 1–604,800 | The furthest in the future a link may expire. Longer links are refused. |
 | `clock_skew_seconds` | `0` | 0–60 | Extra time after expiry a link is still accepted, to tolerate clock drift. |
 | `previous_secret_files` | `[]` | up to 4 files | Older keys that still verify links, so you can rotate the key (see "Signed, expiring links") without breaking links already issued. Same size rules as `secret_file`; each key must be different. |
 | `bind_ip` | `false` | `true`, `false` | Also sign the listener's IP address, so a link only works from the address it was made for. See "Signed, expiring links". |
+
+With `type = "url"`, Quikcast instead asks your application about each listener. See "Ask your application (URL authentication)".
+
+```toml
+[mounts.listener_auth]
+type = "url"
+listener_add = "https://example.com/auth"
+listener_remove = "https://example.com/auth"
+username = "quikcast"
+secret_file = "secrets/auth-callback"
+timeout_ms = 3000
+max_pending = 64
+```
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `listener_add` | required | `http://` or `https://` URL | Asked before a listener is admitted. |
+| `listener_remove` | none | `http://` or `https://` URL | Told when a listener leaves. |
+| `username`, `secret_file` | none | set both or neither | HTTP Basic credentials Quikcast sends with each call. |
+| `timeout_ms` | `3000` | 100–30,000 | No answer in this time refuses the listener. |
+| `max_pending` | `64` | 1–1,024 | Checks waiting at once for this mount. More are refused. |
 
 #### `[mounts.access]`
 
@@ -6349,6 +6515,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_per_ip_rejected_total` | counter | Listeners refused with `429` for holding too many connections from one address. |
 | `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired signed link (see "Signed, expiring links"). |
+| `listener_url_auth_denied_total` | counter | Listeners refused by URL authentication (see "Ask your application (URL authentication)"), or because it did not answer. |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
 | `rules_evaluations_total` | counter | Times the rules file (see "Rules language") decided on a listener or encoder. |
 | `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |
@@ -6959,7 +7126,8 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # Icecast-compatible admin API                                          (reload)
 # ---------------------------------------------------------------------------
 # Lets Icecast control panels and monitoring tools poll Quikcast as a remote Icecast server:
-# /admin/stats, /admin/listmounts, /admin/listclients (listener IPs) and /admin/killclient
+# /admin/stats, /admin/listmounts, /admin/listclients (listener IPs), /admin/killclient,
+# /admin/killsource, /admin/moveclients and /admin/fallbacks
 # on the public listener. Off unless this section exists. Do not expose it to the internet.
 # [icecast_admin]
 # username = "admin"                          # default "admin"
@@ -7041,6 +7209,15 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret_file = "secrets/radio-signing-key"
 # max_ttl_seconds = 86400            # longest accepted expiry
 # clock_skew_seconds = 0
+# Or ask your application, as Icecast's URL authentication does:
+# [mounts.listener_auth]
+# type = "url"
+# listener_add = "https://example.com/auth"     # admits with the header "icecast-auth-user: 1"
+# listener_remove = "https://example.com/auth"  # optional
+# username = "quikcast"                         # optional HTTP Basic, with secret_file
+# secret_file = "secrets/auth-callback"
+# timeout_ms = 3000                             # 100..=30000
+# max_pending = 64                              # 1..=1024
 
 # Listener restrictions for this mount (ANDed with the global [access]).
 # [mounts.access]

@@ -2,7 +2,7 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
+## 0.4.4 (2026-12-23)
 
 - **URL listener authentication.** A mount can ask your application about each listener, using Icecast's `listener_add` and `listener_remove` fields and `icecast-auth-user` header. See [Ask your application](/guide/url-auth).
 - **More of the Icecast admin API.** `/admin/killsource`, `/admin/moveclients` and `/admin/fallbacks` now work, so control panels can disconnect a source, move listeners between mounts and change a backup stream. They need [`[icecast_admin]`](/reference/configuration#icecast-admin), whose credential can now change streams as well as read them. See [Icecast-compatible admin API](/guide/icecast-api).

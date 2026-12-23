@@ -20,7 +20,7 @@ const OUT = join(docs, "public", "ai.md");
 const PARTS = [
   ["Part 1: Getting started", ["guide/introduction", "guide/installation", "guide/quickstart", "guide/connect-encoder"]],
   ["Part 2: Streaming", ["guide/mounts", "guide/fallback", "guide/silence", "guide/relays", "guide/replicas", "guide/hls", "guide/dash", "guide/icecast-api"]],
-  ["Part 3: Security", ["guide/access-control", "guide/rules", "guide/signed-urls", "guide/https-and-proxies"]],
+  ["Part 3: Security", ["guide/access-control", "guide/rules", "guide/signed-urls", "guide/url-auth", "guide/https-and-proxies"]],
   ["Part 4: Running it", ["guide/operator-console", "guide/monitoring", "guide/production", "guide/dokploy", "guide/troubleshooting"]],
   ["Part 5: Reference", ["reference/configuration", "reference/cli", "reference/rules", "reference/management-api", "reference/hls-ingest-api", "reference/metrics", "reference/limits", "reference/glossary"]],
   ["Part 6: Client libraries", ["clients/index", "clients/php"]],
