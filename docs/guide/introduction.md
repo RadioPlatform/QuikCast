@@ -39,13 +39,13 @@ The full list is in the [glossary](/reference/glossary).
 - **It does not encode or mix audio.** Quikcast forwards audio that is already encoded. Use BUTT, Liquidsoap or FFmpeg to produce it.
 - **It is not an auto-DJ.** Scheduling, playlists and live-over-automation switching belong in a tool such as Liquidsoap (see [below](#how-it-fits-with-icecast-and-liquidsoap)).
 - **It does not store history.** Listener statistics live in memory and reset on restart. Scrape the [metrics](/reference/metrics) if you want long-term graphs.
-- **It has no user accounts.** Access is controlled by passwords, network rules and signed links that your own application issues.
+- **It has no user accounts.** Access is controlled by passwords, network rules, and signed links or an authentication URL that your own application handles.
 
 ## How it fits with Icecast and Liquidsoap
 
 If you are coming from Icecast, encoders connect the same way, so BUTT, Liquidsoap and FFmpeg settings carry over. Title updates use the same `/admin/metadata` request, and control panels that read listener counts and IPs from Icecast's [admin API](/guide/icecast-api) can read them from Quikcast.
 
-Quikcast is not a full drop-in for Icecast. Configuration is different: it uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored. Access control uses Quikcast's own [rules](/guide/rules) and signed links rather than Icecast's authentication hooks. Some Icecast admin endpoints and web pages are not implemented; see [what is not supported](/guide/icecast-api#not-supported).
+Quikcast is not a full drop-in for Icecast. Configuration is different: it uses TOML, and unknown or misspelled settings are rejected at startup instead of being silently ignored. Access control uses Quikcast's own [rules](/guide/rules), signed links and Icecast-style [URL authentication](/guide/url-auth) for listeners; Icecast's source and mount hooks are not supported. Some Icecast admin endpoints and web pages are not implemented; see [what is not supported](/guide/icecast-api#not-supported).
 
 If you use Liquidsoap, keep it. Liquidsoap decides what plays (playlists, a live DJ taking over, jingles) and Quikcast delivers the result to your audience.
 

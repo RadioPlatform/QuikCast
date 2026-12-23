@@ -93,6 +93,11 @@ fn numeric_id(id: &str) -> Option<u64> {
     u64::from_str_radix(id.get(..15)?, 16).ok()
 }
 
+/// The id the authentication URL was given, so it can act on that listener.
+fn listener_number(item: &crate::management::ListenerInfo) -> Option<u64> {
+    item.client.or_else(|| numeric_id(&item.id))
+}
+
 pub(crate) fn handle(
     route: Route,
     head: &Head,
@@ -448,7 +453,7 @@ fn list_clients(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Er
             out,
             "<Connected>{}</Connected><ID>{}</ID>",
             item.duration_ms / 1000,
-            numeric_id(&item.id).unwrap_or(0)
+            listener_number(item).unwrap_or(0)
         );
         out.push_str("</listener>");
     }
@@ -477,7 +482,7 @@ fn kill_client(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Err
     let full = page
         .items
         .iter()
-        .find(|item| wanted.is_some_and(|n| numeric_id(&item.id) == Some(n)) || item.id == id)
+        .find(|item| wanted.is_some_and(|n| listener_number(item) == Some(n)) || item.id == id)
         .map(|item| item.id.clone());
     if let Some(full) = full
         && crate::mounts::Mount::disconnect_listener_any(vec![mount], &full)?

@@ -5360,3 +5360,186 @@ async fn icecast_admin_sets_a_fallback_for_listeners_already_connected() -> Test
     drop((backup, reader));
     server.stop().await
 }
+
+/// A stand-in for the operator's application. It admits `token=good`, gives
+/// `token=brief` one second, never answers `token=slow`, and refuses the rest.
+async fn auth_application() -> TestResult<(SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>)>
+{
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut chunk = [0; 1024];
+                loop {
+                    let Ok(read @ 1..) = socket.read(&mut chunk).await else {
+                        return;
+                    };
+                    request.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let _ = sender.send(text.clone());
+                if text.contains("token%3Dslow") {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                let extra = if text.contains("token%3Dgood") {
+                    "icecast-auth-user: 1\r\n"
+                } else if text.contains("token%3Dbrief") {
+                    "icecast-auth-user: 1\r\nicecast-auth-timelimit: 1\r\n"
+                } else {
+                    "icecast-auth-message: no such token\r\n"
+                };
+                let reply = format!("HTTP/1.1 200 OK\r\n{extra}content-length: 0\r\n\r\n");
+                let _ = socket.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    Ok((address, receiver))
+}
+
+fn url_auth(application: SocketAddr) -> quikcast::config::ListenerAuthConfig {
+    quikcast::config::ListenerAuthConfig::Url {
+        listener_add: format!("http://{application}/auth"),
+        listener_remove: Some(format!("http://{application}/auth")),
+        username: None,
+        secret_file: None,
+        timeout_ms: 500,
+        max_pending: 8,
+    }
+}
+
+async fn called(calls: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> TestResult<String> {
+    Ok(timeout(Duration::from_secs(3), calls.recv())
+        .await?
+        .ok_or("application stopped")?)
+}
+
+fn field<'a>(call: &'a str, name: &str) -> Option<&'a str> {
+    call.split_once("\r\n\r\n")?
+        .1
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+}
+
+#[tokio::test]
+async fn url_listener_auth_admits_reports_and_removes_listeners() -> TestResult {
+    let (application, mut calls) = auth_application().await?;
+    let mut settings = config();
+    settings.mounts[0].listener_auth = url_auth(application);
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
+
+    let mut reader = TcpStream::connect(server.address).await?;
+    let login = STANDARD.encode("ann:s3cret&x");
+    reader
+        .write_all(
+            format!(
+                "GET /station.mp3?token=good HTTP/1.1\r\nHost: radio.test:8000\r\nUser-Agent: Player/1\r\nAuthorization: Basic {login}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await?;
+    assert!(head(&mut reader).await?.starts_with(b"HTTP/1.0 200"));
+    let add = called(&mut calls).await?;
+    assert!(add.starts_with("POST /auth HTTP/1.1\r\n"), "{add}");
+    for (name, value) in [
+        ("action", "listener_add"),
+        ("server", "radio.test"),
+        ("mount", "%2Fstation.mp3%3Ftoken%3Dgood"),
+        ("user", "ann"),
+        ("pass", "s3cret%26x"),
+        ("ip", "127.0.0.1"),
+        ("agent", "Player%2F1"),
+    ] {
+        assert_eq!(field(&add, name), Some(value), "{name}: {add}");
+    }
+    let client = field(&add, "client").ok_or("client")?.to_owned();
+
+    // The admin API knows the listener by the id the application was given.
+    let listed = admin(&server, "/admin/listclients?mount=%2Fstation.mp3").await?;
+    assert!(listed.contains(&format!("<ID>{client}</ID>")), "{listed}");
+    let killed = admin(
+        &server,
+        &format!("/admin/killclient?mount=%2Fstation.mp3&id={client}"),
+    )
+    .await?;
+    assert!(killed.contains("<return>1</return>"), "{killed}");
+    encoder.write_all(&mp3_frame(1)).await?;
+    let remove = called(&mut calls).await?;
+    assert_eq!(
+        field(&remove, "action"),
+        Some("listener_remove"),
+        "{remove}"
+    );
+    assert_eq!(field(&remove, "client"), Some(client.as_str()));
+    assert_eq!(field(&remove, "user"), Some("ann"));
+    assert!(field(&remove, "duration").is_some());
+
+    // A playlist keeps the token for the stream URL inside it.
+    let playlist = request(
+        server.address,
+        b"GET /station.mp3.m3u?token=good HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&playlist).contains("/station.mp3?token=good"));
+    drop((encoder, reader));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn url_listener_auth_refuses_and_limits_listeners() -> TestResult {
+    let (application, mut calls) = auth_application().await?;
+    let mut settings = config();
+    settings.mounts[0].listener_auth = url_auth(application);
+    let server = TestServer::start(settings).await?;
+    let encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let get = |query: &str| {
+        format!("GET /station.mp3{query} HTTP/1.1\r\nHost: localhost\r\n\r\n").into_bytes()
+    };
+
+    let denied = String::from_utf8(request(server.address, &get("?token=bad")).await?)?;
+    assert!(denied.starts_with("HTTP/1.1 401"), "{denied}");
+    assert!(denied.to_lowercase().contains("www-authenticate: basic"));
+    let call = called(&mut calls).await?;
+    assert_eq!(field(&call, "action"), Some("listener_add"));
+
+    // No answer in time refuses, and reports the departure in case it was counted.
+    let slow = String::from_utf8(request(server.address, &get("?token=slow")).await?)?;
+    assert!(slow.starts_with("HTTP/1.1 503"), "{slow}");
+    // The refusal before it sent no removal, so the next call is this one.
+    let call = called(&mut calls).await?;
+    assert_eq!(field(&call, "action"), Some("listener_add"), "{call}");
+    let call = called(&mut calls).await?;
+    assert_eq!(field(&call, "action"), Some("listener_remove"), "{call}");
+
+    let brief = timeout(
+        Duration::from_secs(4),
+        request(server.address, &get("?token=brief")),
+    )
+    .await??;
+    assert!(brief.starts_with(b"HTTP/1.0 200"));
+    drop(encoder);
+    server.stop().await
+}

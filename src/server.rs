@@ -1323,6 +1323,15 @@ async fn route(
             },
             None => None,
         };
+        // Asked before admission, so a listener holds no audio while the answer is
+        // pending. Dropping the session reports the departure, also if admission fails.
+        let session = match requested.and_then(|s| s.listener_auth.url()) {
+            Some(auth) => match auth.admit(url_listener(&head, &runtime)).await {
+                Ok(session) => Some(session),
+                Err(refusal) => return url_auth_refused(&runtime, refusal),
+            },
+            None => None,
+        };
         let admission = if let Some(mount) = &dynamic {
             mount.listener_with_context(
                 &runtime.listeners,
@@ -1383,6 +1392,13 @@ async fn route(
             http::HeaderValue::from_static(media.content_type()),
         );
         progress.listener.store(true, Ordering::Relaxed);
+        let session_limit = match &session {
+            Some(session) => {
+                lease.record.set_client(session.client);
+                session_limit.into_iter().chain(session.time_limit).min()
+            }
+            None => session_limit,
+        };
         let body = AudioBody::new(
             lease,
             progress.gate.clone(),
@@ -1393,6 +1409,7 @@ async fn route(
             requested,
         )
         .hold(ip_permit)
+        .authenticated(session)
         .cap(session_limit)
         .boxed_unsync();
         (body, headers)
@@ -1462,6 +1479,8 @@ fn playlist_response(
             return signed_auth_denied(head);
         }
         Some(Ok(Some(grant))) => grant.query,
+        // The application may read a token from the query, so the stream URL keeps it.
+        _ if settings.is_some_and(|s| s.listener_auth.url().is_some()) => head.query.clone(),
         _ => String::new(),
     };
     let https = crate::playlist::reached_over_https(
@@ -1661,6 +1680,54 @@ async fn supervise_relays(runtime: Arc<Runtime>, own: [SocketAddr; 2]) -> Result
         }
     }
     Ok(())
+}
+
+/// What the authentication URL is told about this request.
+fn url_listener<'a>(head: &'a Head, runtime: &Runtime) -> crate::url_auth::Listener<'a> {
+    let text = |name: &str| head.headers.get(name).and_then(|v| v.to_str().ok());
+    let host = text("host").unwrap_or("localhost");
+    // Drop the port, keeping a bracketed IPv6 address whole.
+    let server = host
+        .rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(host, |(name, _)| name);
+    let mount = if head.query.is_empty() {
+        head.path.clone()
+    } else {
+        format!("{}?{}", head.path, head.query)
+    };
+    crate::url_auth::Listener {
+        server,
+        port: runtime.static_config.listen_port(),
+        mount,
+        authorization: head.headers.get("authorization"),
+        ip: head.connection.client_ip,
+        agent: text("user-agent").unwrap_or(""),
+    }
+}
+
+fn url_auth_refused(runtime: &Runtime, refusal: crate::url_auth::Refusal) -> Response<HttpBody> {
+    use crate::url_auth::Refusal;
+    crate::observability::add(&runtime.metrics.listener_url_auth_denied, 1);
+    let mut response = match refusal {
+        // A challenge lets players that support it ask for a user name and password.
+        Refusal::Denied => {
+            let mut response = finite(StatusCode::UNAUTHORIZED, "You need to authenticate\n");
+            response.headers_mut().insert(
+                http::header::WWW_AUTHENTICATE,
+                http::HeaderValue::from_static("Basic realm=\"Quikcast\""),
+            );
+            response
+        }
+        Refusal::Unavailable => finite(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Listener authentication is unavailable\n",
+        ),
+    };
+    response
+        .headers_mut()
+        .insert("cache-control", http::HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Uniform rejection, including body-free HEAD; never includes submitted query fields.

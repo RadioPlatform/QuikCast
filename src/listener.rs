@@ -97,8 +97,14 @@ pub(crate) struct AudioBody {
     limit: Option<Pin<Box<tokio::time::Sleep>>>,
     /// Holds this listener's per-address slots until the body is dropped.
     ip_permit: Option<crate::bans::IpPermit>,
+    /// Reports the departure to the authentication URL when the body is dropped.
+    session: Option<crate::url_auth::Session>,
 }
 impl AudioBody {
+    pub(crate) fn authenticated(mut self, session: Option<crate::url_auth::Session>) -> Self {
+        self.session = session;
+        self
+    }
     pub(crate) fn hold(mut self, permit: Option<crate::bans::IpPermit>) -> Self {
         self.ip_permit = permit;
         self
@@ -181,6 +187,7 @@ impl AudioBody {
             intro_source,
             limit,
             ip_permit: None,
+            session: None,
         }
     }
 }

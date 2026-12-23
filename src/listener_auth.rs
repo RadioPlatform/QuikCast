@@ -1,6 +1,9 @@
 //! Stateless capability verification. Keys live only in immutable admission snapshots.
-use crate::{error::Error, protocol::canonical_path};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::{error::Error, protocol::canonical_path, url_auth::UrlAuth};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -8,6 +11,7 @@ use std::{
     collections::BTreeMap,
     net::IpAddr,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -28,6 +32,27 @@ pub enum ListenerAuthConfig {
         #[serde(default)]
         bind_ip: bool,
     },
+    /// Ask the operator's application, as Icecast's URL authentication does. Mounts only.
+    Url {
+        listener_add: String,
+        #[serde(default)]
+        listener_remove: Option<String>,
+        /// HTTP Basic credentials Quikcast sends, so the application knows who is calling.
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        secret_file: Option<PathBuf>,
+        #[serde(default = "default_timeout_ms")]
+        timeout_ms: u64,
+        #[serde(default = "default_max_pending")]
+        max_pending: usize,
+    },
+}
+fn default_timeout_ms() -> u64 {
+    3000
+}
+fn default_max_pending() -> usize {
+    64
 }
 impl Default for ListenerAuthConfig {
     fn default() -> Self {
@@ -50,6 +75,13 @@ impl ListenerAuthConfig {
                 *file = parent.join(&*file);
             }
         }
+        if let Self::Url {
+            secret_file: Some(file),
+            ..
+        } = self
+        {
+            *file = parent.join(&*file);
+        }
     }
 }
 #[derive(Default)]
@@ -63,6 +95,7 @@ pub(crate) enum Policy {
         skew: u64,
         bind_ip: bool,
     },
+    Url(Arc<UrlAuth>),
 }
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -73,6 +106,10 @@ pub(crate) enum Info {
         clock_skew_seconds: u64,
         previous_keys: usize,
         bind_ip: bool,
+    },
+    Url {
+        timeout_ms: u64,
+        listener_remove: bool,
     },
 }
 /// Only canonical, validated auth fields are ever propagated into playlists.
@@ -86,7 +123,64 @@ impl Policy {
     pub(crate) fn is_open(&self) -> bool {
         matches!(self, Self::None)
     }
+    /// The application to ask, when listeners are authenticated by URL.
+    pub(crate) fn url(&self) -> Option<&Arc<UrlAuth>> {
+        match self {
+            Self::Url(auth) => Some(auth),
+            _ => None,
+        }
+    }
+    fn build_url(config: &ListenerAuthConfig) -> Result<Self, Error> {
+        let ListenerAuthConfig::Url {
+            listener_add,
+            listener_remove,
+            username,
+            secret_file,
+            timeout_ms,
+            max_pending,
+        } = config
+        else {
+            return Ok(Self::None);
+        };
+        if !(100..=30000).contains(timeout_ms) {
+            return Err(Error::validation("timeout_ms", "must be 100..=30000"));
+        }
+        if !(1..=1024).contains(max_pending) {
+            return Err(Error::validation("max_pending", "must be 1..=1024"));
+        }
+        let authorization = match (username, secret_file) {
+            (None, None) => None,
+            (Some(username), Some(file)) => {
+                let mut value = username.clone().into_bytes();
+                value.push(b':');
+                value.extend(crate::secrets::read(file, "secret_file", 4096)?);
+                let mut header =
+                    http::HeaderValue::from_str(&format!("Basic {}", STANDARD.encode(value)))
+                        .map_err(|_| {
+                            Error::validation("secret_file", "cannot be sent in a header")
+                        })?;
+                header.set_sensitive(true);
+                Some(header)
+            }
+            _ => {
+                return Err(Error::validation(
+                    "username",
+                    "set both username and secret_file, or neither",
+                ));
+            }
+        };
+        Ok(Self::Url(Arc::new(UrlAuth::new(
+            listener_add,
+            listener_remove.as_deref(),
+            authorization,
+            std::time::Duration::from_millis(*timeout_ms),
+            *max_pending,
+        )?)))
+    }
     pub(crate) fn build(config: &ListenerAuthConfig) -> Result<Self, Error> {
+        if matches!(config, ListenerAuthConfig::Url { .. }) {
+            return Self::build_url(config);
+        }
         let ListenerAuthConfig::SignedUrl {
             secret_file,
             max_ttl_seconds,
@@ -149,6 +243,10 @@ impl Policy {
     pub(crate) fn info(&self) -> Info {
         match self {
             Self::None => Info::None,
+            Self::Url(auth) => Info::Url {
+                timeout_ms: u64::try_from(auth.timeout.as_millis()).unwrap_or(u64::MAX),
+                listener_remove: auth.notifies_removal(),
+            },
             Self::Signed {
                 keys,
                 ttl,
@@ -267,6 +365,12 @@ pub(crate) fn hls_policies(
         }
         for (path, auth) in &config.listener_auth {
             let scope = format!("hls.listener_auth[{path:?}]");
+            if matches!(auth, ListenerAuthConfig::Url { .. }) {
+                return Err(Error::validation(
+                    scope,
+                    "url authentication is for mounts; protect HLS with signed_url",
+                ));
+            }
             if canonical_path(path).map_err(|e| e.context(scope.clone()))? != *path
                 || !path.starts_with("/hls/")
                 || path.split('/').count() != 3

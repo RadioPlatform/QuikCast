@@ -64,6 +64,7 @@ Counters (names ending in `_total`) only ever go up and reset when Quikcast rest
 | `listener_per_ip_rejected_total` | counter | Listeners refused with `429` for holding too many connections from one address. |
 | `listener_link_revoked_total` | counter | Requests refused because their signed link was revoked. |
 | `listener_signed_auth_denied_total` | counter | Listeners refused for a bad or expired [signed link](/guide/signed-urls). |
+| `listener_url_auth_denied_total` | counter | Listeners refused by [URL authentication](/guide/url-auth), or because it did not answer. |
 | `hls_signed_auth_denied_total` | counter | The same, for HLS requests. |
 | `rules_evaluations_total` | counter | Times the [rules file](/reference/rules) decided on a listener or encoder. |
 | `rules_evaluation_nanoseconds_total` | counter | Time spent in those decisions. Divide by `rules_evaluations_total` for the average. |

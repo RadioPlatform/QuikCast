@@ -400,6 +400,7 @@ impl Mount {
             reason: Arc::new(AtomicU8::new(DisconnectReason::ClientDisconnected as u8)),
             route: Mutex::new(requested_mount.to_owned()),
             order: Mutex::new(None),
+            client: std::sync::OnceLock::new(),
         });
         #[cfg(test)]
         self.pause_admission();
@@ -1412,8 +1413,13 @@ pub(crate) struct ListenerRecord {
     route: Mutex<String>,
     /// Where `/admin/moveclients` wants this listener, until it gets there.
     order: Mutex<Option<Arc<Mount>>>,
+    /// The `client` id the authentication URL was given, if it was asked.
+    client: std::sync::OnceLock<u64>,
 }
 impl ListenerRecord {
+    pub(crate) fn set_client(&self, client: u64) {
+        let _ = self.client.set(client);
+    }
     pub(crate) fn start(&self) -> Instant {
         self.start
     }
@@ -1582,6 +1588,7 @@ impl ListenerRecord {
     fn snapshot(&self, mount: &str) -> Result<crate::management::ListenerInfo, Error> {
         Ok(crate::management::ListenerInfo {
             id: self.id.clone(),
+            client: self.client.get().copied(),
             mount: mount.to_owned(),
             requested_mount: self.requested_mount.clone(),
             serving_mount: mount.to_owned(),

@@ -570,6 +570,61 @@ impl Transport {
         )
         .await
     }
+    /// POST a small body and return the status and headers. The response body is
+    /// never read. The destination is operator-configured, so private addresses
+    /// are allowed; the caller bounds the whole call with a timeout.
+    pub(crate) async fn post(
+        &self,
+        endpoint: &Endpoint,
+        headers: http::HeaderMap,
+        body: bytes::Bytes,
+    ) -> Result<(http::StatusCode, http::HeaderMap), Failure> {
+        let tasks = TaskScope::default();
+        // Port 0 is never a listening port, so nothing is treated as this server.
+        let own = [SocketAddr::from(([0, 0, 0, 0], 0)); 2];
+        let socket = self.connect(endpoint, &tasks, own, Reach::Trusted).await?;
+        let io: Box<dyn RelayIo + Send + Unpin> = if endpoint.tls {
+            let name = ServerName::try_from(endpoint.host.clone()).map_err(|_| Failure::Tls)?;
+            Box::new(
+                TlsConnector::from(self.tls.clone())
+                    .connect(name, socket)
+                    .await
+                    .map_err(|_| Failure::Tls)?,
+            )
+        } else {
+            Box::new(socket)
+        };
+        let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+            .max_headers(MAX_HEADERS)
+            .max_header_size(HEADER_BYTES)
+            .handshake(TokioIo::new(io))
+            .await
+            .map_err(|_| Failure::Headers)?;
+        tasks.spawn(async move {
+            let _ = connection.await;
+        })?;
+        let path = endpoint.uri.path_and_query().map_or("/", |p| p.as_str());
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(
+                "host",
+                endpoint.uri.authority().ok_or(Failure::Internal)?.as_str(),
+            )
+            .header("user-agent", "Quikcast")
+            .header("connection", "close")
+            .body(http_body_util::Full::new(body))
+            .map_err(|_| Failure::Internal)?;
+        request.headers_mut().extend(headers);
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|_| Failure::Headers)?;
+        let answer = (response.status(), response.headers().clone());
+        drop(response);
+        tasks.close().await;
+        Ok(answer)
+    }
     async fn get(
         &self,
         endpoint: &Endpoint,

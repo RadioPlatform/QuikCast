@@ -702,12 +702,33 @@ bind_ip = false
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
-| `type` | `"none"` | `"none"`, `"signed_url"` | `"none"` leaves the mount public. |
+| `type` | `"none"` | `"none"`, `"signed_url"`, `"url"` | `"none"` leaves the mount public. |
 | `secret_file` | none | 32–4,096 bytes | HMAC key shared with your application. Required for `signed_url`. |
 | `max_ttl_seconds` | `86400` | 1–604,800 | The furthest in the future a link may expire. Longer links are refused. |
 | `clock_skew_seconds` | `0` | 0–60 | Extra time after expiry a link is still accepted, to tolerate clock drift. |
 | `previous_secret_files` | `[]` | up to 4 files | Older keys that still verify links, so you can [rotate the key](/guide/signed-urls#rotate-the-key) without breaking links already issued. Same size rules as `secret_file`; each key must be different. |
 | `bind_ip` | `false` | `true`, `false` | Also sign the listener's IP address, so a link only works from the address it was made for. See [Bind links to an IP](/guide/signed-urls#bind-links-to-an-ip-address). |
+
+With `type = "url"`, Quikcast instead asks your application about each listener. See [URL authentication](/guide/url-auth).
+
+```toml
+[mounts.listener_auth]
+type = "url"
+listener_add = "https://example.com/auth"
+listener_remove = "https://example.com/auth"
+username = "quikcast"
+secret_file = "secrets/auth-callback"
+timeout_ms = 3000
+max_pending = 64
+```
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `listener_add` | required | `http://` or `https://` URL | Asked before a listener is admitted. |
+| `listener_remove` | none | `http://` or `https://` URL | Told when a listener leaves. |
+| `username`, `secret_file` | none | set both or neither | HTTP Basic credentials Quikcast sends with each call. |
+| `timeout_ms` | `3000` | 100–30,000 | No answer in this time refuses the listener. |
+| `max_pending` | `64` | 1–1,024 | Checks waiting at once for this mount. More are refused. |
 
 ### `[mounts.access]`
 

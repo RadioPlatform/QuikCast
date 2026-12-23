@@ -73,6 +73,9 @@ pub(crate) struct MountInfo {
 #[derive(Serialize)]
 pub(crate) struct ListenerInfo {
     pub id: String,
+    /// Icecast's listener id, when an authentication URL was given one.
+    #[serde(skip)]
+    pub(crate) client: Option<u64>,
     pub mount: String,
     pub requested_mount: String,
     pub serving_mount: String,

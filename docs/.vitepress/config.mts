@@ -70,6 +70,7 @@ export default withMermaid(defineConfig({
             { text: 'Limit who can listen', link: '/guide/access-control' },
             { text: 'Write security rules', link: '/guide/rules' },
             { text: 'Signed, expiring links', link: '/guide/signed-urls' },
+            { text: 'Ask your application', link: '/guide/url-auth' },
             { text: 'HTTPS and proxies', link: '/guide/https-and-proxies' },
           ],
         },

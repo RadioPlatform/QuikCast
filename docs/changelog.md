@@ -4,6 +4,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## Unreleased
 
+- **URL listener authentication.** A mount can ask your application about each listener, using Icecast's `listener_add` and `listener_remove` fields and `icecast-auth-user` header. See [Ask your application](/guide/url-auth).
 - **More of the Icecast admin API.** `/admin/killsource`, `/admin/moveclients` and `/admin/fallbacks` now work, so control panels can disconnect a source, move listeners between mounts and change a backup stream. They need [`[icecast_admin]`](/reference/configuration#icecast-admin), whose credential can now change streams as well as read them. See [Icecast-compatible admin API](/guide/icecast-api).
 - **Signed links for directory DASH.** A manifest your muxer writes to a `[adaptive] directory` now works with signed links, where it used to answer `404`. It must use `SegmentTemplate` or `SegmentList` with relative addresses. See [Protect a stream](/guide/dash#protect-a-stream).
 - **Safer signed playlists from a directory.** Playlists with Windows line endings or with addresses that already had a `?query` got broken links. Addresses on another host no longer receive the signature.

@@ -18,6 +18,7 @@ pub struct Metrics {
     pub(crate) config_generation: AtomicU64,
     pub(crate) source_access_denied_ip: AtomicU64,
     pub(crate) listener_signed_auth_denied: AtomicU64,
+    pub(crate) listener_url_auth_denied: AtomicU64,
     pub(crate) hls_signed_auth_denied: AtomicU64,
     pub(crate) rules_evaluations: AtomicU64,
     pub(crate) rules_evaluation_nanoseconds: AtomicU64,
@@ -255,6 +256,11 @@ impl Metrics {
             (
                 "listener_signed_auth_denied_total",
                 get(&self.listener_signed_auth_denied),
+                "counter",
+            ),
+            (
+                "listener_url_auth_denied_total",
+                get(&self.listener_url_auth_denied),
                 "counter",
             ),
             (
@@ -545,7 +551,7 @@ mod tests {
             text.lines()
                 .filter(|line| line.starts_with("# TYPE "))
                 .count(),
-            79
+            80
         );
     }
 }

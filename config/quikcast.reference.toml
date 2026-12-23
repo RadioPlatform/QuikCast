@@ -143,6 +143,15 @@ secret_file = "secrets/radio-source" # exactly ONE of secret_file / secret
 # secret_file = "secrets/radio-signing-key"
 # max_ttl_seconds = 86400            # longest accepted expiry
 # clock_skew_seconds = 0
+# Or ask your application, as Icecast's URL authentication does:
+# [mounts.listener_auth]
+# type = "url"
+# listener_add = "https://example.com/auth"     # admits with the header "icecast-auth-user: 1"
+# listener_remove = "https://example.com/auth"  # optional
+# username = "quikcast"                         # optional HTTP Basic, with secret_file
+# secret_file = "secrets/auth-callback"
+# timeout_ms = 3000                             # 100..=30000
+# max_pending = 64                              # 1..=1024
 
 # Listener restrictions for this mount (ANDed with the global [access]).
 # [mounts.access]

@@ -43,6 +43,7 @@ mod replica;
 mod source_access;
 
 mod listener_auth;
+mod url_auth;
 
 mod playlist;
 
