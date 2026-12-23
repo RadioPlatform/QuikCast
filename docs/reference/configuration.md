@@ -288,6 +288,9 @@ password_file = "secrets/icecast-admin"
 | `/admin/listmounts` | Live mounts with their listener counts |
 | `/admin/listclients?mount=/radio.mp3` | One `<listener>` per client with `IP`, `UserAgent`, `Connected` (seconds) and `ID` |
 | `/admin/killclient?mount=/radio.mp3&id=…` | Disconnects that listener |
+| `/admin/killsource?mount=/radio.mp3` | Disconnects the mount's encoder or relay |
+| `/admin/moveclients?mount=/a.mp3&destination=/b.mp3` | Moves MP3 or AAC listeners to another live mount. See [Move listeners](/guide/icecast-api#move-listeners) |
+| `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See [Change a backup stream](/guide/icecast-api#change-a-backup-stream) |
 | `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
 
 A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as [remote management](#remote-management), so [`throttle_exempt_ips`](#throttle-exempt-ips) applies here too.

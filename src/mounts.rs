@@ -398,6 +398,8 @@ impl Mount {
             icy: icy && generation.metadata.media.supports_icy(),
             cancelled: CancellationToken::new(),
             reason: Arc::new(AtomicU8::new(DisconnectReason::ClientDisconnected as u8)),
+            route: Mutex::new(requested_mount.to_owned()),
+            order: Mutex::new(None),
         });
         #[cfg(test)]
         self.pause_admission();
@@ -455,6 +457,7 @@ impl Mount {
                 connected_at: record.connected_at,
             });
         Ok(ListenerLease {
+            route: requested_mount.to_owned(),
             generation,
             cursor,
             initialization,
@@ -550,12 +553,41 @@ impl Mount {
     pub(crate) fn listener_count(&self) -> usize {
         self.records.lock().map_or(0, |records| records.len())
     }
+    /// The format of the source streaming here now.
+    pub(crate) fn streaming_media(&self) -> Result<Option<crate::media::Media>, Error> {
+        let state = self.admission.lock().map_err(|_| Error::StateUnavailable)?;
+        Ok(match &state.active {
+            Some((Phase::Streaming, generation)) => Some(generation.metadata.media),
+            _ => None,
+        })
+    }
+    /// Ask every listener here to move to `target` at its next frame boundary.
+    pub(crate) fn order_move(&self, target: &Arc<Mount>) -> Result<usize, Error> {
+        let records = self.records.lock().map_err(|_| Error::StateUnavailable)?;
+        for record in records.values() {
+            *record.order.lock().map_err(|_| Error::StateUnavailable)? = Some(target.clone());
+        }
+        let count = records.len();
+        // Admission is never taken while records are held.
+        drop(records);
+        self.wake_listeners();
+        Ok(count)
+    }
+    /// Make waiting listeners look at their routing again.
+    pub(crate) fn wake_listeners(&self) {
+        if let Ok(state) = self.admission.lock() {
+            let active = state.active.iter().map(|(_, generation)| generation);
+            for generation in active.chain(state.silence.iter()) {
+                generation.changed.send_replace(());
+            }
+        }
+    }
     /// Listeners on this mount that asked for `requested` (fallback listeners included).
     pub(crate) fn listeners_requesting(&self, requested: &str) -> usize {
         self.records.lock().map_or(0, |records| {
             records
                 .values()
-                .filter(|record| record.requested_mount == requested)
+                .filter(|record| record.route.lock().is_ok_and(|route| *route == requested))
                 .count()
         })
     }
@@ -1358,6 +1390,7 @@ pub(crate) struct ListenerLease {
     pub reason: Arc<AtomicU8>,
     pub(crate) record: Arc<ListenerRecord>,
     owner: Arc<Mount>,
+    route: String,
     _global: OwnedSemaphorePermit,
     _local: OwnedSemaphorePermit,
     metrics: Arc<Metrics>,
@@ -1375,6 +1408,10 @@ pub(crate) struct ListenerRecord {
     icy: bool,
     pub(crate) cancelled: CancellationToken,
     reason: Arc<AtomicU8>,
+    /// The mount whose routing applies; differs from `requested_mount` after a move.
+    route: Mutex<String>,
+    /// Where `/admin/moveclients` wants this listener, until it gets there.
+    order: Mutex<Option<Arc<Mount>>>,
 }
 impl ListenerRecord {
     pub(crate) fn start(&self) -> Instant {
@@ -1382,8 +1419,47 @@ impl ListenerRecord {
     }
 }
 impl ListenerLease {
+    /// The mount this listener is routed as: the one asked for, unless an
+    /// administrator moved it.
     pub(crate) fn requested_mount(&self) -> &str {
-        &self.record.requested_mount
+        &self.route
+    }
+    pub(crate) fn move_ordered(&self) -> bool {
+        self.record.order.lock().is_ok_and(|order| order.is_some())
+    }
+    /// Carry out a pending move if the destination is ready. The listener then
+    /// follows the destination's own routing. The order stays pending while the
+    /// destination has no whole frame yet, and is dropped if it cannot be met.
+    pub(crate) fn take_move(&mut self) -> bool {
+        let Ok(order) = self.record.order.lock().map(|order| order.clone()) else {
+            return false;
+        };
+        let Some(target) = order else {
+            return false;
+        };
+        let moved = self.serves(&target)
+            || {
+                let result = self.migrate(&target, None, false);
+                let waiting = matches!(result, Ok(false))
+                    && matches!(target.streaming_media(), Ok(Some(media)) if media == self.generation.metadata.media);
+                if waiting {
+                    return false;
+                }
+                if !matches!(result, Ok(true)) {
+                    tracing::warn!(listener_id=%self.record.id, destination=%target.path, ?result, "listener could not be moved");
+                }
+                matches!(result, Ok(true))
+            };
+        if let Ok(mut order) = self.record.order.lock() {
+            *order = None;
+        }
+        if moved {
+            self.route.clone_from(&target.path);
+            if let Ok(mut route) = self.record.route.lock() {
+                route.clone_from(&target.path);
+            }
+        }
+        moved
     }
     pub(crate) fn serves(&self, mount: &Arc<Mount>) -> bool {
         Arc::ptr_eq(&self.owner, mount)

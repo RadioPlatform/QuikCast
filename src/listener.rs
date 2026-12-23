@@ -11,7 +11,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     task::{Context, Poll, Waker},
 };
@@ -25,21 +25,22 @@ pub(crate) struct Monitor {
     reason: Arc<AtomicU8>,
     cancelled: tokio_util::sync::CancellationToken,
     wake: Arc<Mutex<Option<Waker>>>,
-    migratable: bool,
+    migratable: Arc<AtomicBool>,
 }
 impl Monitor {
     pub(crate) fn check(&self) -> Option<DisconnectReason> {
         if self.cancelled.is_cancelled() {
             return Some(DisconnectReason::AdministrativeDisconnect);
         }
-        if self.migratable
+        let migratable = self.migratable.load(Ordering::Relaxed);
+        if migratable
             && let Ok(wake) = self.wake.lock()
             && let Some(waker) = wake.as_ref()
         {
             waker.wake_by_ref();
         }
         if self.generation.cancelled.is_cancelled() {
-            return if self.migratable {
+            return if migratable {
                 None
             } else {
                 Some(DisconnectReason::SourceDisconnected)
@@ -87,7 +88,10 @@ pub(crate) struct AudioBody {
     observation: Observation,
     wake: Arc<Mutex<Option<Waker>>>,
     seam: crate::media::Seam,
-    migratable: bool,
+    /// MP3 and AAC can change source mid-response, so their frames are followed.
+    framed: bool,
+    /// Whether routing may move this listener; turns on if a fallback is added.
+    migratable: Arc<AtomicBool>,
     intro: Bytes,
     intro_source: Option<Arc<crate::intro::Intro>>,
     limit: Option<Pin<Box<tokio::time::Sleep>>>,
@@ -124,19 +128,22 @@ impl AudioBody {
     ) -> Self {
         let wake = Arc::new(Mutex::new(None));
         let media = lease.generation.metadata.media;
-        let migratable = matches!(media, crate::media::Media::Mp3 | crate::media::Media::Aac)
-            && runtime
-                .config
-                .load()
-                .routes
-                .live_enabled(lease.requested_mount());
+        let framed = matches!(media, crate::media::Media::Mp3 | crate::media::Media::Aac);
+        let migratable = Arc::new(AtomicBool::new(
+            framed
+                && runtime
+                    .config
+                    .load()
+                    .routes
+                    .live_enabled(lease.requested_mount()),
+        ));
         let monitor = Monitor {
             generation: lease.generation.clone(),
             position: lease.position.clone(),
             reason: lease.reason.clone(),
             cancelled: lease.record.cancelled.clone(),
             wake: wake.clone(),
-            migratable,
+            migratable: migratable.clone(),
         };
         if let Ok(mut current) = observation.lock() {
             *current = Some(monitor);
@@ -168,6 +175,7 @@ impl AudioBody {
             observation: observation.clone(),
             wake,
             seam: crate::media::Seam::new(media),
+            framed,
             migratable,
             intro,
             intro_source,
@@ -177,20 +185,31 @@ impl AudioBody {
     }
 }
 impl AudioBody {
+    fn migratable(&self) -> bool {
+        self.migratable.load(Ordering::Relaxed)
+    }
     fn migrate(&mut self) -> bool {
-        if !self.migratable || !self.seam.boundary() {
+        if !self.framed || !self.seam.boundary() {
             return false;
         }
-        let snapshot = self.runtime.config.load();
         let was_silent = self.lease.generation.silent;
-        if !snapshot
-            .routes
-            .migrate(&mut self.lease, self.seam.key)
-            .unwrap_or(false)
-        {
+        let ordered = self.lease.move_ordered();
+        // A move still waiting for its destination must not stop ordinary fallback.
+        let moved_by_order = ordered && self.lease.take_move();
+        let moved = moved_by_order
+            || self.migratable()
+                && self
+                    .runtime
+                    .config
+                    .load()
+                    .routes
+                    .migrate(&mut self.lease, self.seam.key)
+                    .unwrap_or(false);
+        if !moved {
             return false;
         }
-        if was_silent || self.lease.generation.silent {
+        // An administrator may move a listener to a stream with other audio settings.
+        if moved_by_order || was_silent || self.lease.generation.silent {
             // Silence is made to sound like the stream, but it need not use the same channel
             // mode (joint or plain stereo), which the seam would take for a broken stream.
             // Starting afresh is safe: this is a frame boundary on both sides.
@@ -215,7 +234,7 @@ impl AudioBody {
     /// can move the listener onto silence, finish that frame with zeros (one damaged frame, which
     /// players conceal) instead of disconnecting.
     fn finish_torn_frame(&mut self) -> bool {
-        if !self.migratable
+        if !self.migratable()
             || !self.lease.generation.cancelled.is_cancelled()
             || !self.pending_audio.is_empty()
         {
@@ -242,9 +261,13 @@ impl AudioBody {
         } else {
             self.pending_audio.len()
         };
-        let length = if self.migratable {
+        // Cut at frame ends only when a move may follow.
+        let length = if self.framed && (self.migratable() || self.lease.move_ordered()) {
             self.seam.consume(&self.pending_audio[..length])
         } else {
+            if self.framed {
+                self.seam.observe(&self.pending_audio[..length]);
+            }
             length
         };
         let bytes = self.pending_audio.split_to(length);
@@ -274,6 +297,17 @@ impl Body for AudioBody {
                 .store(DisconnectReason::DurationLimit as u8, Ordering::Relaxed);
             return Poll::Ready(None);
         }
+        if self.framed
+            && !self.migratable()
+            && self
+                .runtime
+                .config
+                .load()
+                .routes
+                .live_enabled(self.lease.requested_mount())
+        {
+            self.migratable.store(true, Ordering::Relaxed);
+        }
         // One frame is outstanding until transport flush. This also bounds tiny-chunk
         // bookkeeping; byte-only limits would allow thousands of queued references.
         if let Some(epoch) = self.pending_epoch
@@ -290,7 +324,7 @@ impl Body for AudioBody {
             return self.audio_frame();
         }
         if self.lease.generation.cancelled.is_cancelled()
-            && !(self.migratable && !self.seam.boundary() && !self.pending_audio.is_empty())
+            && !(self.migratable() && !self.seam.boundary() && !self.pending_audio.is_empty())
         {
             self.lease.reason.store(
                 DisconnectReason::SourceDisconnected as u8,

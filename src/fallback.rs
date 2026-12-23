@@ -6,17 +6,20 @@ use crate::{
     mounts::{ListenerLease, Mount},
     protocol::canonical_path,
 };
+use arc_swap::ArcSwap;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, atomic::AtomicU64},
+    sync::{Arc, Mutex, atomic::AtomicU64},
 };
 use tokio::sync::Semaphore;
+
+type Chains = HashMap<String, Vec<(Arc<Mount>, bool)>>;
 
 /// Includes the requested mount: at most seven fallback edges.
 pub(crate) const MAX_CHAIN_MOUNTS: usize = 8;
 
 pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<String>>, Error> {
-    let graph: HashMap<_, _> = mounts
+    let graph: Graph<'_> = mounts
         .iter()
         .map(|m| (m.path.as_str(), m.fallback.as_deref()))
         .collect();
@@ -44,11 +47,21 @@ pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<Strin
             }
         }
     }
-    let mut result = HashMap::with_capacity(mounts.len());
-    for mount in mounts {
+    walk(&graph, mounts.iter().map(|m| m.path.as_str()))
+}
+
+type Graph<'a> = HashMap<&'a str, Option<&'a str>>;
+
+/// The chain of each mount in `order`, refusing cycles and chains that are too long.
+fn walk<'a>(
+    graph: &Graph<'a>,
+    order: impl Iterator<Item = &'a str>,
+) -> Result<HashMap<String, Vec<String>>, Error> {
+    let mut result = HashMap::with_capacity(graph.len());
+    for start in order {
         let mut seen = HashSet::new();
         let mut chain = Vec::new();
-        let mut next = Some(mount.path.as_str());
+        let mut next = Some(start);
         while let Some(path) = next {
             if !seen.insert(path) {
                 chain.push(path.to_owned());
@@ -69,38 +82,88 @@ pub(crate) fn chains(mounts: &[MountConfig]) -> Result<HashMap<String, Vec<Strin
                 ),
             ));
         }
-        result.insert(mount.path.clone(), chain);
+        result.insert(start.to_owned(), chain);
     }
     Ok(result)
 }
 
 /// Each hop remembers whether a full mount spills listeners onward to the next one.
 pub(crate) struct Routes {
-    chains: HashMap<String, Vec<(Arc<Mount>, bool)>>,
+    chains: ArcSwap<Chains>,
+    /// What the chains are built from, so `/admin/fallbacks` can change one link.
+    links: Mutex<HashMap<String, Link>>,
+}
+#[derive(Clone)]
+struct Link {
+    mount: Arc<Mount>,
+    fallback: Option<String>,
+    spill: bool,
+}
+fn build(links: &HashMap<String, Link>) -> Result<Chains, Error> {
+    let graph: Graph<'_> = links
+        .iter()
+        .map(|(path, link)| (path.as_str(), link.fallback.as_deref()))
+        .collect();
+    walk(&graph, graph.keys().copied())?
+        .into_iter()
+        .map(|(path, chain)| {
+            let chain = chain
+                .iter()
+                .map(|p| {
+                    let link = links.get(p).ok_or(Error::StateUnavailable)?;
+                    Ok((link.mount.clone(), link.spill))
+                })
+                .collect::<Result<_, Error>>()?;
+            Ok((path, chain))
+        })
+        .collect()
 }
 impl Routes {
     pub(crate) fn new(
         config: &[MountConfig],
         mounts: &HashMap<String, Arc<Mount>>,
     ) -> Result<Self, Error> {
-        let spill: HashMap<&str, bool> = config
+        // Validated first for errors that name the offending setting.
+        chains(config)?;
+        let links = config
             .iter()
-            .map(|m| (m.path.as_str(), m.fallback_when_full))
-            .collect();
-        let chains = chains(config)?
-            .into_iter()
-            .map(|(path, chain)| {
-                let chain = chain
-                    .iter()
-                    .map(|p| {
-                        let mount = mounts.get(p).cloned().ok_or(Error::StateUnavailable)?;
-                        Ok((mount, spill.get(p.as_str()).copied().unwrap_or(false)))
-                    })
-                    .collect::<Result<_, Error>>()?;
-                Ok((path, chain))
+            .map(|m| {
+                let link = Link {
+                    mount: mounts
+                        .get(&m.path)
+                        .cloned()
+                        .ok_or(Error::StateUnavailable)?,
+                    fallback: m.fallback.clone(),
+                    spill: m.fallback_when_full,
+                };
+                Ok((m.path.clone(), link))
             })
-            .collect::<Result<_, Error>>()?;
-        Ok(Self { chains })
+            .collect::<Result<HashMap<_, _>, Error>>()?;
+        Ok(Self {
+            chains: ArcSwap::from_pointee(build(&links)?),
+            links: Mutex::new(links),
+        })
+    }
+    /// The backup stream of `path` as it applies now.
+    pub(crate) fn fallback_of(&self, path: &str) -> Option<String> {
+        self.links.lock().ok()?.get(path)?.fallback.clone()
+    }
+    /// Change one mount's backup until the next reload. Refuses unknown mounts, cycles
+    /// and chains that are too long, leaving the routes as they were.
+    pub(crate) fn set_fallback(&self, path: &str, fallback: Option<&str>) -> Result<(), Error> {
+        let mut links = self.links.lock().map_err(|_| Error::StateUnavailable)?;
+        let mut next = links.clone();
+        if fallback.is_some_and(|target| !next.contains_key(target)) {
+            return Err(Error::NotFound);
+        }
+        next.get_mut(path).ok_or(Error::NotFound)?.fallback = fallback.map(str::to_owned);
+        self.chains.store(Arc::new(build(&next)?));
+        // Listeners already connected must notice before their source goes away.
+        for link in next.values() {
+            link.mount.wake_listeners();
+        }
+        *links = next;
+        Ok(())
     }
     pub(crate) fn listener(
         &self,
@@ -111,7 +174,8 @@ impl Routes {
         icy: bool,
     ) -> Result<ListenerLease, Error> {
         let mut full = false;
-        let chain = self.chains.get(requested).ok_or(Error::NotFound)?;
+        let chains = self.chains.load();
+        let chain = chains.get(requested).ok_or(Error::NotFound)?;
         // Silence is the last resort: only once no mount in the chain has a streaming source.
         for silence in [false, true] {
             for (mount, spill) in chain {
@@ -142,12 +206,14 @@ impl Routes {
     /// Whether listeners of `requested` may move between sources or onto silence.
     pub(crate) fn live_enabled(&self, requested: &str) -> bool {
         self.chains
+            .load()
             .get(requested)
             .is_some_and(|chain| chain.len() > 1 || chain.iter().any(|(m, _)| m.silence_enabled()))
     }
     /// Whether a listener of `requested` whose source is lost can be moved onto silence.
     pub(crate) fn keeps_alive(&self, requested: &str) -> bool {
         self.chains
+            .load()
             .get(requested)
             .is_some_and(|chain| chain.iter().any(|(m, _)| m.silence_enabled()))
     }
@@ -156,7 +222,8 @@ impl Routes {
         lease: &mut ListenerLease,
         key: Option<u16>,
     ) -> Result<bool, Error> {
-        let Some(chain) = self.chains.get(lease.requested_mount()) else {
+        let chains = self.chains.load();
+        let Some(chain) = chains.get(lease.requested_mount()) else {
             return Ok(false);
         };
         let keeps_alive = chain.iter().any(|(m, _)| m.silence_enabled());
@@ -196,7 +263,8 @@ impl Routes {
         Ok(false)
     }
     pub(crate) fn metadata(&self, requested: &str) -> Result<http::HeaderMap, Error> {
-        let chain = self.chains.get(requested).ok_or(Error::NotFound)?;
+        let chains = self.chains.load();
+        let chain = chains.get(requested).ok_or(Error::NotFound)?;
         for (mount, _) in chain {
             match mount.metadata() {
                 Err(Error::NotFound) => continue,

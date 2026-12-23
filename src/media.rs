@@ -228,6 +228,20 @@ impl Seam {
     pub(crate) fn torn(&self) -> Option<usize> {
         (self.valid && self.filled == 0 && self.remaining > 0).then_some(self.remaining)
     }
+    /// Follow frames through bytes that are sent whole, without cutting them up.
+    pub(crate) fn observe(&mut self, mut bytes: &[u8]) {
+        while self.valid && !bytes.is_empty() {
+            // Skip the payload of the frame in progress in one step.
+            if self.remaining > 1 {
+                let skip = (self.remaining - 1).min(bytes.len());
+                self.remaining -= skip;
+                bytes = &bytes[skip..];
+                continue;
+            }
+            let used = self.consume(bytes);
+            bytes = &bytes[used..];
+        }
+    }
     /// Stop each body frame at an audio boundary when possible, giving failback
     /// a chance even when the source publishes chunks spanning many frames.
     pub(crate) fn consume(&mut self, bytes: &[u8]) -> usize {

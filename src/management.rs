@@ -1375,7 +1375,7 @@ fn mount_snapshot(
         info.listener_auth = settings.listener_auth.info();
         info.access = settings.access.info();
         info.source_access = settings.source_access.info();
-        info.fallback = settings.fallback.clone();
+        info.fallback = config.routes.fallback_of(&info.path);
     }
     info.relay = config
         .relays

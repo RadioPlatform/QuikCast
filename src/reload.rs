@@ -23,7 +23,6 @@ pub(crate) struct MountSettings {
     pub listener_auth: crate::listener_auth::Policy,
     pub access: Policy,
     pub source_access: SourcePolicy,
-    pub fallback: Option<String>,
     pub charset: Option<&'static encoding_rs::Encoding>,
     pub max_listener_duration: Option<std::time::Duration>,
     pub intro: Option<Arc<crate::intro::Intro>>,
@@ -263,7 +262,6 @@ impl Snapshot {
                         .map_err(|e| e.context(format!("mount {:?}", m.path)))?,
                         source_access: SourcePolicy::build(m.source_access.as_ref(), &m.path)
                             .map_err(|e| e.context(format!("mounts[{index}].source_access")))?,
-                        fallback: m.fallback.clone(),
                         charset: m
                             .charset
                             .as_deref()

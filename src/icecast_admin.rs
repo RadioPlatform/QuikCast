@@ -1,6 +1,7 @@
 //! Icecast-compatible admin API on the streaming listener, so panels such as
 //! Icecast control panels can treat Quikcast as a remote Icecast server: `/admin/stats`,
-//! `/admin/listmounts`, `/admin/listclients` and `/admin/killclient`. Disabled
+//! `/admin/listmounts`, `/admin/listclients`, `/admin/killclient`,
+//! `/admin/killsource`, `/admin/moveclients` and `/admin/fallbacks`. Disabled
 //! unless `[icecast_admin]` is configured. Authentication is HTTP Basic with the
 //! configured admin credential, throttled per client like the management API.
 
@@ -20,6 +21,9 @@ pub(crate) enum Route {
     ListMounts,
     ListClients,
     KillClient,
+    KillSource,
+    MoveClients,
+    Fallbacks,
     /// Public, unauthenticated JSON status, as Icecast serves it.
     StatusJson,
 }
@@ -40,6 +44,9 @@ pub(crate) fn route_for(path: &str) -> Option<Route> {
         "listmounts" => Some(Route::ListMounts),
         "listclients" => Some(Route::ListClients),
         "killclient" => Some(Route::KillClient),
+        "killsource" => Some(Route::KillSource),
+        "moveclients" => Some(Route::MoveClients),
+        "fallbacks" => Some(Route::Fallbacks),
         _ => None,
     }
 }
@@ -95,11 +102,17 @@ pub(crate) fn handle(
     let Some(credential) = config.icecast_admin.as_ref() else {
         return error_response(&Error::NotFound, &runtime.metrics);
     };
-    if !matches!(head.method, Method::GET | Method::HEAD) {
+    // A HEAD request must never change anything.
+    let changes = matches!(
+        route,
+        Route::KillClient | Route::KillSource | Route::MoveClients | Route::Fallbacks
+    );
+    if head.method != Method::GET && (changes || head.method != Method::HEAD) {
         let mut response = finite(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed\n");
-        response
-            .headers_mut()
-            .insert("allow", http::HeaderValue::from_static("GET, HEAD"));
+        response.headers_mut().insert(
+            "allow",
+            http::HeaderValue::from_static(if changes { "GET" } else { "GET, HEAD" }),
+        );
         return response;
     }
     if !matches!(head.framing, Framing::Raw | Framing::Length(0)) {
@@ -115,6 +128,9 @@ pub(crate) fn handle(
         Route::ListMounts => stats(head, runtime, false),
         Route::ListClients => list_clients(head, runtime),
         Route::KillClient => kill_client(head, runtime),
+        Route::KillSource => kill_source(head, runtime, config),
+        Route::MoveClients => move_clients(head, runtime),
+        Route::Fallbacks => fallbacks(head, config),
         Route::StatusJson => status_json(head, runtime, config),
     };
     let mut response = match result {
@@ -282,6 +298,12 @@ fn status_json(
         .headers_mut()
         .insert("cache-control", http::HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+fn param(head: &Head, key: &str) -> Result<Option<String>, Error> {
+    Ok(crate::protocol::form_query(&head.query, 8)?
+        .into_iter()
+        .find_map(|(k, v)| (k == key).then_some(v)))
 }
 
 fn mount_param(head: &Head) -> Result<(Option<String>, Option<String>), Error> {
@@ -467,6 +489,86 @@ fn kill_client(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Err
         ));
     }
     Ok(iceresponse(StatusCode::OK, "Client not found", 0))
+}
+
+fn refused(message: &str) -> Response<HttpBody> {
+    iceresponse(StatusCode::BAD_REQUEST, message, 0)
+}
+
+fn kill_source(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+) -> Result<Response<HttpBody>, Error> {
+    let Some(path) = param(head, "mount")? else {
+        return Ok(refused("mount parameter is required"));
+    };
+    let Some(mount) = runtime.mount(&path)? else {
+        return Ok(refused("Mount does not exist"));
+    };
+    let Some(target) = mount.source_target()? else {
+        return Ok(refused("Mount has no source"));
+    };
+    // A relay has to be told, or it would not treat this as a deliberate disconnect.
+    let removed = match config.relays.get(&path) {
+        Some(relay) => relay.disconnect_source(&mount, &target)?,
+        None => mount.disconnect_source(&target)?,
+    };
+    Ok(if removed {
+        iceresponse(StatusCode::OK, "Source Removed", 1)
+    } else {
+        refused("Source changed, try again")
+    })
+}
+
+/// Move a mount's listeners to another live mount. Only MP3 and AAC can change stream
+/// without restarting the response, and only to the same format.
+fn move_clients(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Error> {
+    let (Some(from), Some(to)) = (param(head, "mount")?, param(head, "destination")?) else {
+        return Ok(refused("mount and destination parameters are required"));
+    };
+    let (Some(source), Some(destination)) = (runtime.mount(&from)?, runtime.mount(&to)?) else {
+        return Ok(refused("Mount does not exist"));
+    };
+    if from == to {
+        return Ok(refused("mount and destination are the same"));
+    }
+    let Some(media) = destination.streaming_media()? else {
+        return Ok(refused("Destination has no source"));
+    };
+    if !matches!(media, crate::media::Media::Mp3 | crate::media::Media::Aac) {
+        return Ok(refused("Only MP3 and AAC listeners can be moved"));
+    }
+    if source
+        .streaming_media()?
+        .is_some_and(|current| current != media)
+    {
+        return Ok(refused("Destination uses a different format"));
+    }
+    let count = source.order_move(&destination)?;
+    tracing::info!(mount=%from, destination=%to, listeners=count, "moving listeners");
+    Ok(iceresponse(
+        StatusCode::OK,
+        &format!("Clients moved from {from} to {to}"),
+        1,
+    ))
+}
+
+/// Set or, with an empty `fallback`, clear a mount's backup until the next reload.
+fn fallbacks(head: &Head, config: &crate::reload::Snapshot) -> Result<Response<HttpBody>, Error> {
+    let (Some(path), Some(fallback)) = (param(head, "mount")?, param(head, "fallback")?) else {
+        return Ok(refused("mount and fallback parameters are required"));
+    };
+    let target = (!fallback.is_empty()).then_some(fallback.as_str());
+    Ok(match config.routes.set_fallback(&path, target) {
+        Ok(()) => {
+            tracing::info!(mount=%path, fallback=%fallback, "fallback changed until the next reload");
+            iceresponse(StatusCode::OK, "Fallback configured", 1)
+        }
+        Err(Error::NotFound) => refused("Both mounts must be listed in the configuration"),
+        Err(Error::StateUnavailable) => return Err(Error::StateUnavailable),
+        Err(_) => refused("Fallback would form a loop or a chain that is too long"),
+    })
 }
 
 #[cfg(test)]

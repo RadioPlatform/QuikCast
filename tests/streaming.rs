@@ -5223,3 +5223,140 @@ async fn measured_bitrate_over_the_limit_disconnects_the_source() -> TestResult 
     assert_eq!(metric(&server.metrics, "active_sources"), 1);
     server.stop().await
 }
+
+async fn admin(server: &TestServer, path_and_query: &str) -> TestResult<String> {
+    let header = format!("Authorization: Basic {}\r\n", basic_admin(SECRET));
+    let raw = access_request(server, "GET", path_and_query, &header).await?;
+    Ok(String::from_utf8(raw)?)
+}
+fn basic_admin(password: &str) -> String {
+    STANDARD.encode(format!("admin:{password}"))
+}
+
+/// Feed `encoder` until `reader` receives a run of `marker`'s audio.
+async fn hears(encoder: &mut TcpStream, reader: &mut TcpStream, marker: &[u8]) -> TestResult {
+    let mut heard = Vec::new();
+    let mut chunk = [0; 4096];
+    timeout(Duration::from_secs(5), async {
+        loop {
+            encoder.write_all(marker).await?;
+            if let Ok(read) = timeout(Duration::from_millis(50), reader.read(&mut chunk)).await {
+                let read = read?;
+                if read == 0 {
+                    return Err("listener was disconnected".into());
+                }
+                heard.extend_from_slice(&chunk[..read]);
+                if heard.windows(marker.len()).any(|w| w == marker) {
+                    return TestResult::Ok(());
+                }
+            }
+        }
+    })
+    .await?
+}
+
+/// One 128 kbps MP3 frame filled with `payload`.
+fn mp3_frame(payload: u8) -> Vec<u8> {
+    let mut frame = vec![payload; 417];
+    frame[..6].copy_from_slice(&[0xff, 0xfb, 0x90, 0, 0, 0]);
+    frame
+}
+
+#[tokio::test]
+async fn icecast_admin_moves_listeners_and_kills_sources() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.mounts[0].fallback = None;
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let mut main = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut other = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut reader = migration_listener(&server, "/station.mp3").await?;
+    hears(&mut main, &mut reader, &mp3_frame(1)).await?;
+
+    for (query, reason) in [
+        ("mount=%2Fstation.mp3", "required"),
+        (
+            "mount=%2Fstation.mp3&destination=%2Fmissing",
+            "does not exist",
+        ),
+        ("mount=%2Fstation.mp3&destination=%2Fstation.mp3", "same"),
+    ] {
+        let reply = admin(&server, &format!("/admin/moveclients?{query}")).await?;
+        assert!(reply.contains(reason), "{reply}");
+    }
+    let reply = admin(
+        &server,
+        "/admin/moveclients?mount=%2Fstation.mp3&destination=%2Fother.mp3",
+    )
+    .await?;
+    assert!(reply.contains("<return>1</return>"), "{reply}");
+    // The move completes once the destination has audio to join.
+    hears(&mut other, &mut reader, &mp3_frame(2)).await?;
+    let records = management(&server, "GET", "/api/listeners?mount=%2Fother.mp3")
+        .await?
+        .1;
+    assert_eq!(records["items"][0]["requested_mount"], "/station.mp3");
+    assert_eq!(records["items"][0]["serving_mount"], "/other.mp3");
+    // It stays moved although the original stream is still live.
+    main.write_all(&mp3_frame(1).repeat(4)).await?;
+    hears(&mut other, &mut reader, &mp3_frame(3)).await?;
+
+    let reply = admin(&server, "/admin/killsource?mount=%2Fother.mp3").await?;
+    assert!(reply.contains("Source Removed"), "{reply}");
+    let mut rest = Vec::new();
+    timeout(Duration::from_secs(2), reader.read_to_end(&mut rest)).await??;
+    let reply = admin(&server, "/admin/killsource?mount=%2Fother.mp3").await?;
+    assert!(reply.contains("no source"), "{reply}");
+    drop((main, other, reader));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn icecast_admin_sets_a_fallback_for_listeners_already_connected() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.mounts[0].fallback = None;
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let mut main = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut backup = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut reader = migration_listener(&server, "/station.mp3").await?;
+    hears(&mut main, &mut reader, &mp3_frame(1)).await?;
+
+    let set = "/admin/fallbacks?mount=%2Fstation.mp3&fallback=%2Fother.mp3";
+    let head = request(
+        server.address,
+        format!(
+            "HEAD {set} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {}\r\n\r\n",
+            basic_admin(SECRET)
+        )
+        .as_bytes(),
+    )
+    .await?;
+    assert!(String::from_utf8_lossy(&head).contains("405"));
+    let reply = admin(&server, set).await?;
+    assert!(reply.contains("Fallback configured"), "{reply}");
+    let mount = management(&server, "GET", "/api/mounts/station.mp3")
+        .await?
+        .1;
+    assert_eq!(mount["fallback"], "/other.mp3");
+    for (query, reason) in [
+        ("mount=%2Fother.mp3&fallback=%2Fstation.mp3", "loop"),
+        ("mount=%2Fstation.mp3&fallback=%2Fmissing", "configuration"),
+    ] {
+        let reply = admin(&server, &format!("/admin/fallbacks?{query}")).await?;
+        assert!(reply.contains(reason), "{reply}");
+    }
+    // A backup can only take over once it has audio of its own.
+    backup.write_all(&mp3_frame(2).repeat(4)).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(main);
+    hears(&mut backup, &mut reader, &mp3_frame(2)).await?;
+    drop((backup, reader));
+    server.stop().await
+}
