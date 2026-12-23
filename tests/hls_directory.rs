@@ -556,6 +556,63 @@ async fn signed_urls_protect_directory_streams_and_propagate_to_entries() -> Res
 }
 
 #[tokio::test]
+async fn signed_urls_protect_directory_dash_manifests() -> Result {
+    let scratch = populated()?;
+    scratch.put(
+        "radio/manifest.mpd",
+        b"<MPD><Period><AdaptationSet><Representation id=\"0\"><SegmentTemplate initialization=\"init.mp4\" media=\"chunk-$Number$.m4s\"/></Representation></AdaptationSet></Period></MPD>",
+    )?;
+    scratch.put("radio/init.mp4", SEGMENT)?;
+    scratch.put("radio/chunk-1.m4s", SEGMENT)?;
+    scratch.put(
+        "radio/single.mpd",
+        b"<MPD><Period><Representation><BaseURL>one.mp4</BaseURL></Representation></Period></MPD>",
+    )?;
+    let key = signed::KeyFile::new()?;
+    let mut config = config(&scratch.root());
+    config
+        .hls
+        .as_mut()
+        .ok_or("hls")?
+        .listener_auth
+        .insert("/hls/radio".into(), key.config());
+    let server = Harness::start(config).await?;
+    assert_eq!(server.get("/hls/radio/manifest.mpd", "").await?.status, 403);
+
+    let query = signed::query(signed::KEY, "/hls/radio", signed::now()? + 50)?;
+    let path = format!("/hls/radio/manifest.mpd?{query}");
+    let manifest = server.get(&path, "").await?;
+    assert_eq!(manifest.status, 200);
+    assert_eq!(
+        manifest.header("content-type"),
+        Some("application/dash+xml")
+    );
+    assert_eq!(manifest.header("cache-control"), Some("private, no-store"));
+    let tag = manifest.header("etag").ok_or("etag")?.to_owned();
+    let text = String::from_utf8(manifest.body)?;
+    let escaped = query.replace('&', "&amp;");
+    for name in ["init.mp4", "chunk-$Number$.m4s"] {
+        assert!(text.contains(&format!("\"{name}?{escaped}\"")), "{text}");
+    }
+    let unchanged = server
+        .get(&path, &format!("If-None-Match: {tag}\r\n"))
+        .await?;
+    assert_eq!(unchanged.status, 304);
+    for name in ["init.mp4", "chunk-1.m4s"] {
+        let object = server
+            .get(&format!("/hls/radio/{name}?{query}"), "")
+            .await?;
+        assert_eq!(object.status, 200, "{name}");
+    }
+    // A layout that cannot be signed is refused rather than served unsigned.
+    let single = server
+        .get(&format!("/hls/radio/single.mpd?{query}"), "")
+        .await?;
+    assert_eq!(single.status, 404);
+    server.stop().await
+}
+
+#[tokio::test]
 async fn ingested_streams_shadow_directories_and_keep_working() -> Result {
     let scratch = populated()?;
     let mut config = config(&scratch.root());

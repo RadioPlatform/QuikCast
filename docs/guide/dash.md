@@ -139,7 +139,17 @@ It plays at `/hls/radio/manifest.mpd`. Quikcast serves the MPD exactly as your m
 
 ## Protect a stream
 
-[Signed links](/guide/signed-urls#hls-streams) work on published streams: request `manifest.mpd` with the signed query, and Quikcast adds it to every segment address in the manifest. A **directory** MPD cannot be rewritten, so streams that use signed links answer `404` for it.
+[Signed links](/guide/signed-urls#hls-streams) work on published and directory streams. Request `manifest.mpd` with the signed query, and Quikcast adds it to every segment address in the manifest. The file on disk is not changed.
+
+A directory manifest must say where its segments are with `SegmentTemplate` or `SegmentList`, using addresses on the same server. FFmpeg's `-use_template 1`, shown above, does this. When a stream uses signed links, a manifest answers `404` if it has any of these:
+
+- a `Representation` with neither `SegmentTemplate` nor `SegmentList`, such as single-file output
+- a segment address with a host name, such as `https://cdn.example/…`
+- a `BaseURL` that is not a relative folder ending in `/`
+- byte ranges without their own file address, `Location`, `PatchLocation` or `xlink` references
+- a document type declaration, or more than 1 MiB of signed output
+
+To see why a manifest was refused, set [`log_filter = "quikcast=debug"`](/reference/configuration#log-filter) and restart Quikcast.
 
 ## Not supported
 

@@ -2,6 +2,11 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **Signed links for directory DASH.** A manifest your muxer writes to a `[adaptive] directory` now works with signed links, where it used to answer `404`. It must use `SegmentTemplate` or `SegmentList` with relative addresses. See [Protect a stream](/guide/dash#protect-a-stream).
+- **Safer signed playlists from a directory.** Playlists with Windows line endings or with addresses that already had a `?query` got broken links. Addresses on another host no longer receive the signature.
+
 ## 0.4.3 (2026-12-16)
 
 - **`[hls]` is now `[adaptive]`.** The table that turns on HLS also serves MPEG-DASH, so it has a name that says so. Both formats are on by default; set `hls = false` or `dash = false` to serve only one (not both). The old `[hls]` name still works and logs a warning, so existing configurations need no change; a file that has both tables is refused. Changing `hls` or `dash` needs a restart. URLs, the ingest API and the `hls_*` metrics keep their names. See [`[adaptive]`](/reference/configuration#adaptive).

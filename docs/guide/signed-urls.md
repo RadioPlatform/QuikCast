@@ -177,4 +177,4 @@ type = "signed_url"
 secret_file = "secrets/members-key"
 ```
 
-Sign `/hls/members` and put `expires` and `sig` on the master playlist URL. Quikcast copies them into the playlist entries it generates, so players follow signed links all the way down.
+Sign `/hls/members` and put `expires` and `sig` on the master playlist URL. Quikcast copies them into the playlist entries, so players follow signed links all the way down. This covers published streams and directory streams, but an address on another host never receives the signature. For DASH, see [Protect a stream](/guide/dash#protect-a-stream).

@@ -2,7 +2,7 @@ use super::{
     PLAYLIST_CAP,
     budget::{Charge, UploadCount, count},
     format::{Format, Kind},
-    mp4, packed,
+    mp4, packed, signing,
     store::{Hls, MediaContext, Stream},
     ts,
     types::{Master, Publication, RenditionInput, Revision},
@@ -831,18 +831,23 @@ impl Hls {
         };
         let playlist = kind == Kind::Playlist;
         let manifest = mime == super::dash::MPD_MIME;
-        // Generated manifests carry the signed query themselves. A manifest read from a
-        // directory cannot be rewritten safely, so signed streams do not serve it.
-        if manifest && from_directory && grant.is_some() {
-            return Err(Error::NotFound);
-        }
+        // Generated manifests carry the signed query themselves; everything read from
+        // a directory, and every generated playlist, has it added here.
         if playlist
-            && !manifest
+            && (!manifest || from_directory)
             && let Some(grant) = grant
         {
-            let charge = Charge::new(&self.global, None, 4 * PLAYLIST_CAP, &self.metrics)?;
-            let mut output = charge.buffer(4 * PLAYLIST_CAP)?;
-            propagate_playlist(&bytes, &grant.query, &mut output)?;
+            let limit = 4 * PLAYLIST_CAP;
+            let charge = Charge::new(&self.global, None, limit, &self.metrics)?;
+            let mut output = charge.buffer(limit)?;
+            if manifest {
+                signing::manifest(&bytes, &grant.query, limit, &mut output).map_err(|reason| {
+                    tracing::debug!(path = %head.path, reason, "cannot sign directory MPD");
+                    Error::NotFound
+                })?;
+            } else {
+                signing::playlist(&bytes, &grant.query, limit, &mut output)?;
+            }
             bytes = charge.freeze(output);
             use sha2::Digest;
             tag = format!("\"{:x}\"", sha2::Sha256::digest(&bytes));
@@ -1083,31 +1088,6 @@ fn super_method_not_allowed() -> Response<HttpBody> {
         http::HeaderValue::from_static("GET, HEAD, OPTIONS"),
     );
     response
-}
-
-/// Generated playlists contain only relative object lines and EXT-X-MAP URI attributes.
-/// Rewrite response bytes, never the shared publication; copy only verified auth fields.
-fn propagate_playlist(bytes: &[u8], query: &str, output: &mut Vec<u8>) -> Result<(), Error> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Error::StateUnavailable)?;
-    for line in text.split_inclusive('\n') {
-        let rewritten = if let Some((prefix, rest)) = line.split_once("URI=\"") {
-            let (uri, suffix) = rest.split_once('"').ok_or(Error::StateUnavailable)?;
-            format!("{prefix}URI=\"{uri}?{query}\"{suffix}")
-        } else if !line.starts_with('#') && !line.trim().is_empty() {
-            let uri = line.trim_end_matches('\n');
-            format!(
-                "{uri}?{query}{}",
-                if line.ends_with('\n') { "\n" } else { "" }
-            )
-        } else {
-            line.to_owned()
-        };
-        if output.len() + rewritten.len() > 4 * PLAYLIST_CAP {
-            return Err(Error::BodyTooLarge);
-        }
-        output.extend_from_slice(rewritten.as_bytes());
-    }
-    Ok(())
 }
 
 fn hls_error_reason(error: &Error) -> &'static str {

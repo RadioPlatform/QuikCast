@@ -6,6 +6,7 @@ mod format;
 mod http;
 mod mp4;
 mod packed;
+mod signing;
 mod store;
 mod ts;
 mod types;

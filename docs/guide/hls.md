@@ -127,7 +127,7 @@ What is served:
 
 The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
-Directory streams share everything else with ingested HLS: `cors_origin`, [signed links](/guide/signed-urls#hls-streams) (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
+Directory streams share everything else with ingested HLS: `cors_origin`, [signed links](/guide/signed-urls#hls-streams) (`[adaptive.listener_auth."/hls/NAME"]`), the `[access]` rules and the `hls_*` metrics. With signed links, Quikcast adds the query to the addresses in your muxer's playlists. Addresses with a host name, such as `https://cdn.example/a.ts`, are left unsigned, so keep them relative. A stream registered through the ingest API takes precedence over a directory with the same name. When `directory` is set, the ingest `secret` or `secret_file` becomes optional: leave both out and the ingest API is switched off.
 
 ### Counting listeners
 
