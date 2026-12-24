@@ -14,14 +14,22 @@ use std::{
     fmt::Write,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
 
 /// Removal notices sent at once, so a mass disconnect cannot flood the application.
 const MAX_REMOVALS: usize = 16;
+/// Memory for removal notices waiting to be sent: room for tens of thousands of ordinary
+/// ones, so a whole audience can leave at once, but bounded while the application is down.
+const MAX_WAITING_BYTES: usize = 16 * 1024 * 1024;
+/// What each waiting notice costs besides its fields.
+const NOTICE_OVERHEAD: usize = 512;
 /// Listener ids, unique for the life of the process as in Icecast.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -32,6 +40,10 @@ pub(crate) struct UrlAuth {
     pub(crate) timeout: Duration,
     pending: Semaphore,
     removals: Semaphore,
+    /// Bytes left for notices that are waiting or being sent.
+    waiting: Arc<Semaphore>,
+    /// Set while notices are being discarded, so that is logged once and not per listener.
+    discarding: AtomicBool,
     transport: Transport,
 }
 
@@ -73,15 +85,23 @@ impl Drop for Session {
             self.started.elapsed().as_secs()
         );
         let auth = self.auth.clone();
+        let Some(reservation) = auth.reserve(body.len()) else {
+            return;
+        };
         // Best effort: nothing is sent once the runtime has stopped.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
+                let _reservation = reservation;
                 let Ok(_permit) = auth.removals.acquire().await else {
                     return;
                 };
-                if let Some(remove) = &auth.remove
-                    && auth.post(remove, body).await.is_none()
-                {
+                let Some(remove) = &auth.remove else {
+                    return;
+                };
+                // Boxed so a waiting notice does not hold room for a whole request.
+                if Box::pin(auth.post(remove, body)).await.is_some() {
+                    auth.discarding.store(false, Ordering::Relaxed);
+                } else {
                     tracing::warn!("listener_remove was not delivered");
                 }
             });
@@ -148,8 +168,23 @@ impl UrlAuth {
             timeout,
             pending: Semaphore::new(max_pending),
             removals: Semaphore::new(MAX_REMOVALS),
+            waiting: Arc::new(Semaphore::new(MAX_WAITING_BYTES)),
+            discarding: AtomicBool::new(false),
             transport: Transport::new()?,
         })
+    }
+
+    /// Make room for a removal notice, or `None` when too many are waiting already.
+    fn reserve(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
+        let reservation = u32::try_from(bytes.saturating_add(NOTICE_OVERHEAD))
+            .ok()
+            .and_then(|size| self.waiting.clone().try_acquire_many_owned(size).ok());
+        if reservation.is_none() && !self.discarding.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "too many listener_remove notices are waiting; discarding new ones until the application answers"
+            );
+        }
+        reservation
     }
 
     pub(crate) fn notifies_removal(&self) -> bool {
@@ -248,6 +283,29 @@ impl UrlAuth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_removal_notices_are_bounded() -> Result<(), Error> {
+        let auth = UrlAuth::new(
+            "http://127.0.0.1:1/",
+            Some("http://127.0.0.1:1/"),
+            None,
+            Duration::from_secs(1),
+            1,
+        )?;
+        let mut waiting = Vec::new();
+        while let Some(reservation) = auth.reserve(300) {
+            waiting.push(reservation);
+        }
+        // Room for a full audience leaving at once, and no more than the ceiling.
+        assert!(waiting.len() > 10_000);
+        assert!(waiting.len() * (300 + NOTICE_OVERHEAD) <= MAX_WAITING_BYTES);
+        assert!(auth.discarding.load(Ordering::Relaxed));
+        waiting.pop();
+        assert!(auth.reserve(300).is_some());
+        assert!(auth.reserve(usize::MAX).is_none());
+        Ok(())
+    }
 
     #[test]
     fn form_values_cannot_add_fields() {

@@ -147,6 +147,12 @@ If your software sends titles in a legacy character set, add `&charset=ISO-8859-
 
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
 
+## Failed logins
+
+After 10 wrong passwords within 60 seconds, an address gets `429 Too Many Requests` with `Retry-After` until the minute is over, even with the right password. The count is kept per mount, and title updates are counted apart from encoder connections, so a script with an old password does not lock out the encoder. Mounts that encoders create themselves share one count. An encoder already on air is not affected.
+
+IPv6 addresses count by /64 network. Addresses in [`throttle_exempt_ips`](/reference/configuration#throttle-exempt-ips) are not limited. If encoders reach Quikcast through a proxy, set [`trusted_proxies`](/reference/configuration#trusted-proxies): otherwise they all share the proxy's address, and one wrong password can lock out the others on that mount.
+
 ## What if it does not connect?
 
-An error such as `401`, `403`, `404`, `409` or `415` has a known cause. See [My encoder cannot connect](/guide/troubleshooting#my-encoder-cannot-connect).
+An error such as `401`, `403`, `404`, `409`, `415` or `429` has a known cause. See [My encoder cannot connect](/guide/troubleshooting#my-encoder-cannot-connect).

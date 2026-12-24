@@ -2,6 +2,18 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **Password guessing on encoder logins and title updates is limited.** After 10 wrong passwords in a minute, an address gets `429` with `Retry-After`, as the admin API already did. This includes guessing the `[icecast_admin]` password through `/admin/metadata`, which had no limit. If encoders connect through a proxy, set [`trusted_proxies`](/reference/configuration#trusted-proxies) so they are counted separately. See [Failed logins](/guide/connect-encoder#failed-logins).
+- **The console sign-in limit counts IPv6 clients by /64 network**, so changing address within one network no longer gives more attempts.
+- **Directory HLS uses less memory.** A file is held once however many clients are downloading it, and files being sent are limited to `allocation_budget` in total. Before, every slow client held a copy of its own.
+- **Very large `icecast-auth-timelimit` values work.** A value too large for the clock, which some applications send for "no limit", dropped the listener. It is now no limit.
+- **`listener_remove` notices are bounded.** Up to 16 MiB of them wait while your application is slow or down; more are discarded with a warning.
+- **`/admin/moveclients` says when listeners cannot be moved.** It reported success for listeners whose audio settings had changed part-way through, which then never moved.
+- **Signed DASH manifests with a comment inside `BaseURL` are refused.** A comment could hide an address on another host, which then received the signature.
+- **Lower CPU use per listener** when following MP3 and AAC frames.
+- **The installer checks `qc`.** It is installed only if it matches the checksum in the install script.
+
 ## 0.4.4 (2026-12-23)
 
 - **URL listener authentication.** A mount can ask your application about each listener, using Icecast's `listener_add` and `listener_remove` fields and `icecast-auth-user` header. See [Ask your application](/guide/url-auth).

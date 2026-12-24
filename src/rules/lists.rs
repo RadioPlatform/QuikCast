@@ -793,10 +793,16 @@ mod tests {
     #[test]
     fn repeated_country_lines_are_cheap() -> TestResult {
         let text = "GH\n".repeat(MAX_LIST_ENTRIES + 10);
+        // Measured against the scan it must avoid, so a slow or busy machine does not matter.
+        let started = Instant::now();
+        for _ in 0..MAX_LIST_ENTRIES / 100 {
+            assert!(crate::access::country_code(std::hint::black_box("ZW")).is_some());
+        }
+        let scanning_every_line = started.elapsed() * 100;
         let started = Instant::now();
         let data = parse_typed(&text, "t", ListKind::Country)?;
         assert_eq!(data.len(), 1);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < scanning_every_line);
         Ok(())
     }
 

@@ -114,7 +114,7 @@ impl Metrics {
         if matches!(error, Error::ServerDraining) {
             crate::observability::add(&self.drain_rejections, 1);
         }
-        if matches!(error, Error::Unauthorized) {
+        if matches!(error, Error::Unauthorized | Error::TooManyFailures(_)) {
             crate::observability::add(&self.authentication_failures, 1);
         }
         if matches!(error, Error::HlsConflict) {
@@ -127,6 +127,7 @@ impl Metrics {
                 | Error::ListenerLimitReached
                 | Error::DuplicateSource
                 | Error::Unauthorized
+                | Error::TooManyFailures(_)
                 | Error::BitrateLimit
         ) {
             crate::observability::add(&self.admission_rejections, 1);

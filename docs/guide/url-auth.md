@@ -40,7 +40,7 @@ The response needs a `2xx` status **and** the admitting header.
 | Response header | Effect |
 |---|---|
 | `icecast-auth-user: 1` | The listener is admitted |
-| `icecast-auth-timelimit: 3600` | Disconnect them after this many seconds |
+| `icecast-auth-timelimit: 3600` | Disconnect them after this many seconds. A value too large to count is no limit |
 | `icecast-auth-message: …` | A reason for refusing, written to the debug log |
 
 ```js
@@ -71,7 +71,7 @@ createServer((req, res) => {
 
 If `listener_remove` is set, Quikcast posts `action=listener_remove` with the same `server`, `port`, `client`, `mount`, `user` and `pass`, plus `duration` in seconds.
 
-Treat it as best effort. A notice can be lost if your application is down or Quikcast stops, and it is not retried, so let your own records expire too. It can also arrive for a `client` you never admitted, when a player gave up while you were still answering.
+Treat it as best effort. A notice can be lost if your application is down or Quikcast stops, and it is not retried, so let your own records expire too. While your application is slow or down, notices wait in memory up to 16 MiB in total, enough for tens of thousands of listeners. After that new ones are discarded, with a warning in the log. It can also arrive for a `client` you never admitted, when a player gave up while you were still answering.
 
 ## Prove the call is from Quikcast
 

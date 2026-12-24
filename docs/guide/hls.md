@@ -124,6 +124,7 @@ What is served:
 - Playlists are read fresh on every request with `Cache-Control: no-cache`. To update a playlist safely, write a temporary file and rename it over the old one. An empty playlist counts as missing.
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
+- Files are held in memory while they are being sent, once per file however many clients are downloading it. If different files in use exceed `allocation_budget`, further requests get `503` until some finish.
 
 The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 

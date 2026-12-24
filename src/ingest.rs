@@ -79,11 +79,17 @@ pub(crate) fn admit(
         }
     }
     let start = Instant::now();
-    let authenticated = credential.accepts(head.headers.get(AUTHORIZATION));
+    let login = login(
+        head,
+        runtime,
+        config,
+        credential,
+        login_scope(config, &head.path),
+    );
     runtime.metrics.auth_duration(start.elapsed());
-    if !authenticated {
+    if let Err(error) = login {
         crate::observability::add(&runtime.metrics.source_auth_denials, 1);
-        return Err(Error::Unauthorized);
+        return Err(error);
     }
     if config.relays.contains_key(&head.path) {
         crate::observability::add(&runtime.metrics.source_conflicts, 1);
@@ -136,6 +142,33 @@ pub(crate) fn admit(
             crate::observability::add(&runtime.metrics.source_conflicts, 1);
         }
     })
+}
+
+/// What failed logins on a mount are counted under. Mounts that encoders create share one
+/// password, so they share one budget; otherwise a new name would mean new guesses.
+pub(crate) fn login_scope<'a>(config: &crate::reload::Snapshot, mount: &'a str) -> &'a str {
+    if config.mounts.contains_key(mount) {
+        mount
+    } else {
+        ""
+    }
+}
+
+/// Check a source login. A request without credentials, or for another user, is refused but
+/// not counted: encoders and players often ask once before sending a password.
+pub(crate) fn login(
+    head: &Head,
+    runtime: &Runtime,
+    config: &crate::reload::Snapshot,
+    credential: &crate::auth::Credential,
+    scope: &str,
+) -> Result<(), Error> {
+    if !credential.names_user(head.headers.get(AUTHORIZATION)) {
+        return Err(Error::Unauthorized);
+    }
+    runtime
+        .source_failures
+        .login(scope, head, config, credential)
 }
 
 /// The bitrate limit in kbit/s that applies to a mount, if any.

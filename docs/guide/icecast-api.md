@@ -46,6 +46,7 @@ Listeners stay connected and switch at the next frame of audio. They then follow
 - The destination must have a source, and both streams must be the same format.
 - Only **MP3 and AAC (ADTS)** listeners can be moved. Ogg and FLAC cannot change stream without reconnecting.
 - A listener stays where it is if the destination is full.
+- A listener whose stream changed its audio settings part-way through, such as from stereo to joint stereo, can no longer be moved. The reply says how many must reconnect, and reports failure if that is all of them.
 - The reply means the move was accepted. Check the listener list to see it happen.
 
 Use the same sample rate and channels on both streams, or some players will stutter at the switch. The destination's [access rules](/guide/access-control) and signed links are not rechecked for listeners you move.

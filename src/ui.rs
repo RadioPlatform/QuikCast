@@ -40,7 +40,8 @@ struct LoginThrottle {
 }
 impl LoginThrottle {
     fn admit(&mut self, ip: IpAddr, now: Instant) -> bool {
-        let ip = crate::client::canonical_ip(ip);
+        // One IPv6 network is one client, or rotating addresses would reset the limit.
+        let ip = crate::management::AuthThrottle::client(ip);
         self.clients
             .retain(|_, w| now.duration_since(w.started) < LOGIN_WINDOW);
         if !self.clients.contains_key(&ip) && self.clients.len() >= MAX_LOGIN_CLIENTS {
@@ -778,10 +779,14 @@ mod tests {
         assert!(!throttle.admit(attacker, now));
         assert!(!throttle.admit("::ffff:192.0.2.1".parse()?, now));
         assert!(throttle.admit(operator, now));
+        for host in 1..=5u128 {
+            assert!(throttle.admit(IpAddr::V6(((1 << 64) + host).into()), now));
+        }
+        assert!(!throttle.admit(IpAddr::V6(((1 << 64) + 6u128).into()), now));
         assert!(throttle.admit(attacker, now + LOGIN_WINDOW));
         assert_eq!(throttle.clients.len(), 1);
         for index in 0..MAX_LOGIN_CLIENTS * 2 {
-            let ip = IpAddr::V6(std::net::Ipv6Addr::from(index as u128 + 1));
+            let ip = IpAddr::V6(std::net::Ipv6Addr::from((index as u128 + 1) << 64));
             assert!(throttle.admit(ip, now + LOGIN_WINDOW));
             assert!(throttle.clients.len() <= MAX_LOGIN_CLIENTS);
         }

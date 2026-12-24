@@ -4281,6 +4281,8 @@ async fn intro_plays_before_live_audio_and_duration_limit_disconnects() -> TestR
     let mut settings = config();
     settings.mounts[0].intro = Some(path.clone());
     settings.mounts[0].max_listener_duration = 2;
+    // The idle encoder must outlast the listener's limit.
+    settings.limits.source_timeout_ms = 10_000;
     let server = TestServer::start(settings).await?;
     let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
     let mut listener = listener(&server).await?;
@@ -5315,6 +5317,106 @@ async fn icecast_admin_moves_listeners_and_kills_sources() -> TestResult {
 }
 
 #[tokio::test]
+async fn icecast_admin_reports_listeners_that_cannot_be_moved() -> TestResult {
+    let mut settings = fallback_settings();
+    settings.mounts[0].fallback = None;
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let mut main = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut other = fallback_encoder(&server, "audio/mpeg").await?;
+    let mut stuck = migration_listener(&server, "/station.mp3").await?;
+    hears(&mut main, &mut stuck, &mp3_frame(1)).await?;
+    // The channel mode changes mid-stream, after which no boundary can be trusted.
+    let mut stereo = mp3_frame(2);
+    stereo[3] = 0xc0;
+    hears(&mut main, &mut stuck, &stereo).await?;
+
+    let order = "/admin/moveclients?mount=%2Fstation.mp3&destination=%2Fother.mp3";
+    let reply = admin(&server, order).await?;
+    assert!(reply.contains("None of the listeners"), "{reply}");
+    assert!(reply.contains("<return>0</return>"), "{reply}");
+    // One that joined later can move, and the reply says how many cannot.
+    let mut reader = migration_listener(&server, "/station.mp3").await?;
+    hears(&mut main, &mut reader, &stereo).await?;
+    let reply = admin(&server, order).await?;
+    assert!(reply.contains("<return>1</return>"), "{reply}");
+    assert!(reply.contains("(1 must reconnect"), "{reply}");
+    hears(&mut other, &mut reader, &mp3_frame(3)).await?;
+    hears(&mut main, &mut stuck, &stereo).await?;
+    drop((main, other, stuck, reader));
+    server.stop().await
+}
+
+#[tokio::test]
+async fn failed_source_logins_are_limited_per_mount_and_for_title_updates() -> TestResult {
+    let mut settings = config();
+    settings.icecast_admin = Some(quikcast::config::IcecastAdminConfig {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    });
+    let server = TestServer::start(settings).await?;
+    let login = async |mount: &str, credentials: Option<String>| -> TestResult<String> {
+        let header = credentials.map_or(String::new(), |c| format!("Authorization: Basic {c}\r\n"));
+        let head = format!(
+            "PUT {mount} HTTP/1.1\r\nHost: localhost\r\nContent-Type: audio/mpeg\r\n{header}\r\n"
+        );
+        let mut socket = TcpStream::connect(server.address).await?;
+        socket.write_all(head.as_bytes()).await?;
+        Ok(String::from_utf8(self::head(&mut socket).await?)?)
+    };
+    // Asking without a password, or as somebody else, guesses nothing and is not counted.
+    for _ in 0..12 {
+        assert!(login("/station.mp3", None).await?.contains(" 401 "));
+        let other = Some(STANDARD.encode("nobody:wrong"));
+        assert!(login("/station.mp3", other).await?.contains(" 401 "));
+    }
+    for _ in 0..10 {
+        let reply = login("/station.mp3", Some(auth("wrong"))).await?;
+        assert!(reply.contains(" 401 "), "{reply}");
+    }
+    // Even the right password is refused now, but only on that mount.
+    let reply = login("/station.mp3", Some(auth(SECRET))).await?;
+    assert!(reply.contains(" 429 "), "{reply}");
+    assert!(reply.contains("Retry-After: "), "{reply}");
+    let other = format!("{SECRET}-other");
+    assert!(
+        login("/other.mp3", Some(auth(&other)))
+            .await?
+            .contains(" 200 ")
+    );
+
+    // Title updates have their own budget, so the encoder's lockout does not reach them.
+    let _encoder = fallback_encoder(&server, "audio/mpeg").await?;
+    let title = async |credentials: String| -> TestResult<String> {
+        let request = format!(
+            "GET /admin/metadata?mount=%2Fother.mp3&mode=updinfo&song=x HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic {credentials}\r\n\r\n"
+        );
+        Ok(String::from_utf8(
+            self::request(server.address, request.as_bytes()).await?,
+        )?)
+    };
+    for _ in 0..10 {
+        assert!(title(auth("wrong")).await?.contains(" 401 "));
+    }
+    let reply = title(auth(&other)).await?;
+    assert!(
+        reply.contains(" 429 ") && reply.contains("retry-after: "),
+        "{reply}"
+    );
+    // The admin login still works, until it is guessed at too: here or on `/admin/stats`.
+    assert!(title(basic_admin(SECRET)).await?.contains(" 200 "));
+    for _ in 0..10 {
+        assert!(title(basic_admin("wrong")).await?.contains(" 401 "));
+    }
+    assert!(title(basic_admin(SECRET)).await?.contains(" 429 "));
+    assert!(admin(&server, "/admin/stats").await?.contains(" 429 "));
+    server.stop().await
+}
+
+#[tokio::test]
 async fn icecast_admin_sets_a_fallback_for_listeners_already_connected() -> TestResult {
     let mut settings = fallback_settings();
     settings.mounts[0].fallback = None;
@@ -5362,7 +5464,7 @@ async fn icecast_admin_sets_a_fallback_for_listeners_already_connected() -> Test
 }
 
 /// A stand-in for the operator's application. It admits `token=good`, gives
-/// `token=brief` one second, never answers `token=slow`, and refuses the rest.
+/// `token=brief` one second and `token=forever` the largest limit there is, never answers `token=slow`, and refuses the rest.
 async fn auth_application() -> TestResult<(SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>)>
 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -5404,6 +5506,8 @@ async fn auth_application() -> TestResult<(SocketAddr, tokio::sync::mpsc::Unboun
                     "icecast-auth-user: 1\r\n"
                 } else if text.contains("token%3Dbrief") {
                     "icecast-auth-user: 1\r\nicecast-auth-timelimit: 1\r\n"
+                } else if text.contains("token%3Dforever") {
+                    "icecast-auth-user: 1\r\nicecast-auth-timelimit: 18446744073709551615\r\n"
                 } else {
                     "icecast-auth-message: no such token\r\n"
                 };
@@ -5514,7 +5618,7 @@ async fn url_listener_auth_refuses_and_limits_listeners() -> TestResult {
     let mut settings = config();
     settings.mounts[0].listener_auth = url_auth(application);
     let server = TestServer::start(settings).await?;
-    let encoder = source(&server, "PUT", "HTTP/1.1").await?;
+    let mut encoder = source(&server, "PUT", "HTTP/1.1").await?;
     let get = |query: &str| {
         format!("GET /station.mp3{query} HTTP/1.1\r\nHost: localhost\r\n\r\n").into_bytes()
     };
@@ -5540,6 +5644,9 @@ async fn url_listener_auth_refuses_and_limits_listeners() -> TestResult {
     )
     .await??;
     assert!(brief.starts_with(b"HTTP/1.0 200"));
-    drop(encoder);
+    // A limit too large for the clock is no limit.
+    let mut forever = migration_listener(&server, "/station.mp3?token=forever").await?;
+    hears(&mut encoder, &mut forever, &mp3_frame(1)).await?;
+    drop((encoder, forever));
     server.stop().await
 }

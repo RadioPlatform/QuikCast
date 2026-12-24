@@ -399,7 +399,7 @@ impl Mount {
             cancelled: CancellationToken::new(),
             reason: Arc::new(AtomicU8::new(DisconnectReason::ClientDisconnected as u8)),
             route: Mutex::new(requested_mount.to_owned()),
-            order: Mutex::new(None),
+            order: Mutex::default(),
             client: std::sync::OnceLock::new(),
         });
         #[cfg(test)]
@@ -562,13 +562,19 @@ impl Mount {
             _ => None,
         })
     }
-    /// Ask every listener here to move to `target` at its next frame boundary.
-    pub(crate) fn order_move(&self, target: &Arc<Mount>) -> Result<usize, Error> {
+    /// Ask every listener here to move to `target` at its next frame boundary. Returns how
+    /// many were asked, and how many cannot change stream.
+    pub(crate) fn order_move(&self, target: &Arc<Mount>) -> Result<(usize, usize), Error> {
         let records = self.records.lock().map_err(|_| Error::StateUnavailable)?;
+        let mut stuck = 0;
         for record in records.values() {
-            *record.order.lock().map_err(|_| Error::StateUnavailable)? = Some(target.clone());
+            let mut order = record.order.lock().map_err(|_| Error::StateUnavailable)?;
+            match *order {
+                Order::Refused => stuck += 1,
+                _ => *order = Order::To(target.clone()),
+            }
         }
-        let count = records.len();
+        let count = (records.len() - stuck, stuck);
         // Admission is never taken while records are held.
         drop(records);
         self.wake_listeners();
@@ -1398,6 +1404,15 @@ pub(crate) struct ListenerLease {
     mount: String,
     start: Instant,
 }
+/// An administrator's request to move one listener.
+#[derive(Clone, Default)]
+enum Order {
+    #[default]
+    None,
+    To(Arc<Mount>),
+    /// This listener has no frame boundary to move at, and never will.
+    Refused,
+}
 pub(crate) struct ListenerRecord {
     id: String,
     requested_mount: String,
@@ -1412,7 +1427,7 @@ pub(crate) struct ListenerRecord {
     /// The mount whose routing applies; differs from `requested_mount` after a move.
     route: Mutex<String>,
     /// Where `/admin/moveclients` wants this listener, until it gets there.
-    order: Mutex<Option<Arc<Mount>>>,
+    order: Mutex<Order>,
     /// The `client` id the authentication URL was given, if it was asked.
     client: std::sync::OnceLock<u64>,
 }
@@ -1431,7 +1446,19 @@ impl ListenerLease {
         &self.route
     }
     pub(crate) fn move_ordered(&self) -> bool {
-        self.record.order.lock().is_ok_and(|order| order.is_some())
+        self.record
+            .order
+            .lock()
+            .is_ok_and(|order| matches!(*order, Order::To(_)))
+    }
+    /// Give up a pending move and turn down later ones: no frame boundary can be found.
+    pub(crate) fn refuse_moves(&self) {
+        let Ok(mut order) = self.record.order.lock() else {
+            return;
+        };
+        if let Order::To(target) = std::mem::replace(&mut *order, Order::Refused) {
+            tracing::warn!(listener_id=%self.record.id, destination=%target.path, "listener could not be moved: its audio has no clean frame boundary");
+        }
     }
     /// Carry out a pending move if the destination is ready. The listener then
     /// follows the destination's own routing. The order stays pending while the
@@ -1440,7 +1467,7 @@ impl ListenerLease {
         let Ok(order) = self.record.order.lock().map(|order| order.clone()) else {
             return false;
         };
-        let Some(target) = order else {
+        let Order::To(target) = order else {
             return false;
         };
         let moved = self.serves(&target)
@@ -1457,7 +1484,7 @@ impl ListenerLease {
                 matches!(result, Ok(true))
             };
         if let Ok(mut order) = self.record.order.lock() {
-            *order = None;
+            *order = Order::None;
         }
         if moved {
             self.route.clone_from(&target.path);

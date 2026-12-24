@@ -136,7 +136,12 @@ pub(super) fn manifest(
             "Location" | "PatchLocation" => return Err("manifest moves elsewhere"),
             // A relative folder is safe: the signed addresses below it resolve inside it.
             "BaseURL" => {
-                let base = node.text().unwrap_or("").trim();
+                // A comment splits the text in two, and `text()` returns only the first part.
+                if node.children().any(|child| !child.is_text()) {
+                    return Err("BaseURL is not plain text");
+                }
+                let base: String = node.children().filter_map(|child| child.text()).collect();
+                let base = base.trim();
                 if !(base.ends_with('/') && same_server(base) && !base.contains(['?', '#'])) {
                     return Err("BaseURL is not a relative folder");
                 }
@@ -293,6 +298,9 @@ mod tests {
             "<Representation><BaseURL>a.mp4</BaseURL><SegmentBase indexRange=\"0-9\"/></Representation>".to_owned(),
             format!("<BaseURL>https://cdn.example/</BaseURL>{template}"),
             format!("<BaseURL>//cdn.example/</BaseURL>{template}"),
+            format!("<BaseURL>/<!-- x -->/cdn.example/</BaseURL>{template}"),
+            format!("<BaseURL>/<?x y?>/cdn.example/</BaseURL>{template}"),
+            format!("<BaseURL>/<![CDATA[/cdn.example/]]></BaseURL>{template}"),
             "<SegmentTemplate media=\"https://cdn.example/$Number$.m4s\"/>".to_owned(),
             "<SegmentList><SegmentURL mediaRange=\"0-9\"/></SegmentList>".to_owned(),
             "<SegmentList><Initialization range=\"0-9\"/></SegmentList>".to_owned(),

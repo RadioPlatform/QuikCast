@@ -50,6 +50,8 @@ pub(crate) struct Runtime {
     pub(crate) replica: crate::replica::State,
     pub(crate) peers: crate::replica::Peers,
     pub(crate) admin_failures: crate::management::AuthThrottle,
+    /// Failed encoder and title-update logins, counted per mount.
+    pub(crate) source_failures: crate::management::AuthThrottle,
     pub(crate) bans: crate::bans::Bans,
     pub(crate) revocations: crate::bans::Revocations,
     pub(crate) ip_limits: Arc<crate::bans::IpLimiter>,
@@ -181,6 +183,7 @@ impl Server {
             replica: Default::default(),
             peers: Default::default(),
             admin_failures: Default::default(),
+            source_failures: Default::default(),
             bans: Default::default(),
             revocations: Default::default(),
             ip_limits: Default::default(),
@@ -627,6 +630,11 @@ pub(crate) fn error_response(error: &Error, metrics: &Metrics) -> Response<HttpB
             http::HeaderValue::from_static("Basic realm=\"Quikcast source\""),
         );
     }
+    if let Error::TooManyFailures(retry) = error {
+        response
+            .headers_mut()
+            .insert("retry-after", http::HeaderValue::from(*retry));
+    }
     response
 }
 
@@ -636,10 +644,10 @@ pub(crate) async fn write_error<W: tokio::io::AsyncWrite + Unpin>(
     deadline: u64,
 ) -> Result<(), Error> {
     let body = error.public_message();
-    let challenge = if matches!(error, Error::Unauthorized) {
-        "WWW-Authenticate: Basic realm=\"Quikcast source\"\r\n"
-    } else {
-        ""
+    let challenge = match error {
+        Error::Unauthorized => "WWW-Authenticate: Basic realm=\"Quikcast source\"\r\n".to_owned(),
+        Error::TooManyFailures(retry) => format!("Retry-After: {retry}\r\n"),
+        _ => String::new(),
     };
     let status = error.status();
     let response = format!(
@@ -1534,14 +1542,19 @@ fn metadata_update(
             .map(|s| &s.credential)
             .or(config.source_credential.as_ref())
             .ok_or(Error::Unauthorized)?;
-        let authorization = head.headers.get("authorization");
-        if !credential.accepts(authorization)
-            && !config
-                .icecast_admin
-                .as_ref()
-                .is_some_and(|admin| admin.accepts(authorization))
-        {
-            return Err(Error::Unauthorized);
+        // Counted apart from encoder logins, so a title script with an old password cannot
+        // keep the encoder itself from reconnecting.
+        let scope = crate::ingest::login_scope(config, &update.mount);
+        let source =
+            crate::ingest::login(head, runtime, config, credential, &format!("title {scope}"));
+        if let Err(error) = source {
+            // The admin login has one budget across every route that accepts it.
+            match &config.icecast_admin {
+                Some(admin) if admin.names_user(head.headers.get("authorization")) => {
+                    runtime.admin_failures.login("", head, config, admin)?;
+                }
+                _ => return Err(error),
+            }
         }
         mount.update_title(update.block)
     })();

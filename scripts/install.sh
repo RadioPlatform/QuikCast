@@ -264,15 +264,20 @@ fi
 # --- The qc helper -----------------------------------------------------------
 
 QC_MARK="# quikcast-qc"
+# The checksum of the qc published with this script. Update it whenever scripts/qc
+# changes: shasum -a 256 scripts/qc
+QC_SHA256=5b203d090d9173a7b31876ec9c47ffa6d10e4be2f40cdf3179e6d7f842922458
 if [ -e "$PREFIX/qc" ] && ! grep -q "^$QC_MARK" "$PREFIX/qc" 2>/dev/null; then
   warn "Skipped qc: $PREFIX/qc exists and is not the Quikcast helper."
 else
-  if fetch "$BASE_URL/qc" "$TMP/qc" && grep -q "^$QC_MARK" "$TMP/qc"; then
+  if ! fetch "$BASE_URL/qc" "$TMP/qc"; then
+    warn "Could not download qc; quikcast itself is installed."
+  elif [ "$(sha256 "$TMP/qc")" != "$QC_SHA256" ]; then
+    warn "Skipped qc: its checksum does not match this installer. quikcast itself is installed; run the installer again in a minute."
+  else
     as_root install -m 0755 "$TMP/qc" "$PREFIX/.qc.new"
     as_root mv -f "$PREFIX/.qc.new" "$PREFIX/qc"
     ok "Installed qc to $PREFIX/qc"
-  else
-    warn "Could not download qc; quikcast itself is installed."
   fi
 fi
 

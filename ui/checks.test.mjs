@@ -627,7 +627,7 @@ test("overview lists what is on air and charts listener history with exact stats
   assert.match(text, /41Peak listeners \(24 h\)/);
   assert.match(text, /318New listeners \(24 h\)/);
   assert.match(text, /207Unique listeners \(24 h, estimated\)/);
-  assert.match(text, /Listeners.*1 h6 h24 h.*hour ago/);
+  assert.match(text, /Listeners.*1 h6 h24 h.*Peak 12Now/);
   assert.equal(h.nodes["#content"].querySelectorAll(".bar").length, 60);
   // Offline mounts are not "on air".
   assert.doesNotMatch(text, /\/jazz.*listeners/);
@@ -671,9 +671,17 @@ test("a young server still draws the full time axis, padded on the left", async 
   await vm.runInContext("refresh()", h.context);
   const bars = h.nodes["#content"].querySelectorAll(".bar");
   assert.equal(bars.length, 60);
-  assert.equal(bars[0].style.height, "1%");
-  assert.equal(bars.at(-5).style.height, "100%");
-  assert.match(h.nodes["#content"].textContent, /1 hour ago/);
+  // Minutes before the server started are empty; a peak of 7 is drawn on a 0-10 axis.
+  assert.equal(bars[0].style.height, "0%");
+  assert.equal(bars[54].style.height, "0%");
+  assert.equal(bars.at(-5).style.height, "70%");
+  // The axis starts a full hour back, not at the first recorded minute.
+  const first = new Date(data.minutes[0].start_ms - 55 * 60000);
+  const label = first.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  assert.ok(h.nodes["#content"].textContent.includes(label + "Peak 7Now"));
 });
 test("an unavailable history endpoint never breaks the overview", async () => {
   const h = harness("private");

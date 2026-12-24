@@ -32,6 +32,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | `404 Not Found` | The mount is not defined in `quikcast.toml`, or the path differs from the configured one. Paths are case-sensitive. |
 | `409 Conflict` | Another encoder already owns the mount, or a relay does. |
 | `415 Unsupported Media Type` | The encoder's content type is not one of the [supported formats](/guide/mounts#supported-formats) (`audio/mpeg`, `audio/aac`, `audio/ogg`, `audio/flac`). |
+| `429 Too Many Requests` | Ten wrong passwords in a minute from this address. Correct the password and wait up to a minute. See [Failed logins](/guide/connect-encoder#failed-logins). |
 | Connection refused or timeout | Wrong host or port. `listen = "127.0.0.1:8000"` only accepts connections from the same machine. |
 | Works directly but not through a proxy | See [Encoders and proxies](/guide/https-and-proxies#encoders-and-proxies). |
 
@@ -68,6 +69,7 @@ It reports the exact setting and file at fault, for example `mounts[1].fallback:
 | Upload `401` | The HLS username or password is wrong, or you used a mount password (they must differ). |
 | Upload `409` | A stale generation or revision, a duplicate segment, or a window that skips ahead. Re-read the stream state, then continue. |
 | Upload `503` | HLS memory or upload slots are full. Raise `allocation_budget`, or publish a shorter window. |
+| Download `503` from a `directory` | Slow clients are holding more different files than `allocation_budget` allows. Raise it, or put a CDN in front. |
 
 ## Console and status page
 

@@ -110,9 +110,10 @@ impl AudioBody {
         self
     }
     /// End the session after `max` from its start, if that is sooner than the mount's own limit.
+    /// A `max` beyond what the clock can hold, which some applications send for "no limit", is none.
     pub(crate) fn cap(mut self, max: Option<std::time::Duration>) -> Self {
-        if let Some(max) = max {
-            let deadline = tokio::time::Instant::from_std(self.lease.record.start() + max);
+        if let Some(deadline) = max.and_then(|max| self.lease.record.start().checked_add(max)) {
+            let deadline = tokio::time::Instant::from_std(deadline);
             if self
                 .limit
                 .as_ref()
@@ -153,6 +154,9 @@ impl AudioBody {
         };
         if let Ok(mut current) = observation.lock() {
             *current = Some(monitor);
+        }
+        if !framed {
+            lease.refuse_moves();
         }
         let notification = ReusableBoxFuture::new(changed(lease.generation.subscribe()));
         let intro_source = settings
@@ -196,7 +200,13 @@ impl AudioBody {
         self.migratable.load(Ordering::Relaxed)
     }
     fn migrate(&mut self) -> bool {
-        if !self.framed || !self.seam.boundary() {
+        if !self.framed {
+            return false;
+        }
+        if !self.seam.boundary() {
+            if self.seam.lost() {
+                self.lease.refuse_moves();
+            }
             return false;
         }
         let was_silent = self.lease.generation.silent;

@@ -232,7 +232,7 @@ throttle_exempt_ips = ["203.0.113.10", "2001:db8:42::/64"]
 ```
 
 - **Authentication still applies.** A wrong or missing credential gets `401`, and `allowed_ips` is checked as usual.
-- It covers every route that shares the limit: the management API and the [Icecast-compatible admin API](#icecast-admin). The Icecast routes are limited with or without `allow_remote`, but exempting a client from them needs `allow_remote = true`.
+- It covers every route that shares the limit: the management API, the [Icecast-compatible admin API](#icecast-admin), and [encoder logins and title updates](/guide/connect-encoder#failed-logins). All but the management API are limited with or without `allow_remote`, but exempting a client from them needs `allow_remote = true`.
 - A reload applies changes at once, including to a client that is currently blocked.
 - Unlike `allowed_ips`, which checks the TCP peer, this matches the client address the limit counts. Behind a proxy listed in [`[trusted_proxies]`](#trusted-proxies), that is the address from `X-Forwarded-For` (or `CF-Connecting-IP` from Cloudflare); with `proxy_protocol`, the public listener starts from the address the proxy announces. Forwarded headers from any other peer are ignored. A request whose [`X-Forwarded-For` walk](#ips) ends early, at an unusable or seventeenth entry, is counted against the proxy address it stopped at and is never exempt.
 - **An exempt client can guess credentials without limit.** List only addresses you control, keep ranges narrow and use a long random token. Do not list your proxy's own address or a range that contains it: any request the proxy forwards without a client address would be exempt. Trust a proxy only if it appends to or overwrites `X-Forwarded-For`; one that passes the client's header through lets the client claim any address.
@@ -259,7 +259,7 @@ tls = true                               # needs [tls]
 What Quikcast enforces once `allow_remote = true`:
 
 - A token of at least 32 bytes. There are no accounts, and failed attempts never lock the token itself.
-- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. A successful call clears the client's counter. Addresses in [`throttle_exempt_ips`](#throttle-exempt-ips) are not limited. Without `allow_remote`, the management API is not throttled; the [Icecast-compatible admin API](#icecast-admin) always is.
+- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. A successful call clears the client's counter. Addresses in [`throttle_exempt_ips`](#throttle-exempt-ips) are not limited. Without `allow_remote`, the management API is not throttled; the [Icecast-compatible admin API](#icecast-admin) and [encoder logins](/guide/connect-encoder#failed-logins) always are.
 - Optional peer allow-list (`allowed_ips`), throttling exemptions (`throttle_exempt_ips`) and optional TLS (`tls`).
 - A startup warning in the log that the API is reachable beyond loopback.
 
@@ -293,7 +293,7 @@ password_file = "secrets/icecast-admin"
 | `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See [Change a backup stream](/guide/icecast-api#change-a-backup-stream) |
 | `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
 
-A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as [remote management](#remote-management), so [`throttle_exempt_ips`](#throttle-exempt-ips) applies here too.
+A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata` and `/api/metadata`, and wrong passwords there count too. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as [remote management](#remote-management), so [`throttle_exempt_ips`](#throttle-exempt-ips) applies here too.
 
 ### `username`
 
@@ -1259,7 +1259,7 @@ The website allowed to play your HLS from a browser. Use `"*"` or exactly one or
 | `max_segments` | `1024` | 16–4,096 | Segment slots per rendition. |
 | `max_uploads` | `4` | 1–16 | Uploads accepted at the same time. |
 | `rendition_budget` | `134217728` | up to `allocation_budget` | Memory reserved per rendition. |
-| `allocation_budget` | `536870912` | up to 4 GiB | Total memory for HLS. |
+| `allocation_budget` | `536870912` | up to 4 GiB | Total memory for uploaded HLS streams. Files being sent from a [`directory`](/guide/hls) have a separate limit of the same size. |
 
 ### `[adaptive.listener_auth."/hls/NAME"]`
 

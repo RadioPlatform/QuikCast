@@ -32,6 +32,9 @@ pub enum Error {
     HeaderTimeout,
     #[error("authentication required")]
     Unauthorized,
+    /// Too many failed logins from this client; it may try again after this many seconds.
+    #[error("too many failed authentication attempts")]
+    TooManyFailures(u64),
     #[error("source access forbidden")]
     SourceAccessDenied,
     #[error("source bitrate exceeds the limit for this mount")]
@@ -156,6 +159,7 @@ impl Error {
             Self::HeaderTimeout | Self::SourceTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::SourceAccessDenied | Self::BitrateLimit => StatusCode::FORBIDDEN,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::TooManyFailures(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::DuplicateSource | Self::HlsConflict | Self::RelayConflict => StatusCode::CONFLICT,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -186,6 +190,7 @@ impl Error {
             413 => "Request body too large\n",
             415 => "Unsupported media type\n",
             417 => "Unsupported expectation\n",
+            429 => "Too many failed authentication attempts\n",
             431 => "Headers too large\n",
             503 => "Service unavailable\n",
             _ => "Internal error\n",

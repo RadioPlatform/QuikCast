@@ -155,46 +155,23 @@ fn authenticate(
     config: &crate::reload::Snapshot,
     credential: &crate::auth::Credential,
 ) -> Option<Response<HttpBody>> {
-    let client = head
-        .connection
-        .client_ip
-        .or(head.connection.remote_address.map(|a| a.ip()))
-        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
-    let exempt = config
-        .management_remote
-        .as_ref()
-        .is_some_and(|remote| remote.throttle_exempt(&head.connection, client));
-    if !exempt
-        && let Some(retry) = runtime
-            .admin_failures
-            .locked_out(client, std::time::Instant::now())
-    {
-        runtime.metrics.rejected(&Error::Unauthorized);
-        let mut response = finite(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many failed authentication attempts\n",
-        );
-        if let Ok(value) = http::HeaderValue::from_str(&retry.to_string()) {
-            response.headers_mut().insert("retry-after", value);
-        }
-        return Some(response);
-    }
-    if !credential.accepts(head.headers.get("authorization")) {
-        if !exempt {
-            runtime
-                .admin_failures
-                .record_failure(client, std::time::Instant::now());
-        }
-        runtime.metrics.rejected(&Error::Unauthorized);
-        let mut response = finite(StatusCode::UNAUTHORIZED, "You need to authenticate\n");
-        response.headers_mut().insert(
-            http::header::WWW_AUTHENTICATE,
+    let error = runtime
+        .admin_failures
+        .login("", head, config, credential)
+        .err()?;
+    runtime.metrics.rejected(&error);
+    let mut response = finite(error.status(), "You need to authenticate\n");
+    let (name, value) = if let Error::TooManyFailures(retry) = error {
+        response = finite(error.status(), error.public_message());
+        ("retry-after", http::HeaderValue::from(retry))
+    } else {
+        (
+            "www-authenticate",
             http::HeaderValue::from_static("Basic realm=\"Icecast Server\""),
-        );
-        return Some(response);
-    }
-    runtime.admin_failures.record_success(client);
-    None
+        )
+    };
+    response.headers_mut().insert(name, value);
+    Some(response)
 }
 
 /// Quikcast keeps one title string. Icecast panels expect `artist` and `title` apart, so
@@ -550,13 +527,18 @@ fn move_clients(head: &Head, runtime: &Runtime) -> Result<Response<HttpBody>, Er
     {
         return Ok(refused("Destination uses a different format"));
     }
-    let count = source.order_move(&destination)?;
-    tracing::info!(mount=%from, destination=%to, listeners=count, "moving listeners");
-    Ok(iceresponse(
-        StatusCode::OK,
-        &format!("Clients moved from {from} to {to}"),
-        1,
-    ))
+    let (count, stuck) = source.order_move(&destination)?;
+    tracing::info!(mount=%from, destination=%to, listeners=count, not_movable=stuck, "moving listeners");
+    if count == 0 && stuck > 0 {
+        return Ok(refused(
+            "None of the listeners can be moved without reconnecting",
+        ));
+    }
+    let mut message = format!("Clients moved from {from} to {to}");
+    if stuck > 0 {
+        message.push_str(&format!(" ({stuck} must reconnect to change stream)"));
+    }
+    Ok(iceresponse(StatusCode::OK, &message, 1))
 }
 
 /// Set or, with an empty `fallback`, clear a mount's backup until the next reload.

@@ -259,17 +259,21 @@ const THROTTLE_FAILURES: u32 = 10;
 const THROTTLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 const THROTTLE_ENTRIES: usize = 4096;
 
-/// Per-client failed-authentication limiter for a remotely exposed admin listener.
+/// A client address and what it was signing in to.
+type LoginKey = (std::net::IpAddr, Box<str>);
+
+/// Per-client failed-authentication limiter. A `scope` keeps separate budgets for one
+/// client, so a wrong password for one mount does not lock it out of another.
 /// IPv6 clients share one budget per /64. Bounded; once the table is full of
 /// live entries, unseen clients are not tracked (fail open) rather than evicting
 /// an attacker's record.
 #[derive(Default)]
 pub(crate) struct AuthThrottle {
-    clients:
-        std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (std::time::Instant, u32)>>,
+    clients: std::sync::Mutex<std::collections::HashMap<LoginKey, (std::time::Instant, u32)>>,
 }
 impl AuthThrottle {
-    fn key(ip: std::net::IpAddr) -> std::net::IpAddr {
+    /// The address a limit applies to: one IPv4 address, or an IPv6 /64.
+    pub(crate) fn client(ip: std::net::IpAddr) -> std::net::IpAddr {
         match crate::client::canonical_ip(ip) {
             std::net::IpAddr::V6(v6) => {
                 std::net::IpAddr::V6((u128::from(v6) & (u128::MAX << 64)).into())
@@ -278,21 +282,31 @@ impl AuthThrottle {
         }
     }
     /// Seconds until the client may try again, when it is locked out.
-    pub(crate) fn locked_out(&self, ip: std::net::IpAddr, now: std::time::Instant) -> Option<u64> {
+    pub(crate) fn locked_out(
+        &self,
+        ip: std::net::IpAddr,
+        scope: &str,
+        now: std::time::Instant,
+    ) -> Option<u64> {
         let clients = self.clients.lock().ok()?;
-        let (start, failures) = clients.get(&Self::key(ip))?;
+        let (start, failures) = clients.get(&(Self::client(ip), scope.into()))?;
         let elapsed = now.saturating_duration_since(*start);
         (*failures >= THROTTLE_FAILURES && elapsed < THROTTLE_WINDOW)
             .then(|| (THROTTLE_WINDOW - elapsed).as_secs() + 1)
     }
-    pub(crate) fn record_failure(&self, ip: std::net::IpAddr, now: std::time::Instant) {
+    pub(crate) fn record_failure(
+        &self,
+        ip: std::net::IpAddr,
+        scope: &str,
+        now: std::time::Instant,
+    ) {
         let Ok(mut clients) = self.clients.lock() else {
             return;
         };
         if clients.len() >= THROTTLE_ENTRIES {
             clients.retain(|_, (start, _)| now.saturating_duration_since(*start) < THROTTLE_WINDOW);
         }
-        let key = Self::key(ip);
+        let key = (Self::client(ip), scope.into());
         if clients.len() >= THROTTLE_ENTRIES && !clients.contains_key(&key) {
             return;
         }
@@ -302,10 +316,41 @@ impl AuthThrottle {
         }
         entry.1 = entry.1.saturating_add(1);
     }
-    pub(crate) fn record_success(&self, ip: std::net::IpAddr) {
+    pub(crate) fn record_success(&self, ip: std::net::IpAddr, scope: &str) {
         if let Ok(mut clients) = self.clients.lock() {
-            clients.remove(&Self::key(ip));
+            clients.remove(&(Self::client(ip), scope.into()));
         }
+    }
+    /// Check one HTTP Basic login on the public listener. A client that is locked out is
+    /// refused even with the right password, so it cannot go on guessing.
+    pub(crate) fn login(
+        &self,
+        scope: &str,
+        head: &Head,
+        config: &crate::reload::Snapshot,
+        credential: &crate::auth::Credential,
+    ) -> Result<(), Error> {
+        let now = std::time::Instant::now();
+        let client = head
+            .connection
+            .client_ip
+            .or(head.connection.remote_address.map(|a| a.ip()))
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        let exempt = config
+            .management_remote
+            .as_ref()
+            .is_some_and(|remote| remote.throttle_exempt(&head.connection, client));
+        if !exempt && let Some(retry) = self.locked_out(client, scope, now) {
+            return Err(Error::TooManyFailures(retry));
+        }
+        if !credential.accepts(head.headers.get("authorization")) {
+            if !exempt {
+                self.record_failure(client, scope, now);
+            }
+            return Err(Error::Unauthorized);
+        }
+        self.record_success(client, scope);
+        Ok(())
     }
 }
 
@@ -329,7 +374,7 @@ pub(crate) fn route(
         && !exempt
         && let Some(retry) = runtime
             .admin_failures
-            .locked_out(ip, std::time::Instant::now())
+            .locked_out(ip, "", std::time::Instant::now())
     {
         runtime.metrics.rejected(&Error::Unauthorized);
         let mut response = failure(
@@ -352,7 +397,7 @@ pub(crate) fn route(
         {
             runtime
                 .admin_failures
-                .record_failure(ip, std::time::Instant::now());
+                .record_failure(ip, "", std::time::Instant::now());
         }
         runtime.metrics.rejected(&Error::Unauthorized);
         return failure(
@@ -362,7 +407,7 @@ pub(crate) fn route(
         );
     }
     if let Some(ip) = throttled_client {
-        runtime.admin_failures.record_success(ip);
+        runtime.admin_failures.record_success(ip, "");
     }
     if !matches!(head.framing, Framing::Raw | Framing::Length(0)) || head.expect {
         return failure(
@@ -1593,29 +1638,32 @@ mod tests {
         let other: std::net::IpAddr = "192.0.2.8".parse().unwrap_or([0, 0, 0, 0].into());
         let start = std::time::Instant::now();
         for _ in 0..9 {
-            throttle.record_failure(ip, start);
+            throttle.record_failure(ip, "", start);
         }
-        assert!(throttle.locked_out(ip, start).is_none());
-        throttle.record_failure(ip, start);
-        assert!(throttle.locked_out(ip, start).is_some());
-        assert!(throttle.locked_out(other, start).is_none());
+        assert!(throttle.locked_out(ip, "", start).is_none());
+        throttle.record_failure(ip, "", start);
+        assert!(throttle.locked_out(ip, "", start).is_some());
+        assert!(throttle.locked_out(other, "", start).is_none());
         assert!(
             throttle
                 .locked_out(
                     ip,
+                    "",
                     start + THROTTLE_WINDOW + std::time::Duration::from_secs(1)
                 )
                 .is_none()
         );
+        // Another scope has a budget of its own.
+        assert!(throttle.locked_out(ip, "/radio", start).is_none());
         // IPv6 clients share a /64 budget.
         let v6a: std::net::IpAddr = "2001:db8::1".parse().unwrap_or(ip);
         let v6b: std::net::IpAddr = "2001:db8::ffff".parse().unwrap_or(ip);
         for _ in 0..10 {
-            throttle.record_failure(v6a, start);
+            throttle.record_failure(v6a, "", start);
         }
-        assert!(throttle.locked_out(v6b, start).is_some());
-        throttle.record_success(v6a);
-        assert!(throttle.locked_out(v6b, start).is_none());
+        assert!(throttle.locked_out(v6b, "", start).is_some());
+        throttle.record_success(v6a, "");
+        assert!(throttle.locked_out(v6b, "", start).is_none());
     }
     #[tokio::test]
     async fn inspection_pagination_and_control_use_domain_lifecycle()

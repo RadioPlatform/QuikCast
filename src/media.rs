@@ -224,6 +224,10 @@ impl Seam {
     pub(crate) fn boundary(&self) -> bool {
         self.valid && self.filled == 0 && self.remaining == 0
     }
+    /// The audio stopped looking like consistent frames, so no boundary will be found again.
+    pub(crate) fn lost(&self) -> bool {
+        !self.valid
+    }
     /// How many bytes the frame in progress still lacks, once its header is known.
     pub(crate) fn torn(&self) -> Option<usize> {
         (self.valid && self.filled == 0 && self.remaining > 0).then_some(self.remaining)
@@ -231,13 +235,6 @@ impl Seam {
     /// Follow frames through bytes that are sent whole, without cutting them up.
     pub(crate) fn observe(&mut self, mut bytes: &[u8]) {
         while self.valid && !bytes.is_empty() {
-            // Skip the payload of the frame in progress in one step.
-            if self.remaining > 1 {
-                let skip = (self.remaining - 1).min(bytes.len());
-                self.remaining -= skip;
-                bytes = &bytes[skip..];
-                continue;
-            }
             let used = self.consume(bytes);
             bytes = &bytes[used..];
         }
@@ -245,31 +242,29 @@ impl Seam {
     /// Stop each body frame at an audio boundary when possible, giving failback
     /// a chance even when the source publishes chunks spanning many frames.
     pub(crate) fn consume(&mut self, bytes: &[u8]) -> usize {
-        if !self.valid {
-            return bytes.len();
-        }
-        for (i, byte) in bytes.iter().enumerate() {
+        let mut used = 0;
+        while self.valid && used < bytes.len() {
             if self.remaining != 0 {
-                self.remaining -= 1;
+                // Only headers are read byte by byte; the payload is skipped in one step.
+                let skip = self.remaining.min(bytes.len() - used);
+                self.remaining -= skip;
+                used += skip;
                 if self.remaining == 0 {
-                    return i + 1;
+                    return used;
                 }
-            } else {
-                self.header[self.filled] = *byte;
-                self.filled += 1;
-                if self.filled == 7 {
-                    if let Some((length, key)) = transition_header(self.media, &self.header) {
-                        if self.key.is_some_and(|old| old != key) {
-                            self.valid = false;
-                            return bytes.len();
-                        }
+                continue;
+            }
+            self.header[self.filled] = bytes[used];
+            self.filled += 1;
+            used += 1;
+            if self.filled == 7 {
+                match transition_header(self.media, &self.header) {
+                    Some((length, key)) if self.key.is_none_or(|old| old == key) => {
                         self.key = Some(key);
                         self.remaining = length - 7;
                         self.filled = 0;
-                    } else {
-                        self.valid = false;
-                        return bytes.len();
                     }
+                    _ => self.valid = false,
                 }
             }
         }
@@ -280,6 +275,33 @@ impl Seam {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_seam_does_not_depend_on_how_the_audio_is_split() {
+        let mut frame = vec![0; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0]);
+        let audio = frame.repeat(5);
+        for cut in 1..=audio.len() {
+            for chunk in [1, 5, 7, 416, 417, 418, 1000] {
+                let (mut cutting, mut watching) = (Seam::new(Media::Mp3), Seam::new(Media::Mp3));
+                for piece in audio[..cut].chunks(chunk) {
+                    watching.observe(piece);
+                    let mut rest = piece;
+                    while !rest.is_empty() {
+                        rest = &rest[cutting.consume(rest)..];
+                    }
+                }
+                for seam in [&cutting, &watching] {
+                    assert_eq!(seam.boundary(), cut % 417 == 0, "{cut} by {chunk}");
+                    let torn = (cut % 417 >= 7).then_some(417 - cut % 417);
+                    assert_eq!(seam.torn(), torn, "{cut} by {chunk}");
+                }
+            }
+        }
+        let mut seam = Seam::new(Media::Mp3);
+        assert_eq!(seam.consume(&audio), 417);
+        seam.observe(b"not audio");
+        assert!(seam.lost() && !seam.boundary());
+    }
     #[test]
     fn seams_require_complete_consistent_frames_and_supported_profiles() {
         let mut frame = vec![0; 417];

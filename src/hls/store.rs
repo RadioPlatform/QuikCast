@@ -161,6 +161,9 @@ impl Hls {
                 root,
                 config.directory_listener_window_secs,
                 config.directory_session_timeout_secs,
+                // Apart from ingest: slow public downloads must not make uploads fail.
+                Budget::new(config.allocation_budget),
+                metrics.clone(),
             )
         });
         Ok(Self {

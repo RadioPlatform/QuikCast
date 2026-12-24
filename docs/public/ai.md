@@ -793,9 +793,15 @@ If your software sends titles in a legacy character set, add `&charset=ISO-8859-
 
 Ogg and FLAC streams carry titles inside the audio itself, so this call does not apply to them.
 
+### Failed logins
+
+After 10 wrong passwords within 60 seconds, an address gets `429 Too Many Requests` with `Retry-After` until the minute is over, even with the right password. The count is kept per mount, and title updates are counted apart from encoder connections, so a script with an old password does not lock out the encoder. Mounts that encoders create themselves share one count. An encoder already on air is not affected.
+
+IPv6 addresses count by /64 network. Addresses in `throttle_exempt_ips` (see "Configuration reference") are not limited. If encoders reach Quikcast through a proxy, set `trusted_proxies` (see "Configuration reference"): otherwise they all share the proxy's address, and one wrong password can lock out the others on that mount.
+
 ### What if it does not connect?
 
-An error such as `401`, `403`, `404`, `409` or `415` has a known cause. See "Troubleshooting".
+An error such as `401`, `403`, `404`, `409`, `415` or `429` has a known cause. See "Troubleshooting".
 
 ---
 
@@ -1523,6 +1529,7 @@ What is served:
 - Playlists are read fresh on every request with `Cache-Control: no-cache`. To update a playlist safely, write a temporary file and rename it over the old one. An empty playlist counts as missing.
 - Segments get `Cache-Control: public, max-age=3600` (not `immutable`, since a muxer may reuse a name after a restart). `HEAD`, single byte `Range` requests and `If-None-Match` work as for ingested HLS.
 - Files larger than 16 MiB are not served.
+- Files are held in memory while they are being sent, once per file however many clients are downloading it. If different files in use exceed `allocation_budget`, further requests get `503` until some finish.
 
 The directory must exist and be readable when Quikcast starts, and `--check` reports a problem. Changing `directory` while HLS is on needs a restart (adding or removing `[adaptive]` itself applies on reload); files and subdirectories can appear and disappear at any time.
 
@@ -1754,6 +1761,7 @@ Listeners stay connected and switch at the next frame of audio. They then follow
 - The destination must have a source, and both streams must be the same format.
 - Only **MP3 and AAC (ADTS)** listeners can be moved. Ogg and FLAC cannot change stream without reconnecting.
 - A listener stays where it is if the destination is full.
+- A listener whose stream changed its audio settings part-way through, such as from stereo to joint stereo, can no longer be moved. The reply says how many must reconnect, and reports failure if that is all of them.
 - The reply means the move was accepted. Check the listener list to see it happen.
 
 Use the same sample rate and channels on both streams, or some players will stutter at the switch. The destination's access rules (see "Limit who can listen") and signed links are not rechecked for listeners you move.
@@ -2397,7 +2405,7 @@ The response needs a `2xx` status **and** the admitting header.
 | Response header | Effect |
 |---|---|
 | `icecast-auth-user: 1` | The listener is admitted |
-| `icecast-auth-timelimit: 3600` | Disconnect them after this many seconds |
+| `icecast-auth-timelimit: 3600` | Disconnect them after this many seconds. A value too large to count is no limit |
 | `icecast-auth-message: …` | A reason for refusing, written to the debug log |
 
 ```js
@@ -2428,7 +2436,7 @@ createServer((req, res) => {
 
 If `listener_remove` is set, Quikcast posts `action=listener_remove` with the same `server`, `port`, `client`, `mount`, `user` and `pass`, plus `duration` in seconds.
 
-Treat it as best effort. A notice can be lost if your application is down or Quikcast stops, and it is not retried, so let your own records expire too. It can also arrive for a `client` you never admitted, when a player gave up while you were still answering.
+Treat it as best effort. A notice can be lost if your application is down or Quikcast stops, and it is not retried, so let your own records expire too. While your application is slow or down, notices wait in memory up to 16 MiB in total, enough for tens of thousands of listeners. After that new ones are discarded, with a warning in the log. It can also arrive for a `client` you never admitted, when a player gave up while you were still answering.
 
 ### Prove the call is from Quikcast
 
@@ -3144,6 +3152,7 @@ Find your symptom, then apply the fix.
 | `404 Not Found` | The mount is not defined in `quikcast.toml`, or the path differs from the configured one. Paths are case-sensitive. |
 | `409 Conflict` | Another encoder already owns the mount, or a relay does. |
 | `415 Unsupported Media Type` | The encoder's content type is not one of the supported formats (see "Streams and mounts") (`audio/mpeg`, `audio/aac`, `audio/ogg`, `audio/flac`). |
+| `429 Too Many Requests` | Ten wrong passwords in a minute from this address. Correct the password and wait up to a minute. See "Connect an encoder". |
 | Connection refused or timeout | Wrong host or port. `listen = "127.0.0.1:8000"` only accepts connections from the same machine. |
 | Works directly but not through a proxy | See "HTTPS and proxies". |
 
@@ -3180,6 +3189,7 @@ Find your symptom, then apply the fix.
 | Upload `401` | The HLS username or password is wrong, or you used a mount password (they must differ). |
 | Upload `409` | A stale generation or revision, a duplicate segment, or a window that skips ahead. Re-read the stream state, then continue. |
 | Upload `503` | HLS memory or upload slots are full. Raise `allocation_budget`, or publish a shorter window. |
+| Download `503` from a `directory` | Slow clients are holding more different files than `allocation_budget` allows. Raise it, or put a CDN in front. |
 
 ### Console and status page
 
@@ -3445,7 +3455,7 @@ throttle_exempt_ips = ["203.0.113.10", "2001:db8:42::/64"]
 ```
 
 - **Authentication still applies.** A wrong or missing credential gets `401`, and `allowed_ips` is checked as usual.
-- It covers every route that shares the limit: the management API and the Icecast-compatible admin API. The Icecast routes are limited with or without `allow_remote`, but exempting a client from them needs `allow_remote = true`.
+- It covers every route that shares the limit: the management API, the Icecast-compatible admin API, and encoder logins and title updates (see "Connect an encoder"). All but the management API are limited with or without `allow_remote`, but exempting a client from them needs `allow_remote = true`.
 - A reload applies changes at once, including to a client that is currently blocked.
 - Unlike `allowed_ips`, which checks the TCP peer, this matches the client address the limit counts. Behind a proxy listed in `[trusted_proxies]`, that is the address from `X-Forwarded-For` (or `CF-Connecting-IP` from Cloudflare); with `proxy_protocol`, the public listener starts from the address the proxy announces. Forwarded headers from any other peer are ignored. A request whose `X-Forwarded-For` walk ends early, at an unusable or seventeenth entry, is counted against the proxy address it stopped at and is never exempt.
 - **An exempt client can guess credentials without limit.** List only addresses you control, keep ranges narrow and use a long random token. Do not list your proxy's own address or a range that contains it: any request the proxy forwards without a client address would be exempt. Trust a proxy only if it appends to or overwrites `X-Forwarded-For`; one that passes the client's header through lets the client claim any address.
@@ -3472,7 +3482,7 @@ tls = true                               # needs [tls]
 What Quikcast enforces once `allow_remote = true`:
 
 - A token of at least 32 bytes. There are no accounts, and failed attempts never lock the token itself.
-- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. A successful call clears the client's counter. Addresses in `throttle_exempt_ips` are not limited. Without `allow_remote`, the management API is not throttled; the Icecast-compatible admin API always is.
+- Per-client failed-authentication throttling: after 10 failed attempts within 60 seconds, a client receives `429 too_many_failures` with `Retry-After` (even for a correct token) until the window ends. IPv6 clients share one budget per /64. A successful call clears the client's counter. Addresses in `throttle_exempt_ips` are not limited. Without `allow_remote`, the management API is not throttled; the Icecast-compatible admin API and encoder logins (see "Connect an encoder") always are.
 - Optional peer allow-list (`allowed_ips`), throttling exemptions (`throttle_exempt_ips`) and optional TLS (`tls`).
 - A startup warning in the log that the API is reachable beyond loopback.
 
@@ -3506,7 +3516,7 @@ password_file = "secrets/icecast-admin"
 | `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See "Icecast-compatible admin API" |
 | `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
 
-A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata`. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as remote management, so `throttle_exempt_ips` applies here too.
+A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata` and `/api/metadata`, and wrong passwords there count too. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as remote management, so `throttle_exempt_ips` applies here too.
 
 #### `username`
 
@@ -4472,7 +4482,7 @@ The website allowed to play your HLS from a browser. Use `"*"` or exactly one or
 | `max_segments` | `1024` | 16–4,096 | Segment slots per rendition. |
 | `max_uploads` | `4` | 1–16 | Uploads accepted at the same time. |
 | `rendition_budget` | `134217728` | up to `allocation_budget` | Memory reserved per rendition. |
-| `allocation_budget` | `536870912` | up to 4 GiB | Total memory for HLS. |
+| `allocation_budget` | `536870912` | up to 4 GiB | Total memory for uploaded HLS streams. Files being sent from a `directory` (see "HLS for browsers and apps") have a separate limit of the same size. |
 
 #### `[adaptive.listener_auth."/hls/NAME"]`
 
@@ -6661,7 +6671,7 @@ These are separate and do not borrow from `retained_audio_budget`:
 | Budget | Setting | Notes |
 |---|---|---|
 | Relay workers | `relay_allocation_budget` | At least 2 MiB per relay (up to 64 relays), counted even when a relay is disabled. |
-| HLS | `[adaptive] allocation_budget`, `rendition_budget` | In-memory segments for all HLS streams. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
+| HLS | `[adaptive] allocation_budget`, `rendition_budget` | In-memory segments for all uploaded HLS streams. Files being sent from a `directory` may use the same amount again, though a file is held once however many clients are downloading it. The per-rendition minimum is `8 × (max_segment_bytes + 128) + 4 × 262,144`. |
 
 ### Choosing a listener limit
 

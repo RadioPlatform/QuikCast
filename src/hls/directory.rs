@@ -5,9 +5,16 @@
 //! atomic replace (write temp file, rename over the playlist) can never produce a
 //! mix of old and new bytes. Only regular files with an HLS extension that resolve
 //! inside the stream's own directory are served; dotfiles are never served.
+//!
+//! Responses with the same content share one copy in memory. Copies are limited to
+//! `allocation_budget` in total, counted apart from ingested segments, so slow clients
+//! can neither multiply a file nor keep an encoder from uploading.
 
-use super::format::Kind;
-use crate::error::Error;
+use super::{
+    budget::{Budget, Charge},
+    format::Kind,
+};
+use crate::{error::Error, metrics::Metrics};
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,7 +23,7 @@ use std::{
     io::Read,
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -30,6 +37,29 @@ const MAX_CLIENTS_PER_STREAM: usize = 65_536;
 const MAX_SESSIONS_PER_STREAM: usize = 10_000;
 const MAX_USER_AGENT_BYTES: usize = 256;
 const PLAYLIST_MIME: &str = "application/vnd.apple.mpegurl";
+
+/// Bookkeeping charged with each file held in memory.
+const FILE_OVERHEAD: usize = 256;
+
+/// File contents held while at least one response is sending them.
+struct Shared {
+    bytes: Vec<u8>,
+    _charge: Charge,
+}
+struct Holder(Arc<Shared>);
+impl AsRef<[u8]> for Holder {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.bytes
+    }
+}
+
+/// One file as read from disk, before it is shared.
+struct Contents {
+    bytes: Vec<u8>,
+    digest: [u8; 32],
+    mime: &'static str,
+    kind: Kind,
+}
 
 pub(super) struct Loaded {
     pub bytes: Bytes,
@@ -105,6 +135,10 @@ pub(super) struct Directory {
     window: Duration,
     session_timeout: Duration,
     reads: Arc<tokio::sync::Semaphore>,
+    budget: Arc<Budget>,
+    metrics: Arc<Metrics>,
+    /// Contents now being sent, by digest.
+    files: Mutex<HashMap<[u8; 32], Weak<Shared>>>,
     /// The outer lock is only written when a stream is first seen; requests take the
     /// read lock and then contend only on their own stream.
     stats: RwLock<HashMap<String, Arc<Mutex<StreamStats>>>>,
@@ -164,12 +198,21 @@ fn truncated(user_agent: &str) -> &str {
 }
 
 impl Directory {
-    pub(super) fn new(root: PathBuf, window_secs: u64, session_timeout_secs: u64) -> Self {
+    pub(super) fn new(
+        root: PathBuf,
+        window_secs: u64,
+        session_timeout_secs: u64,
+        budget: Arc<Budget>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         Self {
             root,
             window: Duration::from_secs(window_secs),
             session_timeout: Duration::from_secs(session_timeout_secs),
             reads: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_READS)),
+            budget,
+            metrics,
+            files: Mutex::new(HashMap::new()),
             stats: RwLock::new(HashMap::new()),
         }
     }
@@ -182,7 +225,7 @@ impl Directory {
         if !path_ok(rel) {
             return Err(Error::NotFound);
         }
-        let _permit = self
+        let permit = self
             .reads
             .clone()
             .acquire_owned()
@@ -191,16 +234,61 @@ impl Directory {
         let root = self.root.clone();
         let stream = stream.to_owned();
         let rel: Vec<String> = rel.iter().map(|part| (*part).to_owned()).collect();
-        tokio::task::spawn_blocking(move || {
-            let result = read(&root, &stream, &rel);
+        // The permit travels with the bytes: they are uncharged until shared, and a client
+        // that goes away does not stop the read.
+        let (_permit, contents) = tokio::task::spawn_blocking(move || {
+            let mut result = read(&root, &stream, &rel);
             // The documented master name falls back to the muxer's own `<stream>.m3u8`.
             if matches!(result, Err(Error::NotFound)) && rel == ["master.m3u8"] {
-                return read(&root, &stream, &[format!("{stream}.m3u8")]);
+                result = read(&root, &stream, &[format!("{stream}.m3u8")]);
             }
-            result
+            (permit, result)
         })
         .await
-        .map_err(|_| Error::StateUnavailable)?
+        .map_err(|_| Error::StateUnavailable)?;
+        self.share(contents?)
+    }
+
+    /// Use the copy another response is already sending, or charge for a new one.
+    fn share(&self, contents: Contents) -> Result<Loaded, Error> {
+        let Contents {
+            bytes,
+            digest,
+            mime,
+            kind,
+        } = contents;
+        let tag = format!(
+            "\"d-{:x}\"",
+            u128::from_be_bytes(digest[..16].try_into().map_err(|_| Error::NotFound)?)
+        );
+        let mut files = self.files.lock().map_err(|_| Error::StateUnavailable)?;
+        let shared = match files.get(&digest).and_then(Weak::upgrade) {
+            Some(shared) => shared,
+            None => {
+                let charge = Charge::new(
+                    &self.budget,
+                    None,
+                    bytes.capacity().saturating_add(FILE_OVERHEAD),
+                    &self.metrics,
+                )?;
+                let shared = Arc::new(Shared {
+                    bytes,
+                    _charge: charge,
+                });
+                // Forget finished files whenever the table would have to grow.
+                if files.len() == files.capacity() {
+                    files.retain(|_, file| file.strong_count() > 0);
+                }
+                files.insert(digest, Arc::downgrade(&shared));
+                shared
+            }
+        };
+        Ok(Loaded {
+            bytes: Bytes::from_owner(Holder(shared)),
+            tag,
+            mime,
+            kind,
+        })
     }
 
     /// Remember a served request so the stream shows its recent unique clients and
@@ -446,7 +534,7 @@ fn scan(dir: &Path, depth: usize, playlists: &mut usize, bytes: &mut u64) {
 }
 
 /// Resolve and read one file. Every failure is reported as not found.
-fn read(root: &Path, stream: &str, rel: &[String]) -> Result<Loaded, Error> {
+fn read(root: &Path, stream: &str, rel: &[String]) -> Result<Contents, Error> {
     let root = std::fs::canonicalize(root).map_err(|_| Error::NotFound)?;
     let stream_root = std::fs::canonicalize(root.join(stream)).map_err(|_| Error::NotFound)?;
     if !stream_root.starts_with(&root) || stream_root == root {
@@ -495,14 +583,9 @@ fn read(root: &Path, stream: &str, rel: &[String]) -> Result<Loaded, Error> {
             && after.modified().ok() == before.modified().ok()
             && !(kind == Kind::Playlist && bytes.is_empty());
         if stable {
-            let digest = Sha256::digest(&bytes);
-            let tag = format!(
-                "\"d-{:x}\"",
-                u128::from_be_bytes(digest[..16].try_into().map_err(|_| Error::NotFound)?)
-            );
-            return Ok(Loaded {
-                bytes: Bytes::from(bytes),
-                tag,
+            return Ok(Contents {
+                digest: Sha256::digest(&bytes).into(),
+                bytes,
                 mime,
                 kind,
             });
@@ -519,7 +602,57 @@ mod tests {
     use super::*;
 
     fn directory(timeout_secs: u64) -> Directory {
-        Directory::new(PathBuf::from("."), 60, timeout_secs)
+        with_budget(timeout_secs, 1024 * 1024)
+    }
+    fn with_budget(timeout_secs: u64, budget: usize) -> Directory {
+        Directory::new(
+            PathBuf::from("."),
+            60,
+            timeout_secs,
+            Budget::new(budget),
+            Arc::new(Metrics::default()),
+        )
+    }
+
+    #[test]
+    fn responses_share_one_charged_copy_of_a_file() -> Result<(), Error> {
+        let directory = with_budget(30, 3000);
+        let share = |byte: u8| {
+            let bytes = vec![byte; 1000];
+            directory.share(Contents {
+                digest: Sha256::digest(&bytes).into(),
+                bytes,
+                mime: "video/mp2t",
+                kind: Kind::MediaSegment,
+            })
+        };
+        let used = || {
+            directory
+                .budget
+                .used
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let first: Vec<_> = (0..100).map(|_| share(1)).collect::<Result<_, _>>()?;
+        assert_eq!(used(), 1000 + FILE_OVERHEAD);
+        assert!(
+            first
+                .iter()
+                .all(|l| l.bytes.as_ptr() == first[0].bytes.as_ptr())
+        );
+        let second = share(2)?;
+        assert_ne!(second.tag, first[0].tag);
+        assert_eq!(second.bytes.as_ref(), [2; 1000]);
+        // A third different file does not fit until a copy is released.
+        assert!(matches!(share(3), Err(Error::CapacityExhausted)));
+        drop(first);
+        assert_eq!(used(), 1000 + FILE_OVERHEAD);
+        for byte in 3..=200 {
+            share(byte)?;
+        }
+        drop(second);
+        assert_eq!(used(), 0);
+        assert!(directory.files.lock().is_ok_and(|files| files.len() < 32));
+        Ok(())
     }
 
     #[test]

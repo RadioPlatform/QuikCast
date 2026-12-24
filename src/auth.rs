@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::HeaderValue;
-use subtle::ConstantTimeEq;
+use subtle::{Choice, ConstantTimeEq};
 
 use crate::error::Error;
 
@@ -44,36 +44,38 @@ impl Credential {
     }
 
     pub(crate) fn accepts(&self, value: Option<&HeaderValue>) -> bool {
-        let Some(value) = value.and_then(|v| v.to_str().ok()) else {
-            return false;
-        };
-        let Some((scheme, encoded)) = value.split_once(' ') else {
-            return false;
-        };
+        self.compare(value)
+            .is_some_and(|(user, secret)| bool::from(user & secret))
+    }
+
+    /// Whether the request signs in as this user, right password or not. Only such a
+    /// request can be guessing the password.
+    pub(crate) fn names_user(&self, value: Option<&HeaderValue>) -> bool {
+        self.compare(value)
+            .is_some_and(|(user, _)| bool::from(user))
+    }
+
+    /// Whether the user name and the secret match; `None` without usable Basic credentials.
+    fn compare(&self, value: Option<&HeaderValue>) -> Option<(Choice, Choice)> {
+        let (scheme, encoded) = value?.to_str().ok()?.split_once(' ')?;
         if !scheme.eq_ignore_ascii_case("basic") || encoded.len() > 1368 {
-            return false;
+            return None;
         }
         let mut decoded = [0_u8; 1024];
-        let Ok(length) = STANDARD.decode_slice(encoded, &mut decoded) else {
-            return false;
-        };
-        let Some(separator) = decoded[..length].iter().position(|b| *b == b':') else {
-            return false;
-        };
+        let length = STANDARD.decode_slice(encoded, &mut decoded).ok()?;
+        let separator = decoded[..length].iter().position(|b| *b == b':')?;
         let password = &decoded[separator + 1..length];
         if separator > 64 || password.len() > 512 {
-            return false;
+            return None;
         }
         let mut user = [0_u8; 64];
         let mut secret = [0_u8; 512];
         user[..separator].copy_from_slice(&decoded[..separator]);
         secret[..password.len()].copy_from_slice(password);
-        bool::from(
-            self.username.ct_eq(&user)
-                & self.secret.ct_eq(&secret)
-                & self.username_len.ct_eq(&(separator as u16))
-                & self.secret_len.ct_eq(&(password.len() as u16)),
-        )
+        Some((
+            self.username.ct_eq(&user) & self.username_len.ct_eq(&(separator as u16)),
+            self.secret.ct_eq(&secret) & self.secret_len.ct_eq(&(password.len() as u16)),
+        ))
     }
 }
 
