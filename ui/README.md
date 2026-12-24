@@ -2,7 +2,7 @@
 
 A React and TypeScript app that `src/ui.rs` embeds in the Quikcast binary.
 
-`dist/` is built from `src/` and **checked in**, so building Quikcast never needs Node. After changing anything here, run the build and commit `dist/` with the source.
+`dist/` is built from `src/` and **checked in**, so building Quikcast never needs Node. After changing anything here, run the build and commit `dist/` with the source. CI runs the commands below and fails if `dist/` does not match.
 
 ```sh
 npm ci

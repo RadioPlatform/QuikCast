@@ -50,6 +50,43 @@ jobs:
       - name: Test
         run: cargo test --locked --all-features
 
+  # Rust builds embed ui/dist as committed and never look at ui/src, so this is the
+  # only place that notices when the two have drifted apart.
+  console:
+    name: Console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Types and lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Check that dist is up to date
+        run: |
+          changed=$(git status --porcelain -- dist)
+          if [[ -n "$changed" ]]; then
+            echo "$changed"
+            echo "::error::ui/dist does not match ui/src. Run 'npm ci && npm run build' in ui/ and commit ui/dist."
+            exit 1
+          fi
+
   docker:
     name: Docker build
     runs-on: ubuntu-24.04
