@@ -1,0 +1,842 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-24T19:44:06Z",
+  "title": "Design System: Quikcast Console",
+  "extensions": {
+    "colorMeta": {
+      "blue": {
+        "role": "primary",
+        "displayName": "Brand Blue",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "oklch(15% 0.215 263)",
+          "oklch(26% 0.215 263)",
+          "oklch(38% 0.215 263)",
+          "oklch(49% 0.215 263)",
+          "oklch(61% 0.215 263)",
+          "oklch(72% 0.215 263)",
+          "oklch(84% 0.215 263)",
+          "oklch(95% 0.215 263)"
+        ]
+      },
+      "blue-hover": {
+        "role": "primary",
+        "displayName": "Brand Blue, hover",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "oklch(15% 0.217 264)",
+          "oklch(26% 0.217 264)",
+          "oklch(38% 0.217 264)",
+          "oklch(49% 0.217 264)",
+          "oklch(61% 0.217 264)",
+          "oklch(72% 0.217 264)",
+          "oklch(84% 0.217 264)",
+          "oklch(95% 0.217 264)"
+        ]
+      },
+      "blue-text": {
+        "role": "primary",
+        "displayName": "Link Blue",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "oklch(15% 0.217 264)",
+          "oklch(26% 0.217 264)",
+          "oklch(38% 0.217 264)",
+          "oklch(49% 0.217 264)",
+          "oklch(61% 0.217 264)",
+          "oklch(72% 0.217 264)",
+          "oklch(84% 0.217 264)",
+          "oklch(95% 0.217 264)"
+        ]
+      },
+      "on-blue": {
+        "role": "neutral",
+        "displayName": "On Blue",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(26% 0.000 0)",
+          "oklch(38% 0.000 0)",
+          "oklch(49% 0.000 0)",
+          "oklch(61% 0.000 0)",
+          "oklch(72% 0.000 0)",
+          "oklch(84% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "page": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#fcfcfd",
+        "tonalRamp": [
+          "oklch(15% 0.001 286)",
+          "oklch(26% 0.001 286)",
+          "oklch(38% 0.001 286)",
+          "oklch(49% 0.001 286)",
+          "oklch(61% 0.001 286)",
+          "oklch(72% 0.001 286)",
+          "oklch(84% 0.001 286)",
+          "oklch(95% 0.001 286)"
+        ]
+      },
+      "selected": {
+        "role": "neutral",
+        "displayName": "Selected",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(26% 0.000 0)",
+          "oklch(38% 0.000 0)",
+          "oklch(49% 0.000 0)",
+          "oklch(61% 0.000 0)",
+          "oklch(72% 0.000 0)",
+          "oklch(84% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(26% 0.000 0)",
+          "oklch(38% 0.000 0)",
+          "oklch(49% 0.000 0)",
+          "oklch(61% 0.000 0)",
+          "oklch(72% 0.000 0)",
+          "oklch(84% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover",
+        "canonical": "#f3f4f7",
+        "tonalRamp": [
+          "oklch(15% 0.004 271)",
+          "oklch(26% 0.004 271)",
+          "oklch(38% 0.004 271)",
+          "oklch(49% 0.004 271)",
+          "oklch(61% 0.004 271)",
+          "oklch(72% 0.004 271)",
+          "oklch(84% 0.004 271)",
+          "oklch(95% 0.004 271)"
+        ]
+      },
+      "pressed": {
+        "role": "neutral",
+        "displayName": "Pressed",
+        "canonical": "#e9ebf0",
+        "tonalRamp": [
+          "oklch(15% 0.007 269)",
+          "oklch(26% 0.007 269)",
+          "oklch(38% 0.007 269)",
+          "oklch(49% 0.007 269)",
+          "oklch(61% 0.007 269)",
+          "oklch(72% 0.007 269)",
+          "oklch(84% 0.007 269)",
+          "oklch(95% 0.007 269)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e6e8ec",
+        "tonalRamp": [
+          "oklch(15% 0.006 265)",
+          "oklch(26% 0.006 265)",
+          "oklch(38% 0.006 265)",
+          "oklch(49% 0.006 265)",
+          "oklch(61% 0.006 265)",
+          "oklch(72% 0.006 265)",
+          "oklch(84% 0.006 265)",
+          "oklch(95% 0.006 265)"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#d3d6dd",
+        "tonalRamp": [
+          "oklch(15% 0.010 267)",
+          "oklch(26% 0.010 267)",
+          "oklch(38% 0.010 267)",
+          "oklch(49% 0.010 267)",
+          "oklch(61% 0.010 267)",
+          "oklch(72% 0.010 267)",
+          "oklch(84% 0.010 267)",
+          "oklch(95% 0.010 267)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#15171c",
+        "tonalRamp": [
+          "oklch(15% 0.010 268)",
+          "oklch(26% 0.010 268)",
+          "oklch(38% 0.010 268)",
+          "oklch(49% 0.010 268)",
+          "oklch(61% 0.010 268)",
+          "oklch(72% 0.010 268)",
+          "oklch(84% 0.010 268)",
+          "oklch(95% 0.010 268)"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Quiet Ink",
+        "canonical": "#5a606c",
+        "tonalRamp": [
+          "oklch(15% 0.021 264)",
+          "oklch(26% 0.021 264)",
+          "oklch(38% 0.021 264)",
+          "oklch(49% 0.021 264)",
+          "oklch(61% 0.021 264)",
+          "oklch(72% 0.021 264)",
+          "oklch(84% 0.021 264)",
+          "oklch(95% 0.021 264)"
+        ]
+      },
+      "live": {
+        "role": "status",
+        "displayName": "On-Air Green",
+        "canonical": "#15803d",
+        "tonalRamp": [
+          "oklch(15% 0.137 150)",
+          "oklch(26% 0.137 150)",
+          "oklch(38% 0.137 150)",
+          "oklch(49% 0.137 150)",
+          "oklch(61% 0.137 150)",
+          "oklch(72% 0.137 150)",
+          "oklch(84% 0.137 150)",
+          "oklch(95% 0.137 150)"
+        ]
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Attention Amber",
+        "canonical": "#a14f06",
+        "tonalRamp": [
+          "oklch(15% 0.130 53)",
+          "oklch(26% 0.130 53)",
+          "oklch(38% 0.130 53)",
+          "oklch(49% 0.130 53)",
+          "oklch(61% 0.130 53)",
+          "oklch(72% 0.130 53)",
+          "oklch(84% 0.130 53)",
+          "oklch(95% 0.130 53)"
+        ]
+      },
+      "warn-soft": {
+        "role": "status",
+        "displayName": "Amber Wash",
+        "canonical": "#fef6e7",
+        "tonalRamp": [
+          "oklch(15% 0.022 83)",
+          "oklch(26% 0.022 83)",
+          "oklch(38% 0.022 83)",
+          "oklch(49% 0.022 83)",
+          "oklch(61% 0.022 83)",
+          "oklch(72% 0.022 83)",
+          "oklch(84% 0.022 83)",
+          "oklch(95% 0.022 83)"
+        ]
+      },
+      "bad": {
+        "role": "status",
+        "displayName": "Stop Red",
+        "canonical": "#c02626",
+        "tonalRamp": [
+          "oklch(15% 0.190 27)",
+          "oklch(26% 0.190 27)",
+          "oklch(38% 0.190 27)",
+          "oklch(49% 0.190 27)",
+          "oklch(61% 0.190 27)",
+          "oklch(72% 0.190 27)",
+          "oklch(84% 0.190 27)",
+          "oklch(95% 0.190 27)"
+        ]
+      },
+      "bad-hover": {
+        "role": "status",
+        "displayName": "Stop Red, hover",
+        "canonical": "#a31d1d",
+        "tonalRamp": [
+          "oklch(15% 0.169 27)",
+          "oklch(26% 0.169 27)",
+          "oklch(38% 0.169 27)",
+          "oklch(49% 0.169 27)",
+          "oklch(61% 0.169 27)",
+          "oklch(72% 0.169 27)",
+          "oklch(84% 0.169 27)",
+          "oklch(95% 0.169 27)"
+        ]
+      },
+      "bad-soft": {
+        "role": "status",
+        "displayName": "Red Wash",
+        "canonical": "#fdeeee",
+        "tonalRamp": [
+          "oklch(15% 0.016 17)",
+          "oklch(26% 0.016 17)",
+          "oklch(38% 0.016 17)",
+          "oklch(49% 0.016 17)",
+          "oklch(61% 0.016 17)",
+          "oklch(72% 0.016 17)",
+          "oklch(84% 0.016 17)",
+          "oklch(95% 0.016 17)"
+        ]
+      },
+      "blue-dark": {
+        "role": "primary",
+        "displayName": "Brand Blue (dark)",
+        "canonical": "#2f6bf0",
+        "tonalRamp": [
+          "oklch(15% 0.210 263)",
+          "oklch(26% 0.210 263)",
+          "oklch(38% 0.210 263)",
+          "oklch(49% 0.210 263)",
+          "oklch(61% 0.210 263)",
+          "oklch(72% 0.210 263)",
+          "oklch(84% 0.210 263)",
+          "oklch(95% 0.210 263)"
+        ]
+      },
+      "blue-hover-dark": {
+        "role": "primary",
+        "displayName": "Brand Blue, hover (dark)",
+        "canonical": "#245ad8",
+        "tonalRamp": [
+          "oklch(15% 0.202 263)",
+          "oklch(26% 0.202 263)",
+          "oklch(38% 0.202 263)",
+          "oklch(49% 0.202 263)",
+          "oklch(61% 0.202 263)",
+          "oklch(72% 0.202 263)",
+          "oklch(84% 0.202 263)",
+          "oklch(95% 0.202 263)"
+        ]
+      },
+      "blue-text-dark": {
+        "role": "primary",
+        "displayName": "Link Blue (dark)",
+        "canonical": "#7ba8ff",
+        "tonalRamp": [
+          "oklch(15% 0.136 263)",
+          "oklch(26% 0.136 263)",
+          "oklch(38% 0.136 263)",
+          "oklch(49% 0.136 263)",
+          "oklch(61% 0.136 263)",
+          "oklch(72% 0.136 263)",
+          "oklch(84% 0.136 263)",
+          "oklch(95% 0.136 263)"
+        ]
+      },
+      "page-dark": {
+        "role": "neutral",
+        "displayName": "Ground (dark)",
+        "canonical": "#0f1013",
+        "tonalRamp": [
+          "oklch(15% 0.006 271)",
+          "oklch(26% 0.006 271)",
+          "oklch(38% 0.006 271)",
+          "oklch(49% 0.006 271)",
+          "oklch(61% 0.006 271)",
+          "oklch(72% 0.006 271)",
+          "oklch(84% 0.006 271)",
+          "oklch(95% 0.006 271)"
+        ]
+      },
+      "selected-dark": {
+        "role": "neutral",
+        "displayName": "Selected (dark)",
+        "canonical": "#3a3f49",
+        "tonalRamp": [
+          "oklch(15% 0.018 264)",
+          "oklch(26% 0.018 264)",
+          "oklch(38% 0.018 264)",
+          "oklch(49% 0.018 264)",
+          "oklch(61% 0.018 264)",
+          "oklch(72% 0.018 264)",
+          "oklch(84% 0.018 264)",
+          "oklch(95% 0.018 264)"
+        ]
+      },
+      "raised-dark": {
+        "role": "neutral",
+        "displayName": "Raised (dark)",
+        "canonical": "#17191d",
+        "tonalRamp": [
+          "oklch(15% 0.008 264)",
+          "oklch(26% 0.008 264)",
+          "oklch(38% 0.008 264)",
+          "oklch(49% 0.008 264)",
+          "oklch(61% 0.008 264)",
+          "oklch(72% 0.008 264)",
+          "oklch(84% 0.008 264)",
+          "oklch(95% 0.008 264)"
+        ]
+      },
+      "hover-dark": {
+        "role": "neutral",
+        "displayName": "Hover (dark)",
+        "canonical": "#1c1f24",
+        "tonalRamp": [
+          "oklch(15% 0.008 264)",
+          "oklch(26% 0.008 264)",
+          "oklch(38% 0.008 264)",
+          "oklch(49% 0.008 264)",
+          "oklch(61% 0.008 264)",
+          "oklch(72% 0.008 264)",
+          "oklch(84% 0.008 264)",
+          "oklch(95% 0.008 264)"
+        ]
+      },
+      "pressed-dark": {
+        "role": "neutral",
+        "displayName": "Pressed (dark)",
+        "canonical": "#212429",
+        "tonalRamp": [
+          "oklch(15% 0.010 261)",
+          "oklch(26% 0.010 261)",
+          "oklch(38% 0.010 261)",
+          "oklch(49% 0.010 261)",
+          "oklch(61% 0.010 261)",
+          "oklch(72% 0.010 261)",
+          "oklch(84% 0.010 261)",
+          "oklch(95% 0.010 261)"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#22252b",
+        "tonalRamp": [
+          "oklch(15% 0.012 264)",
+          "oklch(26% 0.012 264)",
+          "oklch(38% 0.012 264)",
+          "oklch(49% 0.012 264)",
+          "oklch(61% 0.012 264)",
+          "oklch(72% 0.012 264)",
+          "oklch(84% 0.012 264)",
+          "oklch(95% 0.012 264)"
+        ]
+      },
+      "line-strong-dark": {
+        "role": "neutral",
+        "displayName": "Strong Hairline (dark)",
+        "canonical": "#353941",
+        "tonalRamp": [
+          "oklch(15% 0.015 264)",
+          "oklch(26% 0.015 264)",
+          "oklch(38% 0.015 264)",
+          "oklch(49% 0.015 264)",
+          "oklch(61% 0.015 264)",
+          "oklch(72% 0.015 264)",
+          "oklch(84% 0.015 264)",
+          "oklch(95% 0.015 264)"
+        ]
+      },
+      "text-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "#eceef2",
+        "tonalRamp": [
+          "oklch(15% 0.006 265)",
+          "oklch(26% 0.006 265)",
+          "oklch(38% 0.006 265)",
+          "oklch(49% 0.006 265)",
+          "oklch(61% 0.006 265)",
+          "oklch(72% 0.006 265)",
+          "oklch(84% 0.006 265)",
+          "oklch(95% 0.006 265)"
+        ]
+      },
+      "text-2-dark": {
+        "role": "neutral",
+        "displayName": "Quiet Ink (dark)",
+        "canonical": "#9aa1ae",
+        "tonalRamp": [
+          "oklch(15% 0.021 263)",
+          "oklch(26% 0.021 263)",
+          "oklch(38% 0.021 263)",
+          "oklch(49% 0.021 263)",
+          "oklch(61% 0.021 263)",
+          "oklch(72% 0.021 263)",
+          "oklch(84% 0.021 263)",
+          "oklch(95% 0.021 263)"
+        ]
+      },
+      "live-dark": {
+        "role": "status",
+        "displayName": "On-Air Green (dark)",
+        "canonical": "#4ac47a",
+        "tonalRamp": [
+          "oklch(15% 0.153 153)",
+          "oklch(26% 0.153 153)",
+          "oklch(38% 0.153 153)",
+          "oklch(49% 0.153 153)",
+          "oklch(61% 0.153 153)",
+          "oklch(72% 0.153 153)",
+          "oklch(84% 0.153 153)",
+          "oklch(95% 0.153 153)"
+        ]
+      },
+      "warn-dark": {
+        "role": "status",
+        "displayName": "Attention Amber (dark)",
+        "canonical": "#eba844",
+        "tonalRamp": [
+          "oklch(15% 0.138 74)",
+          "oklch(26% 0.138 74)",
+          "oklch(38% 0.138 74)",
+          "oklch(49% 0.138 74)",
+          "oklch(61% 0.138 74)",
+          "oklch(72% 0.138 74)",
+          "oklch(84% 0.138 74)",
+          "oklch(95% 0.138 74)"
+        ]
+      },
+      "warn-soft-dark": {
+        "role": "status",
+        "displayName": "Amber Wash (dark)",
+        "canonical": "#251c0d",
+        "tonalRamp": [
+          "oklch(15% 0.029 79)",
+          "oklch(26% 0.029 79)",
+          "oklch(38% 0.029 79)",
+          "oklch(49% 0.029 79)",
+          "oklch(61% 0.029 79)",
+          "oklch(72% 0.029 79)",
+          "oklch(84% 0.029 79)",
+          "oklch(95% 0.029 79)"
+        ]
+      },
+      "bad-dark": {
+        "role": "status",
+        "displayName": "Stop Red (dark)",
+        "canonical": "#d33a3a",
+        "tonalRamp": [
+          "oklch(15% 0.190 25)",
+          "oklch(26% 0.190 25)",
+          "oklch(38% 0.190 25)",
+          "oklch(49% 0.190 25)",
+          "oklch(61% 0.190 25)",
+          "oklch(72% 0.190 25)",
+          "oklch(84% 0.190 25)",
+          "oklch(95% 0.190 25)"
+        ]
+      },
+      "bad-hover-dark": {
+        "role": "status",
+        "displayName": "Stop Red, hover (dark)",
+        "canonical": "#bb2f2f",
+        "tonalRamp": [
+          "oklch(15% 0.177 26)",
+          "oklch(26% 0.177 26)",
+          "oklch(38% 0.177 26)",
+          "oklch(49% 0.177 26)",
+          "oklch(61% 0.177 26)",
+          "oklch(72% 0.177 26)",
+          "oklch(84% 0.177 26)",
+          "oklch(95% 0.177 26)"
+        ]
+      },
+      "bad-soft-dark": {
+        "role": "status",
+        "displayName": "Red Wash (dark)",
+        "canonical": "#2b1416",
+        "tonalRamp": [
+          "oklch(15% 0.038 15)",
+          "oklch(26% 0.038 15)",
+          "oklch(38% 0.038 15)",
+          "oklch(49% 0.038 15)",
+          "oklch(61% 0.038 15)",
+          "oklch(72% 0.038 15)",
+          "oklch(84% 0.038 15)",
+          "oklch(95% 0.038 15)"
+        ]
+      },
+      "bad-text-dark": {
+        "role": "status",
+        "displayName": "Red Text (dark)",
+        "canonical": "#ff8d8d",
+        "tonalRamp": [
+          "oklch(15% 0.138 21)",
+          "oklch(26% 0.138 21)",
+          "oklch(38% 0.138 21)",
+          "oklch(49% 0.138 21)",
+          "oklch(61% 0.138 21)",
+          "oklch(72% 0.138 21)",
+          "oklch(84% 0.138 21)",
+          "oklch(95% 0.138 21)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The listener count at the head of the chart."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything else, with tabular numerals."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Table headers."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Addresses, IDs, configuration names and tags."
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 12px 32px -8px rgb(16 20 32 / 0.18), 0 2px 6px rgb(16 20 32 / 0.06)",
+        "purpose": "Dialogs, sheet and pick list, light."
+      },
+      {
+        "name": "overlay-dark",
+        "value": "0 16px 40px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4)",
+        "purpose": "Dialogs, sheet and pick list, dark."
+      },
+      {
+        "name": "segment-selected",
+        "value": "0 1px 2px rgb(16 20 32 / 0.12)",
+        "purpose": "The chosen segment, both themes."
+      }
+    ],
+    "veil": {
+      "light": "rgb(16 20 32 / 0.32)",
+      "dark": "rgb(0 0 0 / 0.6)"
+    },
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Sheet, chart and disclosure arrow."
+      },
+      {
+        "name": "hover",
+        "value": "120ms",
+        "purpose": "Background and colour changes."
+      },
+      {
+        "name": "disclosure",
+        "value": "160ms",
+        "purpose": "Arrow on expandable sections."
+      },
+      {
+        "name": "sheet",
+        "value": "260ms",
+        "purpose": "Side sheet sliding in."
+      },
+      {
+        "name": "chart-reveal",
+        "value": "900ms",
+        "purpose": "Listener line drawing once."
+      },
+      {
+        "name": "loading",
+        "value": "1.6s ease-in-out infinite alternate",
+        "purpose": "Placeholder bars."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animations 0.01ms once, transitions none",
+        "purpose": "Under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "max-width: 1080px",
+        "purpose": "Facts column drops below."
+      },
+      {
+        "name": "compact",
+        "value": "max-width: 760px",
+        "purpose": "Sidebar becomes a header."
+      },
+      {
+        "name": "table-low",
+        "value": "container max-width: 900px",
+        "purpose": "Low-priority columns go."
+      },
+      {
+        "name": "table-mid",
+        "value": "container max-width: 560px",
+        "purpose": "Mid-priority columns go."
+      },
+      {
+        "name": "touch",
+        "value": "pointer: coarse",
+        "purpose": "Icon buttons 40px; small buttons and segments 36px."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Plain Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default for page actions.",
+      "html": "<button class=\"ds-btn\">Reconnect relay</button>",
+      "css": ".ds-btn { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms; } .ds-btn:hover { background: var(--hover); } .ds-btn:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; } .ds-btn:active { background: var(--pressed); }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action, at most one per view.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M6 4v16l14-8z\"/></svg>Play</button>",
+      "css": ".ds-btn-primary { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms; border-color: transparent; background: var(--blue); color: var(--on-blue); } .ds-btn-primary:hover { background: var(--blue-hover); } .ds-btn-primary:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }"
+    },
+    {
+      "name": "Quiet Danger Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Opens a confirmation; turns red only on hover.",
+      "html": "<button class=\"ds-btn-quiet-danger\">Disconnect source</button>",
+      "css": ".ds-btn-quiet-danger { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms; } .ds-btn-quiet-danger:hover { background: var(--hover); border-color: var(--bad); color: var(--bad-text); } .ds-btn-quiet-danger:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Only inside a confirmation dialog.",
+      "html": "<button class=\"ds-btn-danger\">Disconnect</button>",
+      "css": ".ds-btn-danger { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 120ms; border-color: transparent; background: var(--bad); color: #fff; } .ds-btn-danger:hover { background: var(--bad-hover); } .ds-btn-danger:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }"
+    },
+    {
+      "name": "State",
+      "kind": "chip",
+      "refersTo": "state",
+      "description": "A shape plus a word.",
+      "html": "<div class=\"ds-states\"><span class=\"ds-state ds-live\"><i></i>On air</span><span class=\"ds-state ds-warn\"><i></i>Retrying</span><span class=\"ds-state ds-off\"><i></i>Off air</span></div>",
+      "css": ".ds-states { display: flex; gap: 20px; } .ds-state { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px; color: var(--text); white-space: nowrap; } .ds-state i { width: 8px; height: 8px; border-radius: 50%; flex: none; } .ds-live i { background: var(--live); } .ds-warn { color: var(--warn); } .ds-warn i { border-radius: 1.5px; background: currentColor; transform: rotate(45deg); } .ds-off { color: var(--text-2); } .ds-off i { box-sizing: border-box; border: 1.5px solid currentColor; }"
+    },
+    {
+      "name": "Segments",
+      "kind": "custom",
+      "refersTo": "segments",
+      "description": "Two to four options that apply at once.",
+      "html": "<div class=\"ds-segments\" role=\"group\" aria-label=\"Time range\"><button aria-pressed=\"true\">1 h</button><button aria-pressed=\"false\">6 h</button><button aria-pressed=\"false\">24 h</button></div>",
+      "css": ".ds-segments { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--hover); } .ds-segments button { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; } .ds-segments button:hover { color: var(--text); } .ds-segments [aria-pressed=\"true\"] { background: var(--selected); color: var(--text); box-shadow: 0 1px 2px rgb(16 20 32 / 0.12); } .ds-segments button:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "36px in forms, 32px in toolbars.",
+      "html": "<input class=\"ds-input\" aria-label=\"Username\" placeholder=\"Username\">",
+      "css": ".ds-input { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; box-sizing: border-box; width: 100%; max-width: 320px; height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--page); color: var(--text); } .ds-input::placeholder { color: var(--text-2); opacity: 1; } .ds-input:focus { border-color: var(--blue); outline: 2px solid color-mix(in srgb, var(--blue) 28%, transparent); outline-offset: 0; }"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Sidebar links; the current one has a neutral fill and a blue icon.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Console\"><a href=\"#\" aria-current=\"page\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/></svg>Mounts<span>7</span></a><a href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\"/><path d=\"M6 6h.01M6 18h.01\"/></svg>Relays<span>2</span></a></nav>",
+      "css": ".ds-nav { display: grid; gap: 1px; width: 208px; } .ds-nav a { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 7px; color: var(--text-2); font-weight: 500; text-decoration: none; } .ds-nav a:hover, .ds-nav [aria-current] { background: var(--pressed); color: var(--text); } .ds-nav [aria-current] svg { color: var(--blue-text); } .ds-nav span { margin-left: auto; font-size: 12px; font-weight: 400; } .ds-nav a:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }"
+    },
+    {
+      "name": "Table",
+      "kind": "custom",
+      "refersTo": "table-row",
+      "description": "45px rows on hairlines; 38px when every row is one line.",
+      "html": "<table class=\"ds-table\"><thead><tr><th>Mount</th><th>State</th><th class=\"ds-num\">Listeners</th></tr></thead><tbody><tr><td><b>/live.mp3</b><small>Demo FM</small></td><td><span class=\"ds-state ds-live\"><i></i>On air</span></td><td class=\"ds-num\">35</td></tr><tr><td><b>/talk.mp3</b><small>Demo Talk</small></td><td><span class=\"ds-state ds-warn\"><i></i>Retrying</span></td><td class=\"ds-num\">0</td></tr></tbody></table>",
+      "css": ".ds-table { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; width: 100%; border-collapse: collapse; color: var(--text); } .ds-table th { height: 34px; color: var(--text-2); font-size: 12.5px; font-weight: 500; } .ds-table th, .ds-table td { padding: 0 20px 0 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; } .ds-table td { height: 45px; } .ds-table th:first-child, .ds-table td:first-child { padding-left: 10px; } .ds-table th:last-child, .ds-table td:last-child { padding-right: 10px; } .ds-table .ds-num { text-align: right; } .ds-table tbody tr { transition: background-color 120ms; } .ds-table tbody tr:hover { background: var(--hover); } .ds-table b { display: block; font-weight: 500; } .ds-table small { display: block; color: var(--text-2); font-size: 12.5px; line-height: 16px; } .ds-state { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px; color: var(--text); white-space: nowrap; } .ds-state i { width: 8px; height: 8px; border-radius: 50%; flex: none; } .ds-live i { background: var(--live); } .ds-warn { color: var(--warn); } .ds-warn i { border-radius: 1.5px; background: currentColor; transform: rotate(45deg); } .ds-off { color: var(--text-2); } .ds-off i { box-sizing: border-box; border: 1.5px solid currentColor; }"
+    },
+    {
+      "name": "Notice",
+      "kind": "custom",
+      "refersTo": "notice",
+      "description": "What happened, then what happens next.",
+      "html": "<div class=\"ds-notice\" role=\"status\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg><p><strong>The origin refused the connection.</strong> Trying again in 34s.</p></div>",
+      "css": ".ds-notice { font-family: Geist, system-ui, sans-serif; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 9px; background: var(--warn-soft); color: var(--text); } .ds-notice p { margin: 0; } .ds-notice svg { flex: none; margin-top: 2px; color: var(--warn); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Familiar, Much Sharper",
+    "overview": "A standard sidebar-and-table console, done carefully. The operator is often doing something else, so a page answers in order: is anything wrong, who is listening, which stream. The sidebar and the page share one ground. Hairlines and spacing do the grouping that cards would do elsewhere.\n\nColour is kept for meaning. One blue marks what can be done and draws the listener line. Green, amber and red report state or danger, and always come with a word. When nothing is wrong, the attention list is not rendered at all.",
+    "keyCharacteristics": [
+      "One ground, 1px hairlines, no cards.",
+      "Geist at 14px on a 20px line, with tabular numerals.",
+      "State is a small shape plus a word.",
+      "Compact rows: 45px, or 38px in one-line tables.",
+      "Light and dark are equal, and follow the system until someone chooses."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Rule",
+        "body": "Blue means \"you can act here\", \"this is chosen\" or \"this is the listener line\". A chosen nav item or segment is a neutral fill; blue goes on the nav icon, not behind the label.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Waits Rule",
+        "body": "A destructive button looks ordinary at rest, turns red on hover, and is solid red only in its confirmation. The other use of red is an error message: the server is not answering, an action failed, sign-in was refused, or audio could not play. A failing relay is amber, because it is still retrying.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Blocks Rule",
+        "body": "Dark values appear twice in `src/style.css`: under `[data-theme=\"dark\"]` and under the system preference. Change both together.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast Rule",
+        "body": "Text needs at least 4.5:1 on every ground it can land on, hover and selected fills included.",
+        "section": "colors"
+      },
+      {
+        "name": "The Longhand Rule",
+        "body": "Set `font-family`, `font-size` and `line-height` separately. The `font` shorthand resets `font-variant-numeric`, so live numbers start to jitter. `font: inherit` on controls is safe; the two fixed shorthands in the stylesheet set mono text, whose digits are already equal width.",
+        "section": "typography"
+      },
+      {
+        "name": "The Mono Rule",
+        "body": "Mono is for what someone copies or matches exactly: URLs, IP addresses, IDs, configuration names, and values shown as tags. Mount paths are names here, so they are set in Geist, as are numbers, times and player names.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Line Box Rule",
+        "body": "Everything directly inside a cell must start from a block-level box, so all text in a row shares one line. State, row links and buttons are set to `display: flex` inside cells for this reason; inline-flex sits on the baseline and drifts by a pixel or two. Do the same for a new kind of cell content.",
+        "section": "layout"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Group with a heading, space and 1px rules. If a section seems to need a card, give it a heading and a top line instead.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use the tokens. A new colour needs a light value and both dark values.",
+      "Do write a state as a mark and a word.",
+      "Do say what an action does to listeners before doing it.",
+      "Do keep the server's exact figures reachable: `count()` and `bytes()` for reading, the raw value in a tooltip.",
+      "Do build paths with `prefix` from `src/lib/api.ts`, since a proxy may serve the console under a prefix.",
+      "Do test live-updating numbers for jitter."
+    ],
+    "donts": [
+      "Don't put sections or totals in cards. Use a heading, hairlines and `Properties`.",
+      "Don't give the sidebar its own ground.",
+      "Don't show a red button at rest outside a confirmation.",
+      "Don't use blue as decoration or for a second data series without a decision to extend the palette.",
+      "Don't use the `font` shorthand for Geist text.",
+      "Don't set mount paths, numbers or whole tables in mono.",
+      "Don't load anything from another host, or add inline script or style tags."
+    ]
+  }
+}

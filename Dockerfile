@@ -15,7 +15,7 @@
 #   http://127.0.0.1:9090/health/live inside the container, so keep that address
 #   reachable over plain HTTP (see "Remote management" in the configuration reference).
 # - The operator UI and country database are embedded in the binary; no Node.js
-#   or extra runtime is needed (ui/style.css is checked in, see ui/build.mjs).
+#   or extra runtime is needed (ui/dist is checked in, see ui/README.md).
 # - The container runs as the non-root `quikcast` user, so mounted secret files
 #   must be readable by it (e.g. chmod 644, or chown to the container uid).
 # - Open files: each listener is one descriptor. Run with a nofile limit above

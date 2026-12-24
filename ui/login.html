@@ -3,40 +3,40 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Quikcast · Sign in</title>
     <link rel="stylesheet" href="/console/style.css" />
     <script src="/console/app.js" defer></script>
   </head>
-  <body data-mode="login" class="login-page">
-    <main class="login">
-      <div class="brand-row">
-        <a class="brand" href="/console" aria-label="quikCast home"
-          >quikCast<span class="brand-dot" aria-hidden="true">.</span></a
-        ><span class="brand-badge">Console</span>
-      </div>
-      <div class="login-heading">
-        <h1>Sign in</h1>
-        <p class="muted">Enter your operator credentials.</p>
-      </div>
-      <div id="error" role="alert"></div>
-      <form id="login">
-        <label for="username">Username</label
-        ><input
-          class="input"
+  <body data-mode="login">
+    <main class="sign-in">
+      <a class="brand" href="/console" aria-label="quikCast home"
+        >quikCast<span aria-hidden="true">.</span></a
+      >
+      <h1>Sign in</h1>
+      <!-- "post" keeps the password out of the address if the script never loads. -->
+      <form method="post">
+        <label for="username">Username</label>
+        <input
           id="username"
           name="username"
           autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
           maxlength="64"
           required
-        /><label for="password">Password</label
-        ><input
-          class="input"
+          autofocus
+        />
+        <label for="password">Password</label>
+        <input
           id="password"
           name="password"
           type="password"
           autocomplete="current-password"
           required
-        /><button class="button button-primary" type="submit">Sign in</button>
+        />
+        <p role="alert"></p>
+        <button class="button is-primary" type="submit">Sign in</button>
       </form>
     </main>
   </body>

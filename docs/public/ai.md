@@ -2639,25 +2639,27 @@ Start Quikcast and open `/console` on either address:
 
 ### Pages
 
-**Overview** shows live sources, listeners, relays and HLS streams, every live mount with its track title, and a listener chart for the last hour, 6 hours or 24 hours. The chart comes from the in-memory listener history (see "Monitoring"), so it resets on restart. The Listeners count includes estimated directory HLS (see "HLS for browsers and apps") listeners. A notice appears at the top only when the server has stopped accepting connections or is shutting down.
+**Overview** starts with anything that needs you: a relay that cannot reach its origin, a source that failed, or a server that has stopped accepting connections. When all is well, nothing is shown there. Below it is a listener chart for the last hour, 6 hours or 24 hours, totals since the server started, and your streams, busiest first, each with its own last hour. Point at the chart to read one moment. The charts come from the in-memory listener history (see "Monitoring"), so they reset on restart. The listener count includes estimated directory HLS (see "HLS for browsers and apps") listeners.
 
-**Mounts** lists every stream with its source, now-playing title, listeners, traffic and fallback. Each row has copy and play icons. Open a mount for its track, listen address, listener chart, source and capacity details, and a **Disconnect source** action.
+**Mounts** lists every stream with its state, now-playing title, format, source, backup stream, traffic and listeners. Show only those on air or off air, search (press `/`), or click a column name to sort. Each row has copy and play icons. Open a mount for its track, listener chart, stream and playlist addresses, source and capacity details, and a **Disconnect source** action. A mount whose relay is failing says why, when it tries again, and has **Reconnect relay**.
 
-**Relays** shows each relay's state, origin, failures and last error, with a **Reconnect relay** action. Open **Relay diagnostics** for the full per-relay details.
+**Relays** shows each relay's state, its origin while connected, and what went wrong and when it tries again, with a **Reconnect** action. A warning sign in the menu means a relay is failing. Open **Every relay field** for the exact values.
 
-**HLS** lists streams published to Quikcast and directory streams (see "HLS for browsers and apps"). Pick an ingested stream to see its renditions, or a directory stream to see its listener sessions.
+**HLS** lists streams published to Quikcast and directory streams (see "HLS for browsers and apps"). Open an ingested stream to see its renditions, or a directory stream to see its listener sessions.
 
-**Listeners** shows who is connected to one mount, 100 at a time. Directory HLS streams are in the same list as "HLS name", with their estimated sessions. **Info** opens that listener's exact values; **Disconnect** drops them.
+**Listeners** shows who is connected to one mount, 100 at a time. Directory HLS streams are in the same list as "HLS name", with their estimated sessions. Click a listener for their exact values; **Disconnect** drops them.
 
 **System** shows server details and **Stop accepting connections**. That is draining (see "Production checklist"): it is one-way, and the server accepts connections again only after a restart.
 
 Disconnecting a source or listener, reconnecting a relay and stopping connections each ask for confirmation. To change settings or passwords, edit the configuration file or use `qc` (see "Install").
 
-The page refreshes every three seconds while visible. Your time range, filters and theme stay put.
+The page refreshes every three seconds while visible, and your time range, filters and theme stay put. If the server stops answering, the last figures stay up under a notice that says when they are from.
+
+Each page and mount has its own address, so Back works and you can bookmark a mount or send its link to someone who can sign in.
 
 #### Test-play a stream
 
-The play icon starts the stream in a player bar at the bottom of the console. It keeps playing as you move between pages. While a mount plays, its play icon becomes a stop icon. The bar has its own stop and play button, a volume meter and a close button.
+The play icon starts the stream in a player bar at the bottom of the console. It keeps playing as you move between pages. While a mount plays, its play icon becomes a stop icon. The bar has its own stop and play button, a volume control and a close button.
 
 - The audio goes from your public listener straight to your browser, and your browser must support the format (MP3 and AAC are safest).
 - You count as a listener, so you appear in the listener lists and your access rules (see "Limit who can listen") apply.
@@ -2678,7 +2680,7 @@ If a trusted reverse proxy serves the console under a sub-path and strips it (fo
 
 #### Light and dark theme
 
-The theme menu above Sign out, and in the corner of the status page, switches between System, Light and Dark. System follows your operating system. The choice is remembered in your browser.
+The three icons above Sign out (beside it on a phone), and in the corner of the status page, switch between your system's theme, light and dark. The choice is remembered in your browser.
 
 ### Public status page
 
@@ -2692,7 +2694,7 @@ mode = "public"
 
 It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference")). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
-Each live stream has a **Play** button that becomes **Stop** while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set, and otherwise from the address the page was opened at.
+Each live stream has a play button that becomes a stop button while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set, and otherwise from the address the page was opened at.
 
 `/console/status` returns the same information as JSON, in every mode and without signing in, so you can feed a status widget on your website. It also includes `public_url`, `listen_port`, `tls` and `public_listener` (whether the request reached the public listener).
 

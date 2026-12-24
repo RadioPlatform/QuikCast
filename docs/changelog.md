@@ -4,6 +4,8 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## Unreleased
 
+- **Redesigned console, sign-in and status page.** The overview now leads with what needs attention, such as a relay that cannot reach its origin, and shows each stream's last hour beside it. Mounts can be sorted and filtered by state, relay errors are in plain words, and every page and mount has its own address to bookmark. If the server stops answering, the last figures stay up, marked with their time. See [Operator console](/guide/operator-console).
+- **Console files are cached.** Browsers keep the console's script, style and fonts and only check whether they changed, instead of downloading them on every visit.
 - **Password guessing on encoder logins and title updates is limited.** After 10 wrong passwords in a minute, an address gets `429` with `Retry-After`, as the admin API already did. This includes guessing the `[icecast_admin]` password through `/admin/metadata`, which had no limit. If encoders connect through a proxy, set [`trusted_proxies`](/reference/configuration#trusted-proxies) so they are counted separately. See [Failed logins](/guide/connect-encoder#failed-logins).
 - **The console sign-in limit counts IPv6 clients by /64 network**, so changing address within one network no longer gives more attempts.
 - **Directory HLS uses less memory.** A file is held once however many clients are downloading it, and files being sent are limited to `allocation_budget` in total. Before, every slow client held a copy of its own.

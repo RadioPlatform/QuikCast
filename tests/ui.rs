@@ -73,7 +73,8 @@ async fn request(
     stream.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await?;
     let mut bytes = Vec::new();
     timeout(Duration::from_secs(10), stream.read_to_end(&mut bytes)).await??;
-    let text = String::from_utf8(bytes)?;
+    // Fonts are not text; what these tests read of them is only the headers.
+    let text = String::from_utf8_lossy(&bytes);
     let (headers, body) = text.split_once("\r\n\r\n").ok_or("response")?;
     Ok(Response {
         status: headers.split_whitespace().nth(1).ok_or("status")?.parse()?,
@@ -361,7 +362,10 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
             let r = request(addr, "GET", path, "", "").await?;
             assert_eq!(r.status, if enabled { 200 } else { 404 }, "{path}");
             if enabled {
-                assert!(r.headers.contains("cache-control: no-store"));
+                // Pages and status are never kept; assets are kept but always rechecked.
+                let asset = path.ends_with(".css") || path.ends_with(".js");
+                let cache = if asset { "no-cache" } else { "no-store" };
+                assert!(r.headers.contains(&format!("cache-control: {cache}")));
                 assert!(r.headers.contains("content-security-policy:"));
             }
         }
@@ -451,6 +455,8 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                 ("/", "text/html"),
                 ("/console/app.js", "text/javascript"),
                 ("/console/style.css", "text/css"),
+                ("/console/geist.woff2", "font/woff2"),
+                ("/console/geist-mono.woff2", "font/woff2"),
             ] {
                 assert!(
                     request(addr, "GET", path, "", "")
@@ -458,6 +464,24 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                         .headers
                         .contains(mime)
                 );
+            }
+            let first = request(addr, "GET", "/console/app.js", "", "").await?;
+            let etag = first
+                .headers
+                .lines()
+                .find_map(|line| line.strip_prefix("etag: "))
+                .ok_or("etag")?;
+            for (known, status) in [(etag, 304), ("\"old\"", 200)] {
+                let again = request(
+                    addr,
+                    "GET",
+                    "/console/app.js",
+                    &format!("If-None-Match: {known}\r\n"),
+                    "",
+                )
+                .await?;
+                assert_eq!(again.status, status);
+                assert_eq!(again.body.is_empty(), status == 304);
             }
         }
         stop.cancel();

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -366,7 +366,70 @@ fn redirect(location: &str) -> Response<HttpBody> {
     }
     r
 }
-const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src http: https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+/// A file built from `ui/src` and checked in under `ui/dist`.
+struct Asset {
+    path: &'static str,
+    mime: &'static str,
+    body: &'static [u8],
+}
+static ASSETS: [Asset; 4] = [
+    Asset {
+        path: "/console/app.js",
+        mime: "text/javascript; charset=utf-8",
+        body: include_bytes!("../ui/dist/app.js"),
+    },
+    Asset {
+        path: "/console/style.css",
+        mime: "text/css; charset=utf-8",
+        body: include_bytes!("../ui/dist/style.css"),
+    },
+    Asset {
+        path: "/console/geist.woff2",
+        mime: "font/woff2",
+        body: include_bytes!("../ui/dist/geist.woff2"),
+    },
+    Asset {
+        path: "/console/geist-mono.woff2",
+        mime: "font/woff2",
+        body: include_bytes!("../ui/dist/geist-mono.woff2"),
+    },
+];
+/// One hash per asset, so a browser downloads each file once per Quikcast build.
+static ETAGS: LazyLock<[String; 4]> = LazyLock::new(|| {
+    ASSETS
+        .each_ref()
+        .map(|asset| format!("\"{:.16x}\"", Sha256::digest(asset.body)))
+});
+/// Assets hold nothing private, so browsers keep them and only ask whether they changed.
+fn asset(path: &str, head: &Head) -> Response<HttpBody> {
+    let Some((asset, etag)) = ASSETS
+        .iter()
+        .zip(ETAGS.iter())
+        .find(|(asset, _)| asset.path == path)
+    else {
+        return error(StatusCode::NOT_FOUND, "Not found");
+    };
+    let unchanged = head
+        .headers
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|tag| tag.trim().trim_start_matches("W/") == etag)
+        });
+    let mut r = if unchanged {
+        response(StatusCode::NOT_MODIFIED, bytes::Bytes::new(), asset.mime)
+    } else {
+        response(StatusCode::OK, asset.body, asset.mime)
+    };
+    r.headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-cache"));
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        r.headers_mut().insert("etag", value);
+    }
+    r
+}
+const CONSOLE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; media-src http: https:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 fn response(
     status: StatusCode,
     body: impl Into<bytes::Bytes>,
@@ -378,7 +441,7 @@ fn response(
         ("cache-control", "no-store"),
         (
             "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         ),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
@@ -566,19 +629,8 @@ async fn inner(
         return Ok(error(StatusCode::BAD_REQUEST, "Unexpected query"));
     }
     match head.path.as_str() {
-        "/console/style.css" | "/console/app.js" if get => {
-            let (body, mime) = if head.path.ends_with(".css") {
-                (
-                    include_bytes!("../ui/style.css").as_slice(),
-                    "text/css; charset=utf-8",
-                )
-            } else {
-                (
-                    include_bytes!("../ui/app.js").as_slice(),
-                    "text/javascript; charset=utf-8",
-                )
-            };
-            return Ok(response(StatusCode::OK, body, mime));
+        path if get && ASSETS.iter().any(|a| a.path == path) => {
+            return Ok(asset(path, head));
         }
         "/console/status" if get => return status(ui, runtime, config, public_listener),
         "/" if get && ui.mode.has_public_page() => {
