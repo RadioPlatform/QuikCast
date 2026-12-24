@@ -335,6 +335,58 @@ impl SourceMetadata {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct StationMetadata {
+    name: Option<String>,
+    description: Option<String>,
+    genre: Option<String>,
+    url: Option<String>,
+    public: Option<bool>,
+    pub(crate) declared_bitrate_kbps: Option<u32>,
+    declared_sample_rate_hz: Option<u32>,
+    declared_channels: Option<u32>,
+}
+impl SourceMetadata {
+    pub(crate) fn station(&self) -> StationMetadata {
+        // `HeaderValue::to_str` accepts visible ASCII only; station text is often not.
+        let text = |key: &str| {
+            self.headers
+                .get(key)
+                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+                .map(str::to_owned)
+        };
+        let declared = |key: &str| {
+            self.headers
+                .get("ice-audio-info")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| {
+                    s.split(';').find_map(|member| {
+                        let (k, v) = member.split_once('=')?;
+                        if k.trim().eq_ignore_ascii_case(key) {
+                            v.trim().parse::<u32>().ok().filter(|n| *n > 0)
+                        } else {
+                            None
+                        }
+                    })
+                })
+        };
+        StationMetadata {
+            name: text("icy-name"),
+            description: text("icy-description"),
+            genre: text("icy-genre"),
+            url: text("icy-url"),
+            public: text("icy-pub").and_then(|s| match s.as_str() {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            }),
+            declared_bitrate_kbps: text("icy-br").and_then(|s| s.parse().ok()),
+            declared_sample_rate_hz: declared("samplerate"),
+            declared_channels: declared("channels"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,58 +528,6 @@ mod tests {
                 proptest::prop_assert!(head.path.len() <= 2048);
                 let _ = SourceMetadata::from_headers(&head.headers);
             }
-        }
-    }
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct StationMetadata {
-    name: Option<String>,
-    description: Option<String>,
-    genre: Option<String>,
-    url: Option<String>,
-    public: Option<bool>,
-    pub(crate) declared_bitrate_kbps: Option<u32>,
-    declared_sample_rate_hz: Option<u32>,
-    declared_channels: Option<u32>,
-}
-impl SourceMetadata {
-    pub(crate) fn station(&self) -> StationMetadata {
-        // `HeaderValue::to_str` accepts visible ASCII only; station text is often not.
-        let text = |key: &str| {
-            self.headers
-                .get(key)
-                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
-                .map(str::to_owned)
-        };
-        let declared = |key: &str| {
-            self.headers
-                .get("ice-audio-info")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| {
-                    s.split(';').find_map(|member| {
-                        let (k, v) = member.split_once('=')?;
-                        if k.trim().eq_ignore_ascii_case(key) {
-                            v.trim().parse::<u32>().ok().filter(|n| *n > 0)
-                        } else {
-                            None
-                        }
-                    })
-                })
-        };
-        StationMetadata {
-            name: text("icy-name"),
-            description: text("icy-description"),
-            genre: text("icy-genre"),
-            url: text("icy-url"),
-            public: text("icy-pub").and_then(|s| match s.as_str() {
-                "1" => Some(true),
-                "0" => Some(false),
-                _ => None,
-            }),
-            declared_bitrate_kbps: text("icy-br").and_then(|s| s.parse().ok()),
-            declared_sample_rate_hz: declared("samplerate"),
-            declared_channels: declared("channels"),
         }
     }
 }
