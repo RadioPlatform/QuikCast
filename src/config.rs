@@ -133,6 +133,9 @@ pub(crate) const MAX_BITRATE_KBPS_CEILING: u32 = 1_000_000;
 /// Hard ceiling for `limits.max_mounts`.
 pub(crate) const MAX_MOUNTS_CEILING: usize = 1024;
 
+/// Hard ceiling for `limits.max_connections`.
+pub(crate) const MAX_CONNECTIONS_CEILING: usize = 500_000;
+
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -645,9 +648,9 @@ impl Config {
                 "must not exceed limits.ring_bytes",
             ),
             (
-                l.max_connections == 0 || l.max_connections > 100000,
+                !(1..=MAX_CONNECTIONS_CEILING).contains(&l.max_connections),
                 "limits.max_connections",
-                "must be 1..=100000",
+                "must be 1..=500000",
             ),
             (
                 l.max_handshakes == 0 || l.max_handshakes > l.max_connections,
@@ -1278,6 +1281,30 @@ secret = "0123456789abcdef"
             .credential()
             .is_err()
         );
+        Ok(())
+    }
+    #[test]
+    fn bounds_the_connection_limit() -> Result<(), Error> {
+        let mut config = configured();
+        config.limits.max_connections = MAX_CONNECTIONS_CEILING;
+        config.validate()?;
+        // Listeners up to the ceiling fit once the memory budget covers them.
+        config.limits.max_listeners = MAX_CONNECTIONS_CEILING;
+        assert!(
+            config
+                .validate()
+                .is_err_and(|e| { e.to_string().contains("limits.retained_audio_budget") })
+        );
+        config.limits.retained_audio_budget = 64 * 1024 * 1024 * 1024;
+        config.validate()?;
+        for invalid in [0, MAX_CONNECTIONS_CEILING + 1] {
+            config.limits.max_connections = invalid;
+            assert!(
+                config
+                    .validate()
+                    .is_err_and(|e| { e.to_string().contains("limits.max_connections") })
+            );
+        }
         Ok(())
     }
     #[test]

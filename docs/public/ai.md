@@ -3645,7 +3645,7 @@ Startup checks that the memory you reserve fits `retained_audio_budget`. If it d
 | `ring_bytes` | `4194304` | positive |
 | `ring_entries` | `4096` | 1–65,536 |
 | `join_bytes` | `65536` | 0 to `ring_bytes` |
-| `max_connections` | `12000` | 1–100,000 |
+| `max_connections` | `12000` | 1–500,000 |
 | `max_handshakes` | `128` | 1 to `max_connections` |
 | `max_mounts` | `64` | 1–1,024 |
 | `max_listeners` | `10000` | 1 to `max_connections` |
@@ -3674,6 +3674,8 @@ How much recent audio a new listener may start from, in bytes (not milliseconds)
 #### `max_connections`
 
 The most simultaneous TCP connections on the **public** listener, counting encoders, players, the console and HLS downloads. The admin listener has its own fixed reserve of 32 connections, so a flood of public clients can never lock you out of health checks or management. Connections beyond the limit are refused, not queued.
+
+The ceiling is 500,000. That is what Quikcast accepts, not a tested capacity, so load test before relying on very large values. Raise the open-file limit (see "Capacity and limits") to match.
 
 #### `max_handshakes`
 
