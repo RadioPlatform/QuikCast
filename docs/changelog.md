@@ -2,10 +2,6 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
-
-- **`max_connections` can go up to 500,000.** The ceiling was 100,000. The default is still 12,000. High values need a higher open-file limit and, for more listeners, a larger `retained_audio_budget`. See [`max_connections`](/reference/configuration#max-connections).
-
 ## 0.4.5 (2026-12-25)
 
 - **Redesigned console, sign-in and status page.** The overview now leads with what needs attention, such as a relay that cannot reach its origin, and shows each stream's last hour beside it. Mounts can be sorted and filtered by state, relay errors are in plain words, and every page and mount has its own address to bookmark. If the server stops answering, the last figures stay up, marked with their time. See [Operator console](/guide/operator-console).
@@ -19,6 +15,7 @@ What changed in each release of Quikcast. Install or update with the [install sc
 - **Signed DASH manifests with a comment inside `BaseURL` are refused.** A comment could hide an address on another host, which then received the signature.
 - **Lower CPU use per listener** when following MP3 and AAC frames.
 - **The installer checks `qc`.** It is installed only if it matches the checksum in the install script.
+- **`max_connections` can go up to 500,000.** The ceiling was 100,000. The default is still 12,000. High values need a higher open-file limit and, for more listeners, a larger `retained_audio_budget`. See [`max_connections`](/reference/configuration#max-connections).
 
 ## 0.4.4 (2026-12-23)
 
