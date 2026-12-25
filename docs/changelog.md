@@ -2,7 +2,7 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
-## Unreleased
+## 0.4.5 (2026-12-25)
 
 - **Redesigned console, sign-in and status page.** The overview now leads with what needs attention, such as a relay that cannot reach its origin, and shows each stream's last hour beside it. Mounts can be sorted and filtered by state, relay errors are in plain words, and every page and mount has its own address to bookmark. If the server stops answering, the last figures stay up, marked with their time. See [Operator console](/guide/operator-console).
 - **Console files are cached.** Browsers keep the console's script, style and fonts and only check whether they changed, instead of downloading them on every visit.
