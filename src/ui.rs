@@ -532,11 +532,7 @@ fn status(
                 .source
                 .as_ref()
                 .and_then(|s| s.source_metadata.declared_bitrate_kbps),
-            listeners: (!config
-                .mounts
-                .get(&info.path)
-                .is_some_and(|m| m.hide_listener_count))
-            .then_some(info.active_listeners),
+            listeners: (!config.hides_listener_count(&info.path)).then_some(info.active_listeners),
             mount: info.path,
         })
         .collect::<Vec<_>>();
@@ -551,7 +547,7 @@ fn status(
         },
         uptime_ms: runtime.started.elapsed().as_millis() as u64,
         active_sources: runtime.metrics.active_sources.load(Relaxed),
-        listeners: (!config.mounts.values().any(|m| m.hide_listener_count))
+        listeners: (!config.hides_listener_total())
             .then(|| runtime.metrics.active_listeners.load(Relaxed)),
         hls_available: runtime
             .hls()
@@ -987,6 +983,37 @@ mod tests {
         assert!(hidden["mounts"][0]["listeners"].is_number());
         assert_eq!(hidden["mounts"][1]["mount"], "/talk");
         assert!(hidden["mounts"][1]["listeners"].is_null());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn the_global_setting_hides_every_count_including_encoder_created_mounts()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config: Config = toml::from_str(&format!(
+            "{BASE}[ui]\nenabled=true\nmode='public'\nhide_listener_count=true\n"
+        ))?;
+        let runtime = crate::server::Server::new(config)?.runtime;
+        let _lease = runtime.dynamic_mounts.claim(
+            "/guest",
+            crate::protocol::SourceMetadata::default(),
+            &runtime,
+        )?;
+        let config = runtime.config.load_full();
+        let ui = config.ui.as_ref().ok_or("ui")?;
+        let response = status(ui, &runtime, &config, true)?;
+        let shown: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert!(shown["listeners"].is_null());
+        let mounts = shown["mounts"].as_array().ok_or("mounts")?;
+        assert_eq!(mounts.len(), 2);
+        assert!(mounts.iter().all(|m| m["listeners"].is_null()));
+        // It also covers `/status-json.xsl`, which answers without the console.
+        let config: Config = toml::from_str(&format!("{BASE}[ui]\nhide_listener_count=true\n"))?;
+        let config = crate::server::Server::new(config)?
+            .runtime
+            .config
+            .load_full();
+        assert!(config.ui.is_none());
+        assert!(config.hides_listener_count("/radio") && config.hides_listener_count("/guest"));
         Ok(())
     }
     #[tokio::test]

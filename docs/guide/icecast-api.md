@@ -74,7 +74,7 @@ Many Icecast clients log in as the user `admin` with no way to change it, so lea
 
 ## Security
 
-`/admin/listclients` exposes listener IP addresses, and the same credential can disconnect sources, move listeners and change backup streams, so treat it as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
+`/admin/listclients` exposes listener IP addresses, and the same credential can disconnect sources, move listeners and change backup streams, so treat it as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount, or under `[ui]` for all mounts, to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
 
 ## Not supported
 

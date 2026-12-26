@@ -291,7 +291,7 @@ password_file = "secrets/icecast-admin"
 | `/admin/killsource?mount=/radio.mp3` | Disconnects the mount's encoder or relay |
 | `/admin/moveclients?mount=/a.mp3&destination=/b.mp3` | Moves MP3 or AAC listeners to another live mount. See [Move listeners](/guide/icecast-api#move-listeners) |
 | `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See [Change a backup stream](/guide/icecast-api#change-a-backup-stream) |
-| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
+| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with a [hidden count](#ui-hide-listener-count) reports 0 listeners |
 
 A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata` and `/api/metadata`, and wrong passwords there count too. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as [remote management](#remote-management), so [`throttle_exempt_ips`](#throttle-exempt-ips) applies here too.
 
@@ -402,6 +402,12 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
 Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets [`hide_listener_count`](#hide-listener-count)). It does not give anyone access to play it.
+
+### `hide_listener_count` (all mounts) {#ui-hide-listener-count}
+
+> **Type** `boolean` · **Default** `false` · **Applies** reload
+
+Keep every listener count, and the server-wide total, off the public status page, `/console/status` and `/status-json.xsl` (which reports 0). It covers encoder-created mounts too, and applies to `/status-json.xsl` even when the console is disabled. It changes only what the public sees: the signed-in console, the management API, `/metrics`, the Icecast admin routes and listener limits are unaffected. To hide only some counts, set [`hide_listener_count` on those mounts](#hide-listener-count) instead.
 
 ## `[limits]`
 
@@ -615,7 +621,7 @@ When this mount has reached its `listener_limit`, serve new listeners from its `
 
 > **Type** `boolean` · **Default** `false` · **Applies** reload
 
-Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected.
+Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected. To hide every mount's count at once, use [`[ui] hide_listener_count`](#ui-hide-listener-count).
 
 ### `listener_limit`
 

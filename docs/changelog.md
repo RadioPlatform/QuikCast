@@ -2,6 +2,10 @@
 
 What changed in each release of Quikcast. Install or update with the [install script](/guide/installation) or `qc update`.
 
+## Unreleased
+
+- **One setting hides every listener count.** `[ui] hide_listener_count = true` keeps all per-mount counts, including encoder-created mounts, and the server-wide total off the public status page and `/status-json.xsl`. See [`hide_listener_count`](/reference/configuration#ui-hide-listener-count).
+
 ## 0.4.6 (2026-12-25)
 
 - **`max_connections` can go up to 500,000.** The ceiling was 100,000. The default is still 12,000. High values need a higher open-file limit and, for more listeners, a larger `retained_audio_budget`. See [`max_connections`](/reference/configuration#max-connections).

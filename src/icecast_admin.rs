@@ -194,8 +194,8 @@ fn host_of(head: &Head) -> &str {
 }
 
 /// `/status-json.xsl`: public JSON like Icecast's. A single source is an object and several
-/// are an array, because that is what Icecast clients' parsers expect. A mount that
-/// sets `hide_listener_count` reports 0 listeners, and `?mount=` narrows the result.
+/// are an array, because that is what Icecast clients' parsers expect. A mount with a
+/// hidden listener count reports 0 listeners, and `?mount=` narrows the result.
 fn status_json(
     head: &Head,
     runtime: &Runtime,
@@ -215,10 +215,7 @@ fn status_json(
     for info in &infos {
         let Some(source) = &info.source else { continue };
         let meta = serde_json::to_value(&source.source_metadata).unwrap_or_default();
-        let hidden = config
-            .mounts
-            .get(&info.path)
-            .is_some_and(|m| m.hide_listener_count);
+        let hidden = config.hides_listener_count(&info.path);
         let (artist, title) = split_title(&source.track.title);
         let mut row = serde_json::Map::new();
         row.insert(

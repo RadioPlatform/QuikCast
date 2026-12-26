@@ -80,6 +80,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
 # public_mounts = ["*"]         # status page mounts: omit = all (public/both) or none (private); ["*"] = all incl. dynamic; or a list of configured paths
 # public_url = "https://radio.example.com" # address for the console's copy-URL and test-play links
+# hide_listener_count = false   # true: keep every mount's listener count and the total off public status output
 
 # ---------------------------------------------------------------------------
 # Capacity limits                                             (restart)

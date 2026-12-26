@@ -1789,7 +1789,7 @@ Many Icecast clients log in as the user `admin` with no way to change it, so lea
 
 ### Security
 
-`/admin/listclients` exposes listener IP addresses, and the same credential can disconnect sources, move listeners and change backup streams, so treat it as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
+`/admin/listclients` exposes listener IP addresses, and the same credential can disconnect sources, move listeners and change backup streams, so treat it as sensitive. `/status-json.xsl` is public and shows only counts and titles; use `hide_listener_count` on a mount, or under `[ui]` for all mounts, to report 0. The routes share the public port, as they do in Icecast. If Quikcast is on the internet, have your proxy or firewall allow `/admin/` only from the client's address. Failed logins from one address are throttled with `429`.
 
 ### Not supported
 
@@ -2692,7 +2692,7 @@ enabled = true
 mode = "public"
 ```
 
-It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference")). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
+It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference"), or `[ui] hide_listener_count` (see "Configuration reference") hides them all). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
 
 Each live stream has a play button that becomes a stop button while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set, and otherwise from the address the page was opened at.
 
@@ -3516,7 +3516,7 @@ password_file = "secrets/icecast-admin"
 | `/admin/killsource?mount=/radio.mp3` | Disconnects the mount's encoder or relay |
 | `/admin/moveclients?mount=/a.mp3&destination=/b.mp3` | Moves MP3 or AAC listeners to another live mount. See "Icecast-compatible admin API" |
 | `/admin/fallbacks?mount=/a.mp3&fallback=/b.mp3` | Changes a mount's backup until the next reload. See "Icecast-compatible admin API" |
-| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with `hide_listener_count` reports 0 listeners |
+| `/status-json.xsl` | Public JSON status with no login, as Icecast serves it. `?mount=` narrows it, and a mount with a hidden count reports 0 listeners |
 
 A `.xsl` or `.xml` suffix is accepted on each `/admin` name. A title written "Artist - Title" is reported as separate `artist` and `title`. The same credential may also call `/admin/metadata` and `/api/metadata`, and wrong passwords there count too. Wrong or missing credentials get `401` with a Basic challenge, and repeated failures from one address are throttled with `429`: the same limit and counter as remote management, so `throttle_exempt_ips` applies here too.
 
@@ -3627,6 +3627,12 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
 Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets `hide_listener_count`). It does not give anyone access to play it.
+
+#### `hide_listener_count` (all mounts)
+
+> **Type** `boolean` · **Default** `false` · **Applies** reload
+
+Keep every listener count, and the server-wide total, off the public status page, `/console/status` and `/status-json.xsl` (which reports 0). It covers encoder-created mounts too, and applies to `/status-json.xsl` even when the console is disabled. It changes only what the public sees: the signed-in console, the management API, `/metrics`, the Icecast admin routes and listener limits are unaffected. To hide only some counts, set `hide_listener_count` on those mounts instead.
 
 ### `[limits]`
 
@@ -3840,7 +3846,7 @@ When this mount has reached its `listener_limit`, serve new listeners from its `
 
 > **Type** `boolean` · **Default** `false` · **Applies** reload
 
-Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected.
+Keep this mount's listener count off the public status page and `/console/status`. The mount is still listed, with its availability, codec and bitrate, just without a number. Because the page's server-wide total would reveal the hidden count, the total is left out as soon as any mount sets this. It changes only what the public sees: the signed-in console, `/api`, `/metrics` and listener limits are unaffected. To hide every mount's count at once, use `[ui] hide_listener_count`.
 
 #### `listener_limit`
 
@@ -7160,6 +7166,7 @@ log_filter = "quikcast=info"    # tracing filter. QUIKCAST_LOG overrides it. Uni
 # session_duration = 3600       # seconds a console sign-in lasts (60-2592000)
 # public_mounts = ["*"]         # status page mounts: omit = all (public/both) or none (private); ["*"] = all incl. dynamic; or a list of configured paths
 # public_url = "https://radio.example.com" # address for the console's copy-URL and test-play links
+# hide_listener_count = false   # true: keep every mount's listener count and the total off public status output
 
 # ---------------------------------------------------------------------------
 # Capacity limits                                             (restart)

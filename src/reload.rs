@@ -77,6 +77,8 @@ pub(crate) struct Snapshot {
     /// Remote administration policy; `None` keeps the loopback-only behaviour.
     pub management_remote: Option<RemoteAdmin>,
     pub ui: Option<Arc<crate::ui::Console>>,
+    /// `[ui] hide_listener_count`: every mount, including encoder-created ones.
+    pub hide_listener_count: bool,
     pub hls_credential: Option<Arc<Credential>>,
     pub hls_listener_auth: BTreeMap<String, crate::listener_auth::Policy>,
     pub hls_cors: Option<http::HeaderValue>,
@@ -84,6 +86,16 @@ pub(crate) struct Snapshot {
     pub relay_transport: Option<Arc<crate::relay::transport::Transport>>,
     pub primary: Option<crate::replica::PrimaryService>,
     pub replica: Option<crate::replica::ReplicaService>,
+}
+impl Snapshot {
+    /// Whether public status output leaves out this mount's listener count.
+    pub(crate) fn hides_listener_count(&self, path: &str) -> bool {
+        self.hide_listener_count || self.mounts.get(path).is_some_and(|m| m.hide_listener_count)
+    }
+    /// The server-wide total would reveal any hidden count, so one is enough to drop it.
+    pub(crate) fn hides_listener_total(&self) -> bool {
+        self.hide_listener_count || self.mounts.values().any(|m| m.hide_listener_count)
+    }
 }
 
 /// Reloadable policy of an admin listener that `allow_remote` exposed.
@@ -373,6 +385,7 @@ impl Snapshot {
             .transpose()?;
         Ok(Self {
             ui,
+            hide_listener_count: config.ui.hide_listener_count,
             relay_transport,
             primary,
             replica,

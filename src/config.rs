@@ -1559,6 +1559,9 @@ pub struct UiConfig {
     /// Externally visible address of the streaming listener (for example
     /// `https://radio.example.com`), used for the console's copy and play links.
     pub public_url: Option<String>,
+    /// Keep every listener count, and the server-wide total, off public status output.
+    /// Applies to `/status-json.xsl` even when the console is disabled.
+    pub hide_listener_count: bool,
 }
 /// What the embedded UI serves.
 ///
@@ -1590,6 +1593,7 @@ impl Default for UiConfig {
             session_duration: 3600,
             public_mounts: None,
             public_url: None,
+            hide_listener_count: false,
         }
     }
 }
