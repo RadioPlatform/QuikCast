@@ -1,5 +1,7 @@
 # Quikcast
 
+[![Quikcast: your radio station, on air. The operator console showing live streams and listeners.](docs/public/images/readme-hero.png)](https://quikcastdocs.streamafrica.net/)
+
 Quikcast is a live audio streaming server for internet radio and broadcasts. Encoders publish to named mounts over the Icecast source protocol, and listeners play them over HTTP, HLS or MPEG-DASH. It ships as a single binary and passes audio through without re-encoding.
 
 ## Features
