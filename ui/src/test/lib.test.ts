@@ -12,6 +12,7 @@ import {
 } from "../lib/format";
 import { ceilingFor, downsample, historyPath, series } from "../lib/history";
 import { publicBase } from "../lib/links";
+import { playerName } from "../lib/players";
 import { href, parseRoute } from "../lib/router";
 import { applyTheme, readTheme } from "../lib/theme";
 import { history, mount, offline, relay, serve } from "./fixtures";
@@ -149,8 +150,17 @@ test("a long history keeps its peaks, its full window and its last minute", () =
   expect(fewer.length).toBeLessThanOrEqual(180);
   expect(Math.max(...fewer.map((p) => p.value))).toBe(99);
   const view = series(history);
-  expect(view.end - view.start).toBe(59 * 60000);
   expect(view.points.at(-1)!.at).toBe(view.end);
+  // With more history than the window holds, the axis is the window.
+  const full = series({
+    ...history,
+    minutes: points.map((p) => ({
+      start_ms: p.at,
+      peak_listeners: p.value,
+      listener_starts: 0,
+    })),
+  });
+  expect(full.end - full.start).toBe(59 * 60000);
   expect([0, 5, 43, 83, 100, 101].map(ceilingFor)).toEqual([
     4, 6, 60, 100, 100, 200,
   ]);
@@ -196,4 +206,43 @@ test("errors carry the server's own words", async () => {
     status: 429,
   });
   await expect(request("/c")).rejects.toMatchObject({ status: 0 });
+});
+
+test("a young history fills the chart instead of a sliver at its end", () => {
+  const minute = (at: number) => ({
+    start_ms: at,
+    peak_listeners: 3,
+    listener_starts: 0,
+  });
+  const short = series({
+    ...history,
+    window_minutes: 60,
+    minutes: [minute(600000), minute(660000), minute(720000)],
+  });
+  expect([short.start, short.end]).toEqual([600000, 720000]);
+  const one = series({
+    ...history,
+    window_minutes: 60,
+    minutes: [minute(600000)],
+  });
+  expect(one.end - one.start).toBe(60000);
+});
+
+test("common players are named, and unknown ones shown as sent", () => {
+  const safari =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1";
+  const edge =
+    "Mozilla/5.0 (Windows NT 10.0) Chrome/143.0 Safari/537.36 Edg/143.0";
+  expect(
+    ["VLC/3.0.21 LibVLC/3.0.21", "Lavf/61.7", safari, edge, "butt", null].map(
+      playerName,
+    ),
+  ).toEqual([
+    "VLC 3.0",
+    "FFmpeg",
+    "Safari on iPhone",
+    "Edge on Windows",
+    "butt",
+    "Not given",
+  ]);
 });

@@ -477,13 +477,14 @@ input::placeholder {
   color: var(--text-2);
   font-weight: 500;
 }
+/* Hover is lighter than the fill that means "you are here". */
 .side nav a:hover,
 .sign-out:hover {
-  background: var(--pressed);
+  background: var(--hover);
   color: var(--text);
   text-decoration: none;
 }
-.side nav [aria-current] {
+.side nav a[aria-current] {
   background: var(--pressed);
   color: var(--text);
 }
@@ -1383,14 +1384,14 @@ input[type="range"]::-moz-range-thumb {
   margin-bottom: 12px;
   font-size: 24px;
 }
-.streams li {
+.streams > li {
   display: flex;
   align-items: center;
   gap: 16px;
   min-height: 72px;
   border-top: 1px solid var(--line);
 }
-.streams li:last-child {
+.streams > li:last-child {
   border-bottom: 1px solid var(--line);
 }
 .stream-play:disabled {
@@ -1403,6 +1404,10 @@ input[type="range"]::-moz-range-thumb {
 }
 .stream-name h2 {
   font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.stream-name .stream-title {
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .stream-name p {
@@ -1422,12 +1427,39 @@ input[type="range"]::-moz-range-thumb {
   align-items: center;
   gap: 14px;
 }
-/* Play is what people come for; these wait. */
-.stream-links a {
-  color: var(--text-2);
+/* Play is what people come for; other players wait behind one button. */
+.open-in {
+  position: relative;
 }
-.stream-links a:hover {
-  color: var(--blue-text);
+.open-in summary {
+  gap: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.open-in summary::-webkit-details-marker {
+  display: none;
+}
+.open-in ul {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.open-in a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--text);
+}
+.open-in a:hover {
+  background: var(--hover);
+  text-decoration: none;
 }
 
 @media (max-width: 1080px) {
@@ -1472,7 +1504,7 @@ input[type="range"]::-moz-range-thumb {
     flex: none;
     gap: 3px;
     height: 36px;
-    padding: 0 7px;
+    padding: 0 5px;
     font-size: 13px;
   }
   .side nav a > svg,
@@ -1486,8 +1518,15 @@ input[type="range"]::-moz-range-thumb {
     gap: 4px;
     margin: 0;
   }
+  .side-end .theme-switch {
+    background: none;
+  }
   .side-end .theme-switch button {
     width: 28px;
+  }
+  .side-end .theme-switch [aria-pressed="true"] {
+    background: var(--pressed);
+    box-shadow: none;
   }
   #main {
     padding: 16px 16px 48px;
@@ -1507,7 +1546,7 @@ input[type="range"]::-moz-range-thumb {
   .player-volume input {
     display: none;
   }
-  .streams li {
+  .streams > li {
     flex-wrap: wrap;
     padding: 14px 0;
   }
@@ -1515,6 +1554,10 @@ input[type="range"]::-moz-range-thumb {
     flex-basis: 100%;
     gap: 20px;
     padding-left: 52px;
+  }
+  .open-in ul {
+    right: auto;
+    left: 0;
   }
   .public main {
     padding-top: 16px;

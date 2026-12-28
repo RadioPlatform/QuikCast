@@ -20,10 +20,7 @@ function paths({ points, start, end, ceiling }: Series) {
   // One recorded minute is still worth seeing: draw it as a short level line.
   const drawn =
     points.length === 1
-      ? [
-          { at: points[0]!.at - (end - start) / 60, value: points[0]!.value },
-          points[0]!,
-        ]
+      ? [{ at: start, value: points[0]!.value }, points[0]!]
       : points;
   const line = drawn
     .map(
@@ -143,7 +140,10 @@ export function ListenerChart({ now, mount }: { now: number; mount?: string }) {
             {view && (
               <>
                 <span>{clock(view.start)}</span>
-                <span>{clock((view.start + view.end) / 2)}</span>
+                {/* Under two minutes the middle would repeat an end. */}
+                {view.end - view.start >= 120000 && (
+                  <span>{clock((view.start + view.end) / 2)}</span>
+                )}
                 <span>Now</span>
               </>
             )}

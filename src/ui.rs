@@ -472,6 +472,10 @@ fn browser_request(head: &Head) -> bool {
 #[derive(serde::Serialize)]
 struct PublicMount {
     mount: String,
+    /// The station name the encoder announced; absent while off air or when it gave none.
+    name: Option<String>,
+    /// What is playing, when the source has sent a title.
+    title: Option<String>,
     available: bool,
     codec: Option<&'static str>,
     content_type: Option<&'static str>,
@@ -525,6 +529,17 @@ fn status(
     let mounts = infos
         .into_iter()
         .map(|info| PublicMount {
+            name: info
+                .source
+                .as_ref()
+                .and_then(|s| s.source_metadata.name())
+                .map(str::to_owned),
+            title: info
+                .source
+                .as_ref()
+                .map(|s| s.track.title.trim())
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned),
             available: info.source.as_ref().is_some_and(|s| s.state == "streaming"),
             codec: info.source.as_ref().and_then(|s| s.codec),
             content_type: info.source.as_ref().map(|s| s.content_type),
@@ -983,6 +998,30 @@ mod tests {
         assert!(hidden["mounts"][0]["listeners"].is_number());
         assert_eq!(hidden["mounts"][1]["mount"], "/talk");
         assert!(hidden["mounts"][1]["listeners"].is_null());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn the_public_page_names_the_station_of_a_live_mount()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config: Config = toml::from_str(&format!("{BASE}[ui]\nenabled=true\nmode='public'\n"))?;
+        let runtime = crate::server::Server::new(config)?.runtime;
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("ice-name", "Demo FM".parse()?);
+        let _lease = runtime.dynamic_mounts.claim(
+            "/guest",
+            crate::protocol::SourceMetadata::from_headers(&headers)?,
+            &runtime,
+        )?;
+        let config = runtime.config.load_full();
+        let ui = config.ui.as_ref().ok_or("ui")?;
+        let response = status(ui, &runtime, &config, true)?;
+        let shown: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(shown["mounts"][0]["mount"], "/guest");
+        assert_eq!(shown["mounts"][0]["name"], "Demo FM");
+        assert!(shown["mounts"][0]["title"].is_null());
+        // A mount with no source has neither.
+        assert!(shown["mounts"][1]["name"].is_null());
         Ok(())
     }
     #[tokio::test]

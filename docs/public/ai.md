@@ -2692,7 +2692,9 @@ enabled = true
 mode = "public"
 ```
 
-It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream shows its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference"), or `[ui] hide_listener_count` (see "Configuration reference") hides them all). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
+It lists every mount by default, including streams that encoders create on the fly with dynamic mounts (see "Configuration reference"). To show only some, name them: `public_mounts = ["/radio.mp3"]` (configured mounts only), or `public_mounts = []` to show none. Each live stream leads with the station name and what is playing, when the encoder sends them, and then shows its mount, its codec, the bitrate if the encoder announces one, and how many people are listening (a mount can opt out with `hide_listener_count = true` (see "Configuration reference"), or `[ui] hide_listener_count` (see "Configuration reference") hides them all). An offline stream appears muted. There are no IP addresses, settings, controls or sign-in, and the server version is shown in the header.
+
+The stream address and its M3U, PLS and XSPF playlists are under **Open in player**, for other players.
 
 Each live stream has a play button that becomes a stop button while it plays. One stream plays at a time, with no player bar. The link it plays comes from `public_url` (see "Configuration reference") when set, and otherwise from the address the page was opened at.
 
@@ -3626,7 +3628,7 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **`["*"]`:** every mount, whatever the mode. It must be the only entry.
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
-Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets `hide_listener_count`). It does not give anyone access to play it.
+Showing a mount publishes its availability, station name, current title, codec, content type, announced bitrate and listener count (unless the mount sets `hide_listener_count`). It does not give anyone access to play it.
 
 #### `hide_listener_count` (all mounts)
 

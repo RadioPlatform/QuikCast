@@ -401,7 +401,7 @@ The mounts the public status page may show, and the ones `/console/status` repor
 - **`["*"]`:** every mount, whatever the mode. It must be the only entry.
 - **A list of paths** such as `["/radio.mp3"]`: only those. Each entry must be a configured mount, so an encoder-created mount can never be named here. An empty list `[]` discloses nothing.
 
-Showing a mount publishes its availability, codec, content type and listener count (unless the mount sets [`hide_listener_count`](#hide-listener-count)). It does not give anyone access to play it.
+Showing a mount publishes its availability, station name, current title, codec, content type, announced bitrate and listener count (unless the mount sets [`hide_listener_count`](#hide-listener-count)). It does not give anyone access to play it.
 
 ### `hide_listener_count` (all mounts) {#ui-hide-listener-count}
 

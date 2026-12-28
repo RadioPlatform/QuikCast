@@ -433,7 +433,9 @@ async fn disabled_routes_and_public_allowlist_assets_and_management_boundary() -
                     "codec",
                     "content_type",
                     "listeners",
-                    "mount"
+                    "mount",
+                    "name",
+                    "title"
                 ]
             );
             for forbidden in [

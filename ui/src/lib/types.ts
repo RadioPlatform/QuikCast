@@ -164,6 +164,8 @@ export interface PublicStatus {
   public_listener: boolean;
   mounts: {
     mount: string;
+    name: string | null;
+    title: string | null;
     available: boolean;
     codec: string | null;
     bitrate_kbps: number | null;

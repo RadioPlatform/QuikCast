@@ -16,6 +16,8 @@ const status = {
   mounts: [
     {
       mount: "/live.mp3",
+      name: "Demo FM",
+      title: "Demo Duo - Example Track",
       available: true,
       codec: "mp3",
       bitrate_kbps: 128,
@@ -23,6 +25,8 @@ const status = {
     },
     {
       mount: "/off.mp3",
+      name: null,
+      title: null,
       available: false,
       codec: null,
       bitrate_kbps: null,
@@ -36,13 +40,32 @@ test("the status page lists streams with every way to listen", async () => {
   render(<Status />);
   expect(await screen.findByText("1 listener")).toBeTruthy();
   expect(screen.getByText("128 kbps")).toBeTruthy();
-  expect(screen.getByText("v1.2.3")).toBeTruthy();
+  expect(screen.getByText("1.2.3")).toBeTruthy();
   expect(screen.getByText("Offline")).toBeTruthy();
+  // A named station leads with its name and title; an unnamed one with its mount.
+  expect(screen.getByRole("heading", { name: "Demo FM" })).toBeTruthy();
+  expect(screen.getByText("Demo Duo - Example Track")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "/off.mp3" })).toBeTruthy();
   expect(
     screen.getAllByRole("link", { name: "PLS" })[0]!.getAttribute("href"),
   ).toBe("https://radio.example/live.mp3.pls");
   const github = screen.getByRole("link", { name: "Quikcast on GitHub" });
   expect(github.getAttribute("rel")).toBe("noopener noreferrer");
+});
+
+test("the player menu closes on Escape and on a press elsewhere", async () => {
+  const user = userEvent.setup();
+  serve({ "/console/status": status });
+  render(<Status />);
+  const summary = (await screen.findAllByText("Open in player"))[0]!;
+  const menu = summary.closest("details")!;
+  await user.click(summary);
+  expect(menu.open).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(menu.open).toBe(false);
+  await user.click(summary);
+  await user.click(screen.getByRole("heading", { name: "Streams" }));
+  expect(menu.open).toBe(false);
 });
 
 test("the status page plays, and stops a stream that goes off air", async () => {

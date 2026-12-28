@@ -346,6 +346,15 @@ pub(crate) struct StationMetadata {
     declared_sample_rate_hz: Option<u32>,
     declared_channels: Option<u32>,
 }
+impl StationMetadata {
+    /// The announced station name, unless blank.
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
+}
 impl SourceMetadata {
     pub(crate) fn station(&self) -> StationMetadata {
         // `HeaderValue::to_str` accepts visible ASCII only; station text is often not.

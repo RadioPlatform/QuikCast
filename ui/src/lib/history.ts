@@ -46,9 +46,13 @@ export function series(history: History, limit = 180): Series {
   const last = recorded.at(-1);
   if (last && points.at(-1)?.at !== last.at) points.push(last);
   const peak = Math.max(0, ...points.map((point) => point.value));
+  // A young server has less history than the window. Show what there is across the
+  // whole width, rather than a sliver at the right edge. One minute spans one minute.
+  const windowStart = end - (history.window_minutes - 1) * 60000;
+  const first = recorded.length > 1 ? recorded[0]!.at : end - 60000;
   return {
     points,
-    start: end - (history.window_minutes - 1) * 60000,
+    start: recorded.length ? Math.max(windowStart, first) : windowStart,
     end,
     peak,
     ceiling: ceilingFor(peak),

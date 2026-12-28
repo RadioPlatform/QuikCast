@@ -4,6 +4,8 @@ What changed in each release of Quikcast. Install or update with the [install sc
 
 ## Unreleased
 
+- **The status page names your stations.** Each live stream leads with the station name and current title the encoder sends, so these are now public wherever the mount is shown. Stream and playlist links are under **Open in player**. See [Public status page](/guide/operator-console).
+- **Console fixes.** Charts fill their width while history is short, hovering a menu item no longer looks like selecting it, the phone menu fits, listeners' players have readable names, and empty audio details are left out.
 - **One setting hides every listener count.** `[ui] hide_listener_count = true` keeps all per-mount counts, including encoder-created mounts, and the server-wide total off the public status page and `/status-json.xsl`. See [`hide_listener_count`](/reference/configuration#ui-hide-listener-count).
 
 ## 0.4.6 (2026-12-25)

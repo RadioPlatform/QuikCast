@@ -330,7 +330,7 @@ Quiet header, hairline under every row, hover fill across the row. The name is a
 Quiet name on the left, value on the right, hairlines between. This is what replaces a row of stat cards. Round large values for reading and put the exact figure in the tooltip.
 
 ### Listener chart and trace
-A 1.75px blue line over a 9% area, on three hairlines that match the three axis labels. The count is part of the chart's head and shows the pointed-at moment while hovering. A trace is the same drawing at 112 by 24px, one per row. Each has a text description of its peak.
+A 1.75px blue line over a 9% area, on three hairlines that match the three axis labels. The count is part of the chart's head and shows the pointed-at moment while hovering. A trace is the same drawing at 112 by 24px, one per row. Each has a text description of its peak. While there is less history than the window, the axis starts at the first record, so the line still fills the width.
 
 ### Notices and attention
 A tinted strip with a warning icon and a plain sentence: bold for what happened, then what happens next. Amber for problems that are being retried, red for failures. Overview lists up to four problems, each linking to the thing at fault when there is one, then counts the rest.
@@ -342,7 +342,7 @@ A tinted strip with a warning icon and a plain sentence: bold for what happened,
 The browser's own `<dialog>`. A confirmation is 440px wide: a question as its title, one or two sentences on what will happen to listeners, Cancel focused first, and a verb on the red button. A sheet is 420px, slides in from the right, and shows one row's details.
 
 ### Navigation
-32px links with an icon, a label and a quiet count. The current page has a pressed fill and a blue, filled icon. Every icon has a filled twin in `src/components/navIcons.tsx`; draw one for any new page. At the foot, the theme switch and Sign out are full-width rows on the same edges and icon column as the menu; on phones they sit side by side in the header. A relay that is retrying puts an amber triangle beside "Relays". A skip link comes first in the page.
+32px links with an icon, a label and a quiet count. Hover has the lighter hover fill, so only the current page has the pressed fill. The current page has a pressed fill and a blue, filled icon. Every icon has a filled twin in `src/components/navIcons.tsx`; draw one for any new page. At the foot, the theme switch and Sign out are full-width rows on the same edges and icon column as the menu; on phones they sit side by side in the header. A relay that is retrying puts an amber triangle beside "Relays". A skip link comes first in the page.
 
 ### Motion
 Short, and only where it explains something. Hover fills fade in 120ms, disclosure arrows turn in 160ms, the sheet slides in 260ms, and the chart draws once in 900ms; the last three use `--ease`. Loading bars breathe every 1.6s. With reduced motion, animations end at once and transitions are off, so nothing may depend on seeing movement.

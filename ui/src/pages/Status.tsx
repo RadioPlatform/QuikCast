@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   Brand,
@@ -13,6 +14,30 @@ import { listenUrl, PLAYLISTS, type Address } from "../lib/links";
 import type { PublicStatus } from "../lib/types";
 
 const REPOSITORY = "https://github.com/RadioPlatform/QuikCast";
+
+/** `<details>` stays open until its summary is used again, so a menu needs help to close. */
+function closeMenusOnLeave() {
+  const close = (event: Event) => {
+    const escape = event instanceof KeyboardEvent;
+    if (escape && event.key !== "Escape") return;
+    for (const menu of document.querySelectorAll<HTMLDetailsElement>(
+      "details.open-in[open]",
+    )) {
+      // A press inside the menu is using it; choosing from it closes it on "click".
+      const inside = menu.contains(event.target as Node);
+      const chose = (event.target as Element).closest?.("a");
+      if (event.type === "pointerdown" && inside) continue;
+      if (event.type === "click" && !(inside && chose)) continue;
+      menu.open = false;
+      if (escape && inside) menu.querySelector("summary")?.focus();
+    }
+  };
+  const events = ["pointerdown", "click", "keydown"];
+  for (const name of events) document.addEventListener(name, close);
+  return () => {
+    for (const name of events) document.removeEventListener(name, close);
+  };
+}
 
 /** The public page: what is on, and every way to listen to it. */
 export function Status() {
@@ -47,12 +72,13 @@ export function Status() {
       document.removeEventListener("visibilitychange", wake);
     };
   }, []);
+  useEffect(closeMenusOnLeave, []);
   return (
     <div className="public">
       <header className="public-head">
         <Brand href={prefix + "/"} />
         <div>
-          {status && <span className="quiet">v{status.version}</span>}
+          {status && <span className="quiet">{status.version}</span>}
           <a
             className="icon-button"
             href={REPOSITORY}
@@ -149,7 +175,8 @@ function Stream({
         blocked={available ? "" : "Offline"}
       />
       <div className="stream-name">
-        <h2>{mount}</h2>
+        <h2>{stream.name || mount}</h2>
+        {stream.title && <p className="stream-title">{stream.title}</p>}
         <p>
           <span role="status">
             {mine === "connecting" && "Connecting…"}
@@ -157,18 +184,30 @@ function Stream({
             {mine === "live" && "Playing"}
             {mine === "failed" && "This stream could not be played."}
           </span>
+          {stream.name && <span>{mount}</span>}
           {facts.map((fact) => (
             <span key={fact as string}>{fact}</span>
           ))}
         </p>
       </div>
       <div className="stream-links">
-        <a href={url}>Stream</a>
-        {PLAYLISTS.map(([name, suffix]) => (
-          <a key={name} href={url + suffix}>
-            {name}
-          </a>
-        ))}
+        {/* One shared name, so opening a menu closes the others. */}
+        <details className="open-in" name="open-in">
+          <summary className="button is-small">
+            Open in player
+            <ChevronDown aria-hidden="true" />
+          </summary>
+          <ul>
+            <li>
+              <a href={url}>Stream</a>
+            </li>
+            {PLAYLISTS.map(([name, suffix]) => (
+              <li key={name}>
+                <a href={url + suffix}>{name}</a>
+              </li>
+            ))}
+          </ul>
+        </details>
         <CopyButton text={url} label={"Copy address of " + mount} />
       </div>
     </li>

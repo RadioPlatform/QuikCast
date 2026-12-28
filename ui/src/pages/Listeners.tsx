@@ -12,6 +12,7 @@ import { Select } from "../components/Select";
 import { PageHead } from "../components/Shell";
 import { Lines, Table } from "../components/Table";
 import { bytes, clock, dateTime, duration, plural } from "../lib/format";
+import { playerName } from "../lib/players";
 import { useLive } from "../lib/query";
 import { href, useRoute } from "../lib/router";
 import type { HlsStream, Listener, Mount } from "../lib/types";
@@ -135,9 +136,11 @@ function Connections({ mount }: { mount: string }) {
             name: "Player",
             kind: "wide",
             priority: "mid",
-            sort: (l) => l.connection?.user_agent ?? "",
+            sort: (l) => playerName(l.connection?.user_agent),
             cell: (l) => (
-              <Lines first={l.connection?.user_agent ?? "Not given"} />
+              <span title={l.connection?.user_agent ?? undefined}>
+                <Lines first={playerName(l.connection?.user_agent)} />
+              </span>
             ),
           },
           ...(moved

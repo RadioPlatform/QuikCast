@@ -62,11 +62,10 @@ export function MountPage({ path }: { path: string }) {
   const audio: Property[] = source
     ? [
         ["Format", formatName(mount) || source.content_type],
-        [
-          "Sample rate",
-          source.sample_rate_hz ? count(source.sample_rate_hz) + " Hz" : DASH,
-        ],
-        ["Channels", source.channels ?? DASH],
+        ...(source.sample_rate_hz
+          ? [["Sample rate", count(source.sample_rate_hz) + " Hz"] as Property]
+          : []),
+        ...(source.channels ? [["Channels", source.channels] as Property] : []),
         ...(source.bits_per_sample
           ? [["Bit depth", source.bits_per_sample + " bit"] as Property]
           : []),
